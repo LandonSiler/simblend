@@ -1,0 +1,10 @@
+schema_version = "1.0.0"
+id = "flow_sim"
+version = "0.1.0"
+name = "Flow Through Mediums"
+tagline = "Animate electricity, chemicals and fluids moving inside a mesh"
+maintainer = "Blender System Entropy project"
+type = "add-on"
+tags = ["Animation", "Physics", "Geometry Nodes"]
+blender_version_min = "4.5.0"
+license = ["SPDX:GPL-3.0-or-later"]
