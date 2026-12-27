@@ -28,6 +28,7 @@ class Shape:
             ev.to_mesh_clear()
         world = np.array(obj.matrix_world)
         self.name = obj.name
+        self._basin = False
         self.verts = co.reshape(-1, 3).astype(float) @ world[:3, :3].T + world[:3, 3]
         # Join vertices in the same place, so separately made caps close the mesh.
         size = max(float(np.ptp(self.verts, axis=0).max()), 1e-9)
@@ -99,10 +100,84 @@ class Shape:
         used = self.verts[tris.ravel()]
         return volume, used.min(axis=0), used.max(axis=0), tris
 
-    def fill_points(self, resolution=9):
+    def bulk(self):
+        """Outer volume, walls included."""
+        return max(self.volume, self.cavity()[0])
+
+    def basin(self, resolution=22):
+        """Where an open shape such as a cup or a trough would hold fluid.
+
+        Returns the volume, the points and their spacing, or None for shapes that are
+        better measured from their closed surface. A cell holds fluid when nothing in it
+        can run out sideways or down. Rough, but it works with thin and single walls.
+        """
+        if self._basin is not False:
+            return self._basin
+        self._basin = None
+        low, high = self.low, self.high
+        solid = self.cavity()[0]
+        if self.closed and solid > 0.5 * float(np.prod(high - low)):
+            return None
+        size = np.maximum(high - low, 1e-9)
+        spacing = max(float(size.max()) / 60, float(np.prod(size) / resolution ** 3) ** (1 / 3))
+        dims = np.ceil(size / spacing).astype(int) + 2
+        origin = (low + high) / 2 - spacing * (dims - 1) / 2 + spacing * 1.7e-3
+        open_ = []          # open_[axis][cell]: nothing between this cell and the next one
+        for axis in range(3):
+            step = Vector([float(k == axis) for k in range(3)])
+            free = np.zeros(dims, bool)
+            for cell in np.ndindex(*(dims - (np.arange(3) == axis))):
+                start = Vector((origin + spacing * np.array(cell)).tolist())
+                free[cell] = self.tree.ray_cast(start, step, spacing)[0] is None
+            open_.append(free)
+        out = np.ones(dims, bool)
+        out[1:-1, 1:-1, 1:-1] = False
+        for z in range(1, dims[2] - 1):
+            layer = out[:, :, z] | (out[:, :, z - 1] & open_[2][:, :, z - 1])
+            x, y = open_[0][:-1, :, z], open_[1][:, :-1, z]
+            while True:
+                new = layer.copy()
+                new[1:] |= layer[:-1] & x
+                new[:-1] |= layer[1:] & x
+                new[:, 1:] |= layer[:, :-1] & y
+                new[:, :-1] |= layer[:, 1:] & y
+                if (new == layer).all():
+                    break
+                layer = new
+            out[:, :, z] = layer
+        cells = np.argwhere(~out)
+        points = origin + spacing * cells
+        volume = len(cells) * spacing ** 3
+        if self.closed and len(cells):
+            volume -= solid     # the walls
+            keep = np.array([not self.inside(p) for p in points])
+            cells, points = cells[keep], points[keep]
+        if len(cells) and (not self.closed or volume > 1.2 * solid):
+            some = (cells % 2 == 0).all(axis=1)
+            self._basin = volume, points, points[some] if some.any() else points, spacing
+        return self._basin
+
+    def room(self):
+        """Volume and z range that a tank of this shape can fill."""
+        found = self.basin()
+        if found:
+            volume, points, _, spacing = found
+            z = points[:, 2]
+            return (volume, max(float(z.min()) - spacing / 2, self.low[2]),
+                    min(float(z.max()) + spacing / 2, self.high[2]))
+        volume, low, high, _ = self.cavity()
+        return volume, low[2], high[2]
+
+    def fill_points(self, resolution=9, tank=False):
         """Points spread through the inside, for showing a level."""
+        if tank and self.basin():
+            _, _, points, spacing = self.basin()
+            return points, spacing * 2
         _, low, high, tris = self.cavity()
-        spacing = float((high - low).max()) / resolution
+        size = high - low
+        # Flat shapes need finer points than their longest side suggests.
+        spacing = min(float(size.max()) / resolution,
+                      float(np.prod(size) / (0.5 * resolution ** 3)) ** (1 / 3))
         dims = np.maximum(np.ceil((high - low) / spacing - 1e-6).astype(int) + 2, 3)
         origin = (low + high) / 2 - spacing * (dims - 1) / 2
         tree = BVHTree.FromPolygons(self.verts.tolist(), tris.tolist())
@@ -232,6 +307,42 @@ def tube(shape):
         return path, 2 * math.sqrt(shape.volume / length / math.pi)
     gaps = [shape.tree.find_nearest(p.tolist())[3] for p in probe]
     return path, 2 * float(np.percentile(gaps, 75))
+
+
+def bore(shape, path, dia):
+    """Equal round pipes for a tube of any section: the widths that hold the same
+    volume, that lose the same pressure, and that conduct the same current.
+
+    dia is the width from tube(). Uneven tubes count through the narrow stretches.
+    """
+    length = float(path_lengths(path)[-1])
+    area = math.pi * dia ** 2 / 4
+    flow = dia
+    if abs(area * length - shape.volume) < 0.01 * shape.volume:     # not a hollow pipe
+        around = max((shape.area - 2 * area) / length, math.pi * dia)
+        # Darcy-Weisbach with the hydraulic diameter of the real section
+        flow = (16 / math.pi ** 2 * area ** 2 * 4 * area / around) ** 0.2
+    conduct = dia
+    spots = np.array([project(path, p) for p in shape.points]) / length
+    out = np.linalg.norm(shape.points - along(path, spots * length), axis=1)
+    edges = np.linspace(0.03, 0.97, 17)
+    widths, middles = [], []
+    for lo, hi in zip(edges, edges[1:]):
+        near = (spots >= lo) & (spots < hi)
+        middle = along(path, np.array([(lo + hi) / 2 * length]))[0]
+        if near.sum() >= 6:
+            for found, level in ((widths, 85), (middles, 50)):
+                found.append(float(np.percentile(out[near], level)))
+        else:
+            for found in (widths, middles):
+                found.append(shape.tree.find_nearest(middle.tolist())[3])
+    widths = np.maximum(widths, 1e-3 * max(widths))
+    # Elbows upset the first measure and flat ducts the second. A real neck shows in both.
+    if widths.max() > 1.4 * widths.min() and max(middles) > 1.4 * min(middles):
+        share = widths / math.sqrt((widths ** 2).mean())
+        flow *= float((share ** -5).mean()) ** -0.2
+        conduct *= float((share ** -2).mean()) ** -0.5
+    return dia, flow, conduct
 
 
 def _to_ends(path, points, dia):

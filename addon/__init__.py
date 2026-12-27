@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Flow Network: electricity, fluids and chemicals moving between meshes."""
 import csv
+import math
 import time
 
 import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty,
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 
-from . import build, chemistry, display, examples, model
+from . import batteries, build, chemistry, display, examples, geometry, model, packs
 
 ROLES = (
     ('NONE', "Not a Part", "This mesh takes no part in the network"),
@@ -25,13 +26,15 @@ ROLES = (
 )
 FIELDS = {
     'GENERATOR': ("running", "volts", "max_amps", "inner_ohms"),
-    'BATTERY': ("volts", "max_amps", "inner_ohms", "battery_wh", "fill"),
-    'CABLE': ("metal", "diameter", "length", "ohms", "rating"),
+    'BATTERY': ("technology", "volts", "fill", "battery_wh", "discharge_amps", "charge_amps",
+                "battery_ohms", "unrealistic"),
+    'CABLE': ("metal", "diameter", "length", "ohms", "rating", "unrealistic"),
     'SWITCH': ("closed",),
     'LOAD': ("running", "volts", "watts"),
     'SUPPLY': ("psi", "max_gpm"),
-    'TANK': ("capacity", "fill", "gas_psi"),
-    'PIPE': ("pipe_wall", "diameter", "length", "fittings", "rating"),
+    'TANK': ("capacity", "unrealistic", "fill", "gas_psi"),
+    'PIPE': ("pipe_wall", "diameter", "length", "fittings", "rating",
+             "unrealistic"),
     'PUMP': ("running", "axis", "psi", "max_gpm", "powered"),
     'VALVE': ("opened", "diameter"),
     'DRAIN': ("opening",),
@@ -44,6 +47,7 @@ LABELS = {
     ('CABLE', "rating"): "Rating (A)", ('PIPE', "rating"): "Rating (psi)",
     ('PUMP', "psi"): "Top Pressure (psi)", ('PUMP', "max_gpm"): "Top Flow (gpm)",
 }
+MEASURED = {'TANK', 'BATTERY', 'PIPE', 'CABLE'}
 RESULTS = ("electric_field", "electric_carriers", "fluid_field", "fluid_carriers")
 
 
@@ -55,6 +59,15 @@ class FlowContent(bpy.types.PropertyGroup):
     name: StringProperty(name="Chemical", description="A formula such as NaCl, or any name")
     grams: FloatProperty(name="g/L", default=1.0, min=0.0, soft_max=100.0, precision=3,
                          description="Grams in each litre")
+
+
+class FlowSource(bpy.types.PropertyGroup):
+    chemical: StringProperty(name="Chemical", description="A formula such as NH3, or any name")
+    amount: FloatProperty(name="Amount", default=1.0, precision=3,
+                          description="Per hour. Below 0 takes it away")
+    kind: EnumProperty(name="Per Hour", default='GRAMS', items=(
+        ('GRAMS', "g/h", "Grams each hour"),
+        ('PERCENT', "%/h", "Percent of what is there, each hour")))
 
 
 class FlowReaction(bpy.types.PropertyGroup):
@@ -93,7 +106,26 @@ class FlowPart(bpy.types.PropertyGroup):
     watts_set: BoolProperty(name="Set Motor Watts", default=False,
                             description="Otherwise worked out from pressure and flow, "
                                         "at 65% efficiency")
-    battery_wh: FloatProperty(name="Capacity (Wh)", default=1000.0, min=0.001)
+    technology: EnumProperty(name="Technology", items=batteries.ITEMS, default='LFP')
+    battery_wh: FloatProperty(name="Capacity (Wh)", default=0.0, min=0.0,
+                              description="0 works it out from the mesh size and technology")
+    discharge_amps: FloatProperty(name="Max Amps Out", default=0.0, min=0.0,
+                                  description="0 works it out from capacity and technology")
+    charge_amps: FloatProperty(name="Max Amps In", default=0.0, min=0.0,
+                               description="0 works it out from capacity and technology")
+    battery_ohms: FloatProperty(name="Inner Resistance (ohm)", default=0.0, min=0.0, precision=4,
+                                description="0 works it out from capacity and technology")
+    own_density: FloatProperty(name="Energy (Wh/L)", default=200.0, min=0.001)
+    own_charge: FloatProperty(name="Charge Rate (C)", default=0.5, min=0.001,
+                              description="1 C fills it in an hour")
+    own_discharge: FloatProperty(name="Discharge Rate (C)", default=1.0, min=0.001,
+                                 description="1 C empties it in an hour")
+    own_efficiency: FloatProperty(name="Efficiency", default=90.0, min=1.0, max=100.0,
+                                  subtype='PERCENTAGE',
+                                  description="Share of the charge that you get back")
+    unrealistic: BoolProperty(name="Unrealistic Amounts", default=False,
+                              description="Allow more than the size of the mesh can hold or carry")
+    measured: StringProperty()
     fill: FloatProperty(name="Fill", default=50.0, min=0.0, max=100.0, subtype='PERCENTAGE',
                         description="Level at the start")
     metal: EnumProperty(name="Metal", default='COPPER', items=(
@@ -108,12 +140,14 @@ class FlowPart(bpy.types.PropertyGroup):
     length: FloatProperty(name="Length (m)", default=0.0, min=0.0,
                           description="0 measures the mesh")
     rating: FloatProperty(name="Rating", default=0.0, min=0.0,
-                          description="Warn above this. 0 means no limit")
+                          description="Warn above this. 0 judges a cable by its "
+                                      "thickness, and sets no limit for a pipe")
     closed: BoolProperty(name="Closed", default=True, description="Closed lets current through")
     psi: FloatProperty(name="Pressure (psi)", default=50.0, min=0.01)
     max_gpm: FloatProperty(name="Max Flow (gpm)", default=100.0, min=0.001)
     capacity: FloatProperty(name="Capacity (gal)", default=0.0, min=0.0,
-                            description="US gallons. 0 measures the mesh")
+                            description="US gallons. 0 measures the mesh, which is also the most "
+                                        "it holds unless Unrealistic Amounts is on")
     gas_psi: FloatProperty(name="Gas Pressure (psi)", default=0.0, min=0.0,
                            description="Steady pressure above the fluid. 0 is open to the air")
     pipe_wall: EnumProperty(name="Wall", default='PLASTIC', items=(
@@ -125,6 +159,8 @@ class FlowPart(bpy.types.PropertyGroup):
                        items=[(k, k, "Local direction of the flow") for k in model.AXES])
     powered: BoolProperty(name="Needs Electricity", default=False,
                           description="Runs only when a cable or battery feeds it")
+    behavior: StringProperty(name="Extension", description="What a pack adds to this tank")
+    sources: CollectionProperty(type=FlowSource)
     opened: FloatProperty(name="Open", default=100.0, min=0.0, max=100.0, subtype='PERCENTAGE')
     opening: FloatProperty(name="Hole Diameter (mm)", default=25.0, min=0.1)
 
@@ -153,11 +189,15 @@ class FlowNet(bpy.types.PropertyGroup):
     frame_start: IntProperty(name="Start Frame", default=1)
     frames: IntProperty(name="Length", default=200, min=2, max=5000)
     time_scale: FloatProperty(name="Seconds per Second", default=1.0, min=0.001,
-                              soft_max=3600.0,
+                              soft_max=604800.0,
                               description="Simulated seconds in each second of playback. "
-                                          "60 shows a minute every second")
+                                          "60 shows a minute every second, 86400 shows a day")
     substeps: IntProperty(name="Steps per Frame", default=2, min=1, max=50,
                           description="More steps follow fast changes more closely")
+    chem_steps: IntProperty(name="Chemistry Steps", default=10, min=1, max=1000,
+                            description="Most chemistry steps inside each step. "
+                                        "Fast flow over long times needs more")
+    color_chemical: StringProperty(name="Chemical", default="NaCl")
     liquid: EnumProperty(name="Fluid", default='WATER', items=(
         ('WATER', "Water", "At 20 C"), ('SEAWATER', "Sea Water", ""),
         ('GLYCOL', "Glycol Mix", "Half glycol, half water"), ('OIL', "Light Oil", ""),
@@ -170,7 +210,8 @@ class FlowNet(bpy.types.PropertyGroup):
         ('POTENTIAL', "Volts", ""), ('FLOW', "Amps", ""), ('LOSS', "Watts Lost", "")))
     fluid_color: EnumProperty(name="Fluid", default='POTENTIAL', items=(
         ('POTENTIAL', "Pressure", ""), ('FLOW', "Flow", ""), ('LOSS', "Watts Lost", ""),
-        ('MIXTURE', "Mixture", "Blend the colors of the chemicals")))
+        ('MIXTURE', "Mixture", "Blend the colors of the chemicals"),
+        ('CHEMICAL', "One Chemical", "Show how much there is of one chemical")))
     particles: IntProperty(name="Particles", default=700, min=0, max=20000)
     particle_speed: FloatProperty(name="Particle Speed", default=1.0, min=0.05, max=10.0,
                                   description="For looks only. Does not change any number")
@@ -203,7 +244,7 @@ def add_colors(net, names):
             item = net.chemicals.add()
             item.name = name
             shade = (0.15 + 0.8 * ((k * 0.62 + d * 0.37) % 1.0) for d in range(3))
-            item.color = chemistry.COLORS.get(name, tuple(shade))
+            item.color = packs.color(name) or chemistry.COLORS.get(name, tuple(shade))
 
 
 def clear(context):
@@ -215,6 +256,32 @@ def clear(context):
         if 'flow_shell' in obj:
             build.show_shell(obj, False)
     net.summary = net.warnings = ""
+
+
+def measure(obj, shape, unit):
+    """Note on the part what its mesh can hold."""
+    part = obj.flow_part
+    if part.role == 'BATTERY':
+        part.measured = batteries.Limits(part, shape.bulk() * unit ** 3 * 1000).text()
+    elif part.role in {'PIPE', 'CABLE'}:
+        path, dia = geometry.tube(shape)
+        hold, flow, conduct = (x * unit for x in geometry.bore(shape, path, dia))
+        length = float(geometry.path_lengths(path)[-1]) * unit
+        part.measured = f"Mesh is {length:.3g} m long, "
+        if part.role == 'PIPE':
+            size = math.pi * hold ** 2 / 4 * length
+            part.measured += (f"flows like a {flow * 1000:.3g} mm bore, "
+                              f"holds {batteries.short(size / model.GALLON)} gal")
+        else:
+            rho = part.resistivity * 1e-8 if part.metal == 'CUSTOM' else \
+                model.RESISTIVITY[part.metal]
+            wide = min(part.diameter / 1000, hold) if part.diameter and not part.unrealistic \
+                else part.diameter / 1000 or conduct
+            part.measured += (f"{wide * 1000:.3g} mm wire, safe to about "
+                              f"{batteries.short(model.safe_amps(math.pi * wide ** 2 / 4, rho))} A")
+    else:
+        size = shape.room()[0] * unit ** 3
+        part.measured = f"Mesh holds {batteries.short(size / model.GALLON)} gal ({batteries.short(size * 1000)} L)"
 
 
 def run(context):
@@ -235,6 +302,9 @@ def run(context):
         setattr(net, f"{key}_carriers", carriers)
     for obj in model.parts_in(context.scene):
         build.show_shell(obj, net.see_through)
+    for part in (p for d in sim.parts.values() for p in d.values()):
+        if part.role in MEASURED:
+            measure(part.obj, part.shape, sim.unit)
     joints = len({(a.obj.name, i, b.obj.name, j) for js in sim.joints.values()
                   for a, i, b, j in js})
     net.summary = (f"{len(model.parts_in(context.scene))} parts, {joints} connections, "
@@ -303,8 +373,12 @@ class FLOW_OT_set_role(ObjectMode, bpy.types.Operator):
         for obj in context.selected_objects:
             if obj != source and obj.type == 'MESH':
                 obj.flow_part.role = source.flow_part.role
+                obj.flow_part.behavior = source.flow_part.behavior
                 for key in FIELDS.get(source.flow_part.role, ()):
                     setattr(obj.flow_part, key, getattr(source.flow_part, key))
+                pack = packs.pack_of(source)
+                if pack and hasattr(pack, 'copy'):
+                    pack.copy(source, obj)
         return {'FINISHED'}
 
 
@@ -327,6 +401,7 @@ class FLOW_OT_link(ObjectMode, bpy.types.Operator):
 
 
 LISTS = {'LINK': ("part", "links"), 'CONTENT': ("part", "contents"),
+         'SOURCE': ("part", "sources"),
          'REACTION': ("net", "reactions")}
 
 
@@ -359,23 +434,145 @@ class FLOW_OT_starters(ObjectMode, bpy.types.Operator):
         return {'FINISHED'}
 
 
+class FLOW_MT_behavior(bpy.types.Menu):
+    bl_idname = "FLOW_MT_behavior"
+    bl_label = "Tank Extension"
+
+    def draw(self, _context):
+        col = self.layout.column()
+        col.operator("flow_sim.set_behavior", text="Plain Tank").behavior = ""
+        for key, (_pack, label, _text) in packs.behaviors().items():
+            col.operator("flow_sim.set_behavior", text=label).behavior = key
+
+
+class FLOW_OT_set_behavior(ObjectMode, bpy.types.Operator):
+    bl_idname = "flow_sim.set_behavior"
+    bl_label = "Set Tank Extension"
+    bl_description = "Let an extension pack act on the fluid in this tank"
+    behavior: StringProperty()
+
+    @classmethod
+    def description(cls, _context, props):
+        found = packs.behaviors().get(props.behavior)
+        return found[2] if found else "Only holds fluid"
+
+    def execute(self, context):
+        if context.object is None or context.object.flow_part.role != 'TANK':
+            self.report({'ERROR'}, "Select a tank first")
+            return {'CANCELLED'}
+        assign_behavior(context.object, self.behavior)
+        return {'FINISHED'}
+
+
+def assign_behavior(obj, key):
+    obj.flow_part.behavior = key
+    pack = packs.pack_of(obj)
+    if pack:
+        pack.assigned(obj, key.partition('.')[2])
+
+
+class ConfigFile(ObjectMode):
+    filepath: StringProperty(subtype='FILE_PATH')
+    filter_glob: StringProperty(default="*.json", options={'HIDDEN'})
+
+    @classmethod
+    def poll(cls, context):
+        return super().poll(context) and context.object is not None \
+            and context.object.flow_part.role == 'TANK'
+
+    def invoke(self, context, _event):
+        self.filepath = self.filepath or f"{context.object.name}.json"
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+
+
+class FLOW_OT_load_config(ConfigFile, bpy.types.Operator):
+    bl_idname = "flow_sim.load_config"
+    bl_label = "Load"
+    bl_description = "Add the sources and reactions of a configuration file to this tank"
+
+    def execute(self, context):
+        try:
+            sources, reactions = packs.load_configuration(bpy.path.abspath(self.filepath))
+            for row in reactions:
+                chemistry.parse(row['equation'])
+        except ValueError as err:
+            self.report({'ERROR'}, str(err))
+            return {'CANCELLED'}
+        net = context.scene.flow_net
+        have = {r.equation for r in net.reactions}
+        for rows, target in ((sources, context.object.flow_part.sources),
+                             ([r for r in reactions if r['equation'] not in have],
+                              net.reactions)):
+            for row in rows:
+                item = target.add()
+                for key, val in row.items():
+                    setattr(item, key, val)
+        self.report({'INFO'}, f"Added {len(sources)} sources")
+        return {'FINISHED'}
+
+
+class FLOW_OT_save_config(ConfigFile, bpy.types.Operator):
+    bl_idname = "flow_sim.save_config"
+    bl_label = "Save"
+    bl_description = "Save this tank's sources and the scene's reactions, to use elsewhere"
+
+    def execute(self, context):
+        path = bpy.path.ensure_ext(bpy.path.abspath(self.filepath), ".json")
+        try:
+            packs.save_configuration(path, context.object.name, context.object.flow_part.sources,
+                                     context.scene.flow_net.reactions)
+        except OSError as err:
+            self.report({'ERROR'}, f"Could not save: {err}")
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"Saved {path}")
+        return {'FINISHED'}
+
+
 class FLOW_OT_example(ObjectMode, bpy.types.Operator):
     bl_idname = "flow_sim.example"
     bl_label = "Add Example"
     bl_description = "Build a ready-made network at the 3D cursor and calculate it"
-    kind: EnumProperty(items=[(k, k.title(), f.__doc__) for k, f in examples.BUILD.items()])
+    kind: StringProperty()
 
     def execute(self, context):
-        net = context.scene.flow_net
+        found = examples.BUILD.get(self.kind)
+        extra = packs.examples().get(self.kind)
+        if not found and not extra:
+            self.report({'ERROR'}, f"There is no example called {self.kind}")
+            return {'CANCELLED'}
         if self.kind == 'CHEMICALS':
-            add_starters(net)
-        made = examples.BUILD[self.kind](context)
+            add_starters(context.scene.flow_net)
+        made = found(context) if found else extra[1](context, examples)
         for obj in context.selected_objects:
             obj.select_set(False)
         context.view_layer.objects.active = made[0]
         made[0].select_set(True)
         context.view_layer.update()
         return finish(self, context)
+
+
+class FLOW_OT_measure(ObjectMode, bpy.types.Operator):
+    bl_idname = "flow_sim.measure"
+    bl_label = "Measure Size"
+    bl_description = "Work out what the selected parts can hold or carry"
+
+    def execute(self, context):
+        unit = context.scene.unit_settings.scale_length or 1.0
+        depsgraph = context.evaluated_depsgraph_get()
+        found = [o for o in {context.object, *context.selected_objects}
+                 if o and o.type == 'MESH' and o.flow_part.role in MEASURED]
+        if not found:
+            self.report({'ERROR'}, "Select a tank, battery, pipe or cable")
+            return {'CANCELLED'}
+        try:
+            for obj in found:
+                measure(obj, geometry.Shape(obj, depsgraph), unit)
+        except ValueError as err:
+            self.report({'ERROR'}, str(err))
+            return {'CANCELLED'}
+        self.report({'INFO'}, "; ".join(f"{o.name}: {o.flow_part.measured}" for o in found))
+        return {'FINISHED'}
 
 
 class FLOW_OT_export(bpy.types.Operator):
@@ -443,6 +640,7 @@ class FLOW_PT_network(FlowPanel, bpy.types.Panel):
         col.prop(net, "frames")
         col.prop(net, "time_scale")
         col.prop(net, "substeps")
+        layout.prop(net, "chem_steps")
         layout.prop(net, "liquid")
         if net.liquid == 'CUSTOM':
             layout.prop(net, "density")
@@ -480,15 +678,28 @@ class FLOW_PT_part(FlowPanel, bpy.types.Panel):
             col.prop(part, key, text=LABELS.get((part.role, key)))
         if part.role == 'CABLE' and part.metal == 'CUSTOM':
             col.prop(part, "resistivity")
+        if part.role == 'BATTERY' and part.technology == 'CUSTOM':
+            for key in ("own_density", "own_charge", "own_discharge", "own_efficiency"):
+                col.prop(part, key)
+        if part.role in MEASURED:
+            row = layout.row()
+            row.label(text=part.measured or "Size not measured yet")
+            row.operator("flow_sim.measure", text="", icon='FILE_REFRESH')
         if part.role == 'PUMP' and part.powered:
             col.prop(part, "volts", text="Motor Volts")
             col.prop(part, "watts_set")
             if part.watts_set:
                 col.prop(part, "watts", text="Motor Watts")
+        if part.role == 'TANK' and (packs.behaviors() or part.behavior):
+            found = packs.behaviors().get(part.behavior)
+            layout.menu("FLOW_MT_behavior",
+                        text=found[1] if found else part.behavior or "Plain Tank")
         if part.role in {'TANK', 'SUPPLY'}:
+            for pack in packs.packs().values():
+                pack.draw(layout, context, obj)
             box = layout.box()
             row = box.row()
-            row.label(text="Dissolved chemicals")
+            row.label(text="Added chemicals")
             op = row.operator("flow_sim.edit_list", text="", icon='ADD')
             op.kind, op.index = 'CONTENT', -1
             for k, item in enumerate(part.contents):
@@ -498,6 +709,23 @@ class FLOW_PT_part(FlowPanel, bpy.types.Panel):
                 row.prop(item, "grams")
                 op = row.operator("flow_sim.edit_list", text="", icon='X')
                 op.kind, op.index = 'CONTENT', k
+        if part.role == 'TANK':
+            box = layout.box()
+            row = box.row()
+            row.label(text="Sources and uses, per hour")
+            op = row.operator("flow_sim.edit_list", text="", icon='ADD')
+            op.kind, op.index = 'SOURCE', -1
+            for k, item in enumerate(part.sources):
+                row = box.row(align=True)
+                row.use_property_split = False
+                row.prop(item, "chemical", text="")
+                row.prop(item, "amount", text="")
+                row.prop(item, "kind", text="")
+                op = row.operator("flow_sim.edit_list", text="", icon='X')
+                op.kind, op.index = 'SOURCE', k
+            row = box.row(align=True)
+            row.operator("flow_sim.load_config", icon='IMPORT')
+            row.operator("flow_sim.save_config", icon='EXPORT')
         lines = readout(context, obj)
         if lines:
             box = layout.box()
@@ -551,7 +779,9 @@ class FLOW_PT_chemistry(FlowPanel, bpy.types.Panel):
         op = layout.operator("flow_sim.edit_list", text="Add Reaction", icon='ADD')
         op.kind, op.index = 'REACTION', -1
         layout.operator("flow_sim.starters")
-        if net.chemicals:
+        if len(net.chemicals) > 40:
+            layout.label(text="Colors come from the extension")
+        elif net.chemicals:
             layout.label(text="Colors")
             for item in net.chemicals:
                 layout.prop(item, "color", text=item.name)
@@ -567,8 +797,12 @@ class FLOW_PT_display(FlowPanel, bpy.types.Panel):
         for key in ("show_labels", "show_particles", "show_field", "see_through"):
             layout.prop(net, key)
         layout.label(text="Used the next time you calculate:")
-        for key in ("electric_color", "fluid_color", "particles", "particle_speed"):
-            layout.prop(net, key)
+        layout.prop(net, "electric_color")
+        layout.prop(net, "fluid_color")
+        if net.fluid_color == 'CHEMICAL':
+            layout.prop_search(net, "color_chemical", net, "chemicals")
+        layout.prop(net, "particles")
+        layout.prop(net, "particle_speed")
 
 
 class FLOW_PT_examples(FlowPanel, bpy.types.Panel):
@@ -578,6 +812,8 @@ class FLOW_PT_examples(FlowPanel, bpy.types.Panel):
         col = self.layout.column(align=True)
         for kind in examples.BUILD:
             col.operator("flow_sim.example", text=kind.title()).kind = kind
+        for kind, (label, _build) in packs.examples().items():
+            col.operator("flow_sim.example", text=label).kind = kind
 
 
 def draw_labels():
@@ -612,9 +848,10 @@ def draw_labels():
     blf.disable(0, blf.SHADOW)
 
 
-CLASSES = (FlowLink, FlowContent, FlowReaction, FlowChemical, FlowPart, FlowNet, FLOW_OT_run,
+CLASSES = (FlowLink, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowNet, FLOW_OT_run,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
-           FLOW_OT_example, FLOW_OT_export, FLOW_PT_network, FLOW_PT_part, FLOW_PT_links,
+           FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
+           FLOW_OT_example, FLOW_OT_export, FLOW_OT_measure, FLOW_PT_network, FLOW_PT_part, FLOW_PT_links,
            FLOW_PT_chemistry, FLOW_PT_display, FLOW_PT_examples)
 _handle = None
 

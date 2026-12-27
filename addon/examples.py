@@ -85,14 +85,14 @@ def contain(obj, **grams):
 def electricity(context):
     """A generator and a battery share two loads. The switch closes at frame 40."""
     net, start = context.scene.flow_net, context.scene.flow_net.frame_start
-    net.time_scale = 60
+    net.time_scale = 1800
     c = context
     made = [
         box(c, "Generator", 'GENERATOR', (0, 0, 0.4), (0.8, 0.8, 0.8), volts=125, max_amps=20,
             inner_ohms=0.2),
         tube(c, "Main Cable", 'CABLE', [(0.4, 0, 0.4), (4, 0, 0.4)], 0.05, diameter=3, rating=25),
-        box(c, "Battery", 'BATTERY', (2.2, -1.6, 0.35), (1, 0.6, 0.7), volts=120, inner_ohms=1.5,
-            max_amps=30, battery_wh=100, fill=30),
+        box(c, "Battery", 'BATTERY', (2.2, -1.45, 0.35), (0.5, 0.3, 0.7), volts=120,
+            technology='LFP', fill=30),
         tube(c, "Battery Cable", 'CABLE', [(2.2, -1.3, 0.4), (2.2, 0, 0.4)], 0.05, diameter=3),
         tube(c, "Lamp Cable", 'CABLE', [(4, 0, 0.4), (4, 2, 0.4), (5.5, 2, 0.4)], 0.05,
              diameter=1.6),
@@ -118,8 +118,8 @@ def water(context):
         tube(c, "Suction Pipe", 'PIPE', [(0.97, 0, 0.3), (2.07, 0, 0.3)], 0.06),
         box(c, "Pump", 'PUMP', (2.3, 0, 0.3), (0.5, 0.5, 0.5), psi=25, max_gpm=500, volts=48,
             powered=True),
-        box(c, "Pump Battery", 'BATTERY', (2.3, -2, 0.3), (0.8, 0.6, 0.6), volts=48,
-            inner_ohms=0.01, max_amps=200, battery_wh=400, fill=90),
+        box(c, "Pump Battery", 'BATTERY', (2.3, -1.9, 0.3), (0.5, 0.4, 0.4), volts=48,
+            technology='LFP', fill=90),
         tube(c, "Pump Cable", 'CABLE', [(2.3, -1.72, 0.3), (2.3, -0.23, 0.3)], 0.04, diameter=8),
         tube(c, "Riser Pipe", 'PIPE', [(2.53, 0, 0.3), (3.8, 0, 0.3), (3.8, 0, 4.6),
                                        (5.23, 0, 4.6)], 0.06),

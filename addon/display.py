@@ -5,7 +5,7 @@ import math
 import bpy
 import numpy as np
 
-from . import build, chemistry, geometry
+from . import build, geometry
 from .model import COLUMNS, GALLON, GPM, PSI, TUBES
 
 RAMPS = {
@@ -33,6 +33,18 @@ def mixture_color(sim, conc, chemicals):
     own = grams @ colors / np.maximum(total, 1e-12)[..., None]
     strength = 1 - np.exp(-4 * total / max(float(total.max()), 1e-9))
     return WATER + (own - WATER) * strength[..., None], strength
+
+
+def one_color(sim, conc, net):
+    """Shade plain water toward one chemical's colour by how much there is."""
+    if net.color_chemical not in sim.mix.names:
+        sim.notes.append(f"No part holds {net.color_chemical or 'the chemical to color by'}, "
+                         "so the fluid shows as plain water")
+        return np.broadcast_to(WATER, conc.shape[:-1] + (3,)), np.zeros(conc.shape[:-1])
+    amount = conc[..., sim.mix.names.index(net.color_chemical)]
+    value = _norm(amount, floor=True)
+    tint = np.array(tuple(net.chemicals[net.color_chemical].color))
+    return WATER * 0.4 + (tint - WATER * 0.4) * value[..., None], value
 
 
 def _norm(x, floor=False):
@@ -82,7 +94,7 @@ def bake(sim, domain, scene):
                         head[:, [node]], np.zeros((frames, 1)), node)
             continue
         store = part.role in {'TANK', 'BATTERY'}
-        points, spacing = part.shape.fill_points(10 if store else 5)
+        points, spacing = part.shape.fill_points(10 if store else 5, part.role == 'TANK')
         points = points + np.random.default_rng(k).uniform(-0.25, 0.25, points.shape) * spacing
         show = None
         if part.role == 'TANK':
@@ -105,6 +117,8 @@ def bake(sim, domain, scene):
     mode = net.fluid_color if fluid else net.electric_color
     if mode == 'MIXTURE':
         color, value = mixture_color(sim, rec['conc'][:, cells], net.chemicals)
+    elif mode == 'CHEMICAL':
+        color, value = one_color(sim, rec['conc'][:, cells], net)
     else:
         source = {'POTENTIAL': pots, 'FLOW': flows, 'LOSS': losses}[mode]
         value = _norm(source * (shown > 0), floor=True)
@@ -118,6 +132,8 @@ def bake(sim, domain, scene):
     ]
     if fluid:
         for i, name in enumerate(sim.mix.names):
+            if sim.engine and name not in {*sim.engine.main, net.color_chemical}:
+                continue        # fifty substances per point would make huge files
             attrs.append((f"chem_{name}", 'FLOAT',
                           rec['conc'][:, cells, i] * sim.mix.mass[i]))
     label = "Fluid" if fluid else "Electric"
@@ -133,9 +149,13 @@ def bake(sim, domain, scene):
         amount = np.stack([(rec['conc'][:, sim.cells_of(p)]).mean(axis=1) * sim.mix.mass
                            for p in parts], axis=1)
         props['flow_mixture'] = amount.astype(float).ravel().tolist()
+        if sim.engine:
+            props['flow_readouts'] = ['|'.join(r) for r in sim.engine.readouts]
+            props['flow_main'] = list(sim.engine.main)
+            props['flow_life'] = np.nan_to_num(rec['life'], nan=-1.0).ravel().tolist()
     field = build.playback_object(
         scene, f"{label} Network", np.broadcast_to(pos, (frames,) + pos.shape), attrs, 0,
-        net.frame_start, 0.55 if mode != 'MIXTURE' else 0.8, net.show_field,
+        net.frame_start, 0.55 if mode not in {'MIXTURE', 'CHEMICAL'} else 0.8, net.show_field,
         {**props, 'flow_kind': 'FIELD'})
     carriers = _particles(sim, domain, scene, parts, mode, label, color, cells, owner, pos)
     return field, carriers
@@ -176,7 +196,7 @@ def _particles(sim, domain, scene, parts, mode, label, color, cells, owner, pos)
     lengths = np.array([geometry.path_lengths(r[0])[-1] for r in routes])
     counts = np.maximum(np.rint(net.particles * lengths / lengths.sum()), 2).astype(int)
     flow = np.stack([q[:, r[1]] * r[2] for r in routes], axis=1)
-    areas = np.array([parts[r[4]].section if parts[r[4]].role == 'PIPE' else 0 for r in routes])
+    areas = np.array([parts[r[4]].hold if parts[r[4]].role == 'PIPE' else 0 for r in routes])
     drive = np.abs(flow)
     if domain == 'FLUID' and areas.any():
         drive = drive / np.where(areas > 0, areas, areas[areas > 0].mean())
@@ -207,7 +227,7 @@ def _particles(sim, domain, scene, parts, mode, label, color, cells, owner, pos)
         out_vel.append(way * (pace[:, k] * reach)[:, None, None])
         out_speed.append(speed)
         out_size.append(np.where(live, r * 0.13, 0) * np.ones(n))
-        if mode == 'MIXTURE':
+        if mode in {'MIXTURE', 'CHEMICAL'}:
             mine = np.nonzero(owner == part)[0]
             near = np.argmin(np.linalg.norm(pos[mine][None] - geometry.along(
                 path, np.linspace(0, 1, 24) * length)[:, None], axis=2), axis=1)
@@ -235,7 +255,7 @@ _cache = {}
 
 
 def table_of(obj):
-    """(table, mixture) arrays of a network object, cached by mesh."""
+    """(table, mixture, life) arrays of a network object, cached by mesh."""
     key = (obj.name, obj.data.name, len(obj['flow_table']))
     stamp = obj.get('flow_stamp', 0)
     if _cache.get(key, (None,))[0] != stamp:
@@ -244,8 +264,13 @@ def table_of(obj):
         mixture = None
         if 'flow_mixture' in obj:
             mixture = np.array(obj['flow_mixture'][:]).reshape(frames, parts, -1)
-        _cache.clear()
-        _cache[key] = (stamp, table, mixture)
+        life = None
+        if 'flow_life' in obj:
+            life = np.array(obj['flow_life'][:]).reshape(frames, parts, -1)
+        _cache.pop(key, None)
+        if len(_cache) > 3:
+            _cache.clear()
+        _cache[key] = (stamp, table, mixture, life)
     return _cache[key][1:]
 
 
@@ -261,7 +286,7 @@ def lines_for(obj, part_name, frame):
     if part_name not in names:
         return []
     k = names.index(part_name)
-    table, mixture = table_of(obj)
+    table, mixture, life = table_of(obj)
     f = int(np.clip(frame - obj['flow_frame_start'], 0, obj['flow_frames'] - 1))
     row = dict(zip(COLUMNS, table[f, k]))
     role = obj['flow_part_roles'][k]
@@ -277,11 +302,20 @@ def lines_for(obj, part_name, frame):
     out = [f"{_num(row['pot'] / PSI)} psi", f"{_num(row['flow'] / GPM)} gpm"]
     if role == 'PIPE':
         out.append(f"{_num(row['speed'] / 0.3048)} ft/s")
+        out.append(f"holds {_num(row['store'] / GALLON)} gal")
     if role == 'TANK':
         out.append(f"{_num(row['store'] / GALLON)} gal ({row['fill'] * 100:.0f}%)")
     if role == 'PUMP':
         out.append(f"{_num(row['watts'])} W into the fluid")
-    if mixture is not None:
+    if life is not None:
+        for text, value in zip(obj['flow_readouts'], life[f, k]):
+            _key, label, unit = text.split('|')
+            if value >= 0:
+                out.append(f"{label} {_num(value)} {unit}".rstrip())
+        if role == 'PIPE':
+            amounts = dict(zip(obj['flow_chemicals'], mixture[f, k]))
+            out += [f"{key} {_num(amounts[key] * 1000)} mg/L" for key in obj['flow_main']]
+    elif mixture is not None:
         for name, grams in zip(obj['flow_chemicals'], mixture[f, k]):
             if grams >= 5e-4:
                 out.append(f"{name} {_num(grams)} g/L")
@@ -290,7 +324,7 @@ def lines_for(obj, part_name, frame):
 
 def export_rows(obj):
     """Header and rows of every part at every frame, for a CSV file."""
-    table, mixture = table_of(obj)
+    table, mixture, life = table_of(obj)
     fluid = obj['flow_unit_type'] == 'FLUID'
     chems = list(obj.get('flow_chemicals', ()))
     if fluid:
@@ -301,7 +335,9 @@ def export_rows(obj):
         scale = np.array((1, 1, 1, 1, 100, 1, 1))
     use = [k for k, h in enumerate(head) if h]
     yield ["frame", "seconds", "part", "type", *(h for h in head if h),
-           *(f"{c}_g_per_L" for c in chems)]
+           *(f"{c}_g_per_L" for c in chems),
+           *((f"{k}_{u}" if u else k).replace(" ", "_").replace("/", "_per_")
+             for k, _label, u in (t.split('|') for t in obj.get('flow_readouts', ())))]
     for f in range(len(table)):
         for k, name in enumerate(obj['flow_part_names']):
             row = [obj['flow_frame_start'] + f, round(f * obj['flow_seconds_per_frame'], 6),
@@ -309,4 +345,6 @@ def export_rows(obj):
             row += [f"{v:.6g}" for v in (table[f, k] * scale)[use]]
             if mixture is not None:
                 row += [f"{v:.6g}" for v in mixture[f, k]]
+            if life is not None:
+                row += [f"{v:.6g}" if v >= 0 else "" for v in life[f, k]]
             yield row

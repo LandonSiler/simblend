@@ -6,11 +6,12 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from . import chemistry, geometry
+from . import batteries, chemistry, geometry, packs
 from .solver import GRAVITY, Network, mix_step
 
 PSI = 6894.757
 GPM = 6.30902e-5
+SAFE_SPEED = 3.05     # m/s, 10 ft/s, a common upper design limit for water pipes
 GALLON = 3.785411784e-3
 
 ELECTRIC = {'GENERATOR', 'BATTERY', 'CABLE', 'SWITCH', 'LOAD'}
@@ -55,6 +56,15 @@ def domains(obj):
     if role == 'PUMP' and obj.flow_part.powered:
         return ('ELECTRIC', 'FLUID')
     return ('FLUID',) if role in FLUID else ()
+
+
+def safe_amps(section, rho):
+    """Steady current a cable of this section (m2) carries without overheating.
+
+    Fitted to the usual building-wire tables for copper at 75 C: 25 A at 3.31 mm2 (12 AWG)
+    and 230 A at 107 mm2 (4/0 AWG). Other metals follow from equal heat.
+    """
+    return 11.6 * (section * 1e6) ** 0.64 * math.sqrt(RESISTIVITY['COPPER'] / rho)
 
 
 def connect_mode(obj, net):
@@ -129,9 +139,19 @@ class Simulation:
         if part.role in TUBES:
             part.path, dia = geometry.tube(shape)
             part.mesh_radius = dia / 2
-            part.length = s.length or float(geometry.path_lengths(part.path)[-1]) * u
-            part.dia = (s.diameter or dia * u * 1000) / 1000
+            hold, flow, conduct = (x * u for x in geometry.bore(shape, part.path, dia))
+            length = float(geometry.path_lengths(part.path)[-1]) * u
+            part.length = self._within(s, "Length", s.length, length, "m", least=True)
+            wide = self._within(s, "Width", s.diameter / 1000, hold, "mm", 1000)
+            # A chosen width is a round, even bore. Otherwise the mesh decides.
+            part.dia = wide if s.diameter else conduct if part.role == 'CABLE' else flow
             part.section = math.pi * part.dia ** 2 / 4
+            part.hold = math.pi * wide ** 2 / 4
+            if part.role == 'CABLE':
+                rho = (s.resistivity * 1e-8 if s.metal == 'CUSTOM' else RESISTIVITY[s.metal])
+                part.ohms = self._within(s, "Resistance", s.ohms, rho * part.length / part.section,
+                                         "ohm", least=True)
+                part.safe_amps = safe_amps(part.section, rho)
             total = float(geometry.path_lengths(part.path)[-1])
             stops = []
             for spot in part.spots:
@@ -163,24 +183,74 @@ class Simulation:
                     self.notes.append(f"{part.obj.name} needs a connection on both sides"
                                       + (" of its flow direction" if part.role == 'PUMP' else ""))
         elif part.role == 'TANK':
-            volume, low, high, _ = shape.cavity()
-            part.capacity = s.capacity * GALLON if s.capacity else volume * u ** 3
+            volume, low, high = shape.room()
+            part.capacity = self._tank_size(s, volume * u ** 3)
+            part.mesh_volume = part.capacity
+            pack = packs.pack_of(part.obj)
+            if pack:
+                part.capacity *= pack.open_share(part.obj)
+            elif s.behavior:
+                self.notes.append(f"{part.obj.name} needs an extension that is not installed "
+                                  f"({s.behavior.split('.')[0]}), so it acts as a plain tank")
             if part.capacity <= 0:
-                raise ValueError(f"{part.obj.name} has no volume. Set its Capacity")
-            part.low, part.high = low[2] * u, high[2] * u
+                raise ValueError(f"{part.obj.name} can't hold fluid, because it has no volume. "
+                                 "Turn on Unrealistic Amounts and set its Capacity")
+            part.low, part.high = low * u, high * u
             part.footprint = part.capacity / max(part.high - part.low, 1e-9)
-            part.volume = part.capacity * s.fill / 100
+            part.footprint_mesh = volume * u ** 2 / max(high - low, 1e-9)
+            part.volume = part.start_volume = part.capacity * s.fill / 100
         elif part.role == 'BATTERY':
-            part.energy = s.battery_wh * 3600 * s.fill / 100
+            part.limits = batteries.Limits(s, shape.bulk() * u ** 3 * 1000)
+            self.notes += part.limits.notes
+            part.energy = part.limits.wh * 3600 * s.fill / 100
         if part.role == 'VALVE':
             part.dia = s.diameter / 1000
 
+    def _within(self, s, what, wanted, own, unit, scale=1, least=False):
+        """A chosen size, held to the mesh's own unless unrealistic amounts are allowed."""
+        if not wanted:
+            return own
+        over = wanted < own * 0.98 if least else wanted > own * 1.02
+        if over and not s.unrealistic:
+            self.notes.append(f"{s.id_data.name}: {what} {batteries.short(wanted * scale)} {unit} does not match "
+                              f"the mesh, so {batteries.short(own * scale)} {unit} is used. "
+                              "Unrealistic Amounts lifts this")
+            return own
+        return wanted
+
+    def _tank_size(self, s, most):
+        """Capacity in m3: the mesh's own, unless a smaller or an unrealistic one is set."""
+        wanted = s.capacity * GALLON
+        if not wanted:
+            return most
+        if wanted > most * 1.001 and not s.unrealistic:
+            self.notes.append(f"{s.id_data.name}: {batteries.short(s.capacity)} gal does not fit in the mesh, so "
+                              f"{batteries.short(most / GALLON)} gal is used. Unrealistic Amounts lifts this")
+            return most
+        return wanted
+
     def _chemistry(self):
+        self.engine = None
+        users = [p for p in self.parts['FLUID'].values() if p.role in {'TANK', 'SUPPLY'}]
+        for pack in packs.packs().values():
+            engine = pack.engine(self, users)
+            if engine and self.engine:
+                self.notes.append(f"Only one pack can run the chemistry, so {pack.name} is off")
+            elif engine:
+                self.engine = engine
+        if self.engine:
+            self.mix = chemistry.Mix(self.engine.names, [])
+            self.mix.mass = np.array(self.engine.mass, float)
+            return
         rules, names = [], []
         for part in self.parts['FLUID'].values():
             if part.role in {'TANK', 'SUPPLY'}:
                 for item in part.obj.flow_part.contents:
                     name = item.name.strip()
+                    if name and name not in names:
+                        names.append(name)
+                for item in part.obj.flow_part.sources if part.role == 'TANK' else ():
+                    name = item.chemical.strip()
                     if name and name not in names:
                         names.append(name)
         if names:
@@ -205,6 +275,8 @@ class Simulation:
 
     def _contents(self, part):
         """Starting or supplied mixture, in mol/L."""
+        if self.engine:
+            return self.engine.starting(part)
         out = np.zeros(len(self.mix.names))
         for item in part.obj.flow_part.contents:
             name = item.name.strip()
@@ -218,6 +290,36 @@ class Simulation:
     def _surface(self, part):
         return part.low + part.volume / part.footprint
 
+    def _height(self, part, spot):
+        return float(np.clip(spot['point'][2] * self.unit, part.low, part.high))
+
+    def _set_limits(self, q, dt, blend):
+        """Let out only the fluid above each joint, plus what flows in meanwhile.
+
+        Returns the largest change, compared with the flow through the vessel.
+        """
+        change = 0.0
+        for part in self.parts['FLUID'].values():
+            if part.role != 'TANK':
+                continue
+            # sign is 1 where the branch leaves this part
+            outs = [s['sign'] * q[s['branch']] if q is not None else 0.0 for s in part.spots]
+            for k, spot in enumerate(part.spots):
+                others = sum(x for i, x in enumerate(outs) if i != k)
+                above = (part.volume - (self._height(part, spot) - part.low)
+                         * part.footprint) / dt
+                limit = max(above - others, 0.0)
+                old = spot.get('limit')
+                if old is None or q is None:
+                    # Start open. Closed loops then settle at their full flow.
+                    spot['limit'] = np.inf
+                    change = np.inf
+                    continue
+                spot['limit'] = old + blend * (limit - old) if np.isfinite(old) else limit
+                if min(limit, old) < outs[k] * 1.001 + 1e-9:       # only limits in use matter
+                    change = max(change, min(abs(limit - old) / max(max(map(abs, outs)), 1e-7), 1e9))
+        return change
+
     def _joint_branch(self, network, one, i, two, j, dt):
         """Join two parts, letting tanks only pour down to the height of the joint."""
         a, b = one.spots[i], two.spots[j]
@@ -228,15 +330,14 @@ class Simulation:
             for part, spot, into in ((two, b, 1), (one, a, -1)):
                 if part.role != 'TANK':
                     continue
-                z = float(np.clip(spot['point'][2] * self.unit, part.low, part.high))
+                z = self._height(part, spot)
                 level = self._surface(part)
-                spare = max(level - z, 0) * part.footprint / dt / len(part.spots)
                 if level < z:
                     offset += into * self.weight * (z - level)
                 if into > 0:
-                    least = max(least, -spare)
+                    least = max(least, -spot['limit'])
                 else:
-                    most = min(most, spare)
+                    most = min(most, spot['limit'])
             k = network.branch(a['node'], b['node'], a=1e3, offset=offset, most=most, least=least)
         a['branch'], a['sign'] = k, 1
         b['branch'], b['sign'] = k, -1
@@ -253,10 +354,8 @@ class Simulation:
                 for k, (p, q) in enumerate(zip(part.stops, part.stops[1:])):
                     share = q - p
                     if role == 'CABLE':
-                        rho = (s.resistivity * 1e-8 if s.metal == 'CUSTOM'
-                               else RESISTIVITY[s.metal])
-                        ohms = s.ohms if s.ohms else rho * part.length / part.section
-                        b = network.branch(part.nodes[k], part.nodes[k + 1], a=ohms * share)
+                        b = network.branch(part.nodes[k], part.nodes[k + 1],
+                                           a=part.ohms * share)
                     else:
                         b = network.branch(
                             part.nodes[k], part.nodes[k + 1],
@@ -278,11 +377,13 @@ class Simulation:
                     part.main = network.branch(ground, here, a=s.inner_ohms, offset=-s.volts,
                                                most=s.max_amps if s.running else 0.0, least=0)
                 elif role == 'BATTERY':
-                    room = s.battery_wh * 3600 - part.energy
+                    lim = part.limits
+                    room = (lim.wh * 3600 - part.energy) / lim.efficiency
+                    left = part.energy / lim.drain(lim.amps_out)
                     part.main = network.branch(
-                        ground, here, a=s.inner_ohms, offset=-s.volts,
-                        most=min(s.max_amps, part.energy / s.volts / dt),
-                        least=-min(s.max_amps, room / s.volts / dt))
+                        ground, here, a=lim.ohms, offset=-s.volts,
+                        most=min(lim.amps_out, left / s.volts / dt),
+                        least=-min(lim.amps_in, room / s.volts / dt))
                 elif role == 'SWITCH':
                     part.main = network.branch(here, part.nodes[1],
                                                a=1e-4 if s.closed else 1e9)
@@ -337,7 +438,7 @@ class Simulation:
         for part in self.parts['FLUID'].values():
             if part.role != 'PIPE':
                 continue
-            whole = part.section * part.length
+            whole = part.hold * part.length
             if not part.segments:
                 volume[part.nodes[0]] = whole
             for seg, (b, na, nb, p, q) in enumerate(part.segments):
@@ -360,21 +461,75 @@ class Simulation:
             if part.role in {'TANK', 'SUPPLY'}:
                 self.conc[part.nodes[0]] = self._contents(part)
 
+    def _split(self, vessels, q, before, dt):
+        """How many short steps the chemistry needs to keep up with the flow."""
+        if not (self.engine or self.mix.rules):
+            return 1
+        shortest = dt
+        for part in vessels:
+            flow = sum(abs(q[s['branch']]) for s in part.spots) / 2
+            if flow > 0:
+                stay = max(before[part.obj.name], 0.02 * part.capacity) / flow
+                shortest = min(shortest, 0.5 * stay)
+        return int(np.clip(np.ceil(dt / shortest), 1, self.net.chem_steps))
+
+    def _feed(self, part, volume, dt):
+        """Apply the sources that the user configured on a tank."""
+        rows = part.obj.flow_part.sources
+        if not rows or volume <= 1e-6:
+            return
+        cell = self.conc[part.nodes[0]]
+        for item in rows:
+            name = item.chemical.strip()
+            if self.engine:
+                share = self.engine.one_gram(name)
+            elif name in self.mix.names:
+                share = np.zeros(len(cell))
+                share[self.mix.names.index(name)] = 1 / self.mix.mass[self.mix.names.index(name)]
+            else:
+                continue
+            if share is None:
+                continue
+            if item.kind == 'GRAMS':
+                cell += share * item.amount * dt / 3600 / (volume * 1000)
+            else:
+                used = share > 0
+                cell[used] *= math.exp(item.amount / 100 * dt / 3600)
+        np.maximum(cell, 0, out=cell)
+
     def _carry(self, q, before, dt):
+        """Move, mix and react. before holds each vessel's volume at the start."""
         if not self.mix.names:
             return
-        after = self.volume.copy()
-        inflow = np.zeros_like(self.conc)
-        old = self.volume.copy()
-        for part in self.parts['FLUID'].values():
-            node = part.nodes[0]
-            if part.role == 'TANK':
-                old[node], after[node] = before[part.obj.name], part.volume
-            elif part.role == 'SUPPLY':
-                inflow[node] = max(q[part.main], 0) * self._contents(part)
+        vessels = [p for p in self.parts['FLUID'].values() if p.role == 'TANK']
+        supplies = [p for p in self.parts['FLUID'].values() if p.role == 'SUPPLY']
         links = (self.links[:, 0], self.links[:, 1], q[self.links[:, 2]])
-        self.conc = mix_step(old, after, self.conc, links, inflow, dt)
-        self.conc = self.mix.react(self.conc, dt)
+        inflow = np.zeros_like(self.conc)
+        for part in supplies:
+            inflow[part.nodes[0]] = max(q[part.main], 0) * self._contents(part)
+        parts = self._split(vessels, q, before, dt)
+        keep = None
+        if self.engine:
+            keep = np.zeros_like(self.conc)
+            for part in vessels:
+                keep[part.nodes[0]] = self.engine.kept(part)
+        gain = {p.obj.name: (p.volume - before[p.obj.name]) / parts for p in vessels}
+        now = dict(before)
+        for _ in range(parts):
+            old, new = self.volume.copy(), self.volume.copy()
+            for part in vessels:
+                name, node = part.obj.name, part.nodes[0]
+                old[node] = now[name]
+                now[name] = new[node] = max(now[name] + gain[name], 0.0)
+            self.conc = mix_step(old, new, self.conc, links, inflow, dt / parts, keep)
+            for part in vessels:
+                name = part.obj.name
+                self._feed(part, now[name], dt / parts)
+                if self.engine:
+                    now[name] = self.engine.advance(part, now[name], dt / parts)
+            self.conc = self.mix.react(self.conc, dt / parts)
+        for part in vessels:
+            part.volume = now[part.obj.name]
 
     # ---- time
 
@@ -387,8 +542,9 @@ class Simulation:
                     for o in parts_in(scene))
         home = scene.frame_current
         flows = {'ELECTRIC': None, 'FLUID': None}
-        self.record = {d: dict(head=[], q=[], table=[], level=[], conc=[]) for d in self.parts}
+        self.record = {d: dict(head=[], q=[], table=[], level=[], conc=[], life=[]) for d in self.parts}
         unsettled = 0
+        self.clock = 0.0
         for part in self.parts['FLUID'].values():
             part.speed = 0.0
         try:
@@ -396,15 +552,14 @@ class Simulation:
                 if keyed:
                     scene.frame_set(net.frame_start + f)
                 for step in range(steps):
+                    self.clock = (f * steps + step) * dt
                     for d in ('ELECTRIC', 'FLUID'):
                         if not self.parts[d]:
                             continue
-                        network = self._build(d, dt)
+                        head, q, network = self._settle(d, flows[d], dt)
                         if d == 'FLUID' and f == step == 0:
                             self.node_count = len(network.fixed)
                             self._cells()
-                        network.q = flows[d]
-                        head, q = network.solve()
                         unsettled += not network.ok
                         flows[d] = q
                         if step == 0:
@@ -417,18 +572,45 @@ class Simulation:
         for d, rec in self.record.items():
             for key in rec:
                 rec[key] = np.array(rec[key])
-        if unsettled:
+        if unsettled > 0.01 * frames * steps:
             self.notes.append(f"{unsettled} of {frames * steps * 2} steps did not fully settle, "
                               "so treat those numbers with care")
+        if self.engine:
+            self.notes += self.engine.alerts()
         self._check_ratings()
+
+    def _settle(self, domain, q, dt):
+        """Solve one network, repeating while the vessels' outflow limits shift."""
+        fluid = domain == 'FLUID'
+        if fluid:
+            self._set_limits(q, dt, 1.0)
+        for turn in range(30 if fluid else 1):
+            network = self._build(domain, dt)
+            network.q = q
+            head, q = network.solve()
+            if not fluid or self._set_limits(q, dt, 0.6 if turn else 0.9) < 2e-3:
+                break
+        else:
+            network.ok = False
+        return head, q, network
+
+    @staticmethod
+    def _battery_flow(part, amps):
+        """Watts out of the store (below 0 while charging) and watts wasted in it."""
+        lim = part.limits
+        watts = amps * lim.volts
+        if amps < 0:
+            return watts, -watts * (1 - lim.efficiency)
+        return watts, watts * (lim.drain(amps) - 1)
 
     def _advance(self, domain, head, q, dt):
         if domain == 'ELECTRIC':
             for part in self.parts[domain].values():
                 s = part.obj.flow_part
                 if part.role == 'BATTERY':
-                    part.energy = float(np.clip(part.energy - q[part.main] * s.volts * dt, 0,
-                                                s.battery_wh * 3600))
+                    out, wasted = self._battery_flow(part, q[part.main])
+                    part.energy = float(np.clip(part.energy - (out + wasted) * dt, 0,
+                                                part.limits.wh * 3600))
                 elif part.role == 'PUMP':
                     pump = self.parts['FLUID'][part.obj.name]
                     share = head[part.nodes[0]] / s.volts if s.running else 0
@@ -466,11 +648,14 @@ class Simulation:
                     lost = loss[part.main]
                 if role == 'BATTERY':
                     store = part.energy / 3600
-                    fill = level = store / s.battery_wh
+                    fill = level = store / part.limits.wh
+                    # Includes the voltage that collapses at the current limit.
+                    lost = q[part.main] * (s.volts - pot) + self._battery_flow(part, q[part.main])[1]
             else:
                 z = float(part.shape.centre[2]) * self.unit
                 if role == 'PIPE':
-                    speed = through / part.section
+                    speed = through / part.hold
+                    store, fill = part.hold * part.length, 1.0
                     z = min((float(p['point'][2]) for p in part.spots),
                             default=float(part.shape.centre[2])) * self.unit
                 elif role == 'PUMP':
@@ -489,6 +674,8 @@ class Simulation:
         rec['q'].append(q.copy())
         rec['table'].append(rows)
         rec['level'].append(levels)
+        if domain == 'FLUID' and self.engine:
+            rec['life'].append(self.engine.report(self.parts[domain].values()))
         if domain == 'FLUID':
             rec['conc'].append(self.conc.copy())
 
@@ -507,3 +694,13 @@ class Simulation:
                     if top > limit:
                         self.notes.append(f"{part.obj.name} reaches {top:.3g} {unit}, "
                                           f"above its {limit:.3g} {unit} rating")
+                elif part.role == 'CABLE' and not part.obj.flow_part.unrealistic:
+                    top = float(table[:, k, 1].max())
+                    if top > part.safe_amps:
+                        self.notes.append(f"{part.obj.name} reaches {top:.3g} A. A cable this thin "
+                                          f"is safe to about {part.safe_amps:.3g} A")
+                if part.role == 'PIPE' and not part.obj.flow_part.unrealistic:
+                    top = float(table[:, k, 6].max())
+                    if top > SAFE_SPEED:
+                        self.notes.append(f"{part.obj.name} reaches {top / 0.3048:.3g} ft/s. Pipes "
+                                          f"usually stay under {SAFE_SPEED / 0.3048:.0f} ft/s")

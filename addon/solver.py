@@ -138,12 +138,13 @@ class Network:
         return head, q
 
 
-def mix_step(volume_old, volume_new, conc, links, inflow, dt):
+def mix_step(volume_old, volume_new, conc, links, inflow, dt, keep=None):
     """One implicit step of dissolved chemicals through well-mixed cells.
 
     conc    (cells, chemicals)
     links   arrays (from, to, flow) with flow in m3/s of either sign
     inflow  (cells, chemicals), entering each cell from outside, conc times m3/s
+    keep    (cells, chemicals), the share that stays behind when fluid leaves a cell
     """
     n = len(conc)
     src, dst, q = links
@@ -153,7 +154,17 @@ def mix_step(volume_old, volume_new, conc, links, inflow, dt):
     came = np.bincount(dst, q, n)
     # Whatever is needed to balance the cell leaves to drains or spills.
     lost = np.maximum(came - (volume_new - volume_old) / dt - out, 0)
-    mat = np.zeros((n, n))
-    np.add.at(mat, (dst, src), -q)
-    mat[np.arange(n), np.arange(n)] += volume_new / dt + out + lost + 1e-15
-    return np.maximum(np.linalg.solve(mat, (volume_old / dt)[:, None] * conc + inflow), 0)
+    rhs = (volume_old / dt)[:, None] * conc + inflow
+    if keep is None:
+        keep = np.zeros_like(conc)
+    result = np.empty_like(conc)
+    # Chemicals that are held back alike share one matrix.
+    kinds, which = np.unique(keep, axis=1, return_inverse=True)
+    for k in range(kinds.shape[1]):
+        go = 1 - kinds[:, k]
+        mat = np.zeros((n, n))
+        np.add.at(mat, (dst, src), -q * go[src])
+        mat[np.arange(n), np.arange(n)] += volume_new / dt + (out + lost) * go + 1e-15
+        pick = which.ravel() == k
+        result[:, pick] = np.linalg.solve(mat, rhs[:, pick])
+    return np.maximum(result, 0)
