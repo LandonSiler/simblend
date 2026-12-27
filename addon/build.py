@@ -1,24 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Create the result objects: baked meshes, playback nodes and materials.
+"""Blender objects for the result: baked meshes, playback nodes, materials.
 
 Every frame is stored in the mesh itself. A geometry nodes modifier keeps the
 vertices of the current frame, so playback and rendering need no handlers and
 also work where the add-on is not installed.
 """
+import time
+
 import bpy
 import numpy as np
 
-RAMPS = {
-    'ELECTRICITY': ((0.0, (0.01, 0.03, 0.25)), (0.45, (0.03, 0.35, 1.0)), (1.0, (0.35, 0.85, 1.0))),
-    'CHEMICAL': ((0.0, (0.10, 0.01, 0.22)), (0.45, (0.85, 0.05, 0.45)), (1.0, (1.0, 0.75, 0.15))),
-    'FLUID': ((0.0, (0.0, 0.05, 0.12)), (0.45, (0.0, 0.12, 0.55)), (1.0, (0.01, 0.22, 0.85))),
-}
-GLOW = {'ELECTRICITY': 2.5, 'CHEMICAL': 1.4, 'FLUID': 1.6}
-CARRIER_TOP = {'ELECTRICITY': (0.45, 0.9, 1.0), 'CHEMICAL': (1.0, 0.8, 0.25),
-               'FLUID': (0.35, 0.95, 1.0)}
-# A filled medium would hide the carriers, so fluid dots are drawn smaller.
-FIELD_SCALE = {'ELECTRICITY': 1.0, 'CHEMICAL': 1.0, 'FLUID': 0.7}
-STRETCH = {'ELECTRICITY': 5.0, 'CHEMICAL': 0.0, 'FLUID': 2.0}
+FIELDS = {'FLOAT_VECTOR': ("vector", np.float32), 'BYTE_COLOR': ("color", np.float32),
+          'INT': ("value", np.int32), 'FLOAT': ("value", np.float32)}
 
 
 def _mesh(name, points, attributes):
@@ -27,8 +20,7 @@ def _mesh(name, points, attributes):
     mesh.vertices.foreach_set("co", np.ascontiguousarray(points, np.float32).ravel())
     for key, kind, data in attributes:
         attr = mesh.attributes.new(key, kind, 'POINT')
-        field = "vector" if kind == 'FLOAT_VECTOR' else "value"
-        dtype = np.int32 if kind == 'INT' else np.float32
+        field, dtype = FIELDS[kind]
         attr.data.foreach_set(field, np.ascontiguousarray(data, dtype).ravel())
     mesh.update()
     return mesh
@@ -41,7 +33,8 @@ def _socket(sockets, name):
     raise KeyError(name)
 
 
-def _material(name, kind, attribute, glow):
+def _material(name, glow):
+    """Glowing material coloured by the baked flow_color attribute."""
     mat = bpy.data.materials.new(name)
     if not mat.node_tree:
         mat.use_nodes = True
@@ -49,33 +42,19 @@ def _material(name, kind, attribute, glow):
     tree.nodes.clear()
     attr = tree.nodes.new("ShaderNodeAttribute")
     attr.attribute_type = 'INSTANCER'
-    attr.attribute_name = attribute
-    ramp = tree.nodes.new("ShaderNodeValToRGB")
-    stops = RAMPS[kind]
-    elements = ramp.color_ramp.elements
-    elements[0].position, elements[0].color = stops[0][0], (*stops[0][1], 1)
-    elements[1].position, elements[1].color = stops[2][0], (*stops[2][1], 1)
-    mid = elements.new(stops[1][0])
-    mid.color = (*stops[1][1], 1)
+    attr.attribute_name = "flow_color"
     emit = tree.nodes.new("ShaderNodeEmission")
     emit.inputs["Strength"].default_value = glow
     out = tree.nodes.new("ShaderNodeOutputMaterial")
-    for i, node in enumerate((attr, ramp, emit, out)):
+    for i, node in enumerate((attr, emit, out)):
         node.location = (i * 260, 0)
-    tree.links.new(attr.outputs["Fac"], ramp.inputs[0])
-    tree.links.new(ramp.outputs["Color"], emit.inputs["Color"])
+    tree.links.new(attr.outputs["Color"], emit.inputs["Color"])
     tree.links.new(emit.outputs[0], out.inputs["Surface"])
-    mat.diffuse_color = (*stops[1][1], 1)
     return mat
 
 
-def _playback_nodes(name, points, frames, start, size, scale_attribute, stretch, material,
-                    scatter=0.0):
-    """Keep the current frame, then draw one small sphere per point.
-
-    scatter shifts the drawn spheres at random so the grid does not show. The
-    vertices themselves, which other tools read, stay on the grid.
-    """
+def _playback_nodes(name, points, frames, start, size, scale_attribute, stretch, material):
+    """Keep the current frame, then draw one small sphere per point."""
     tree = bpy.data.node_groups.new(name, 'GeometryNodeTree')
     tree.interface.new_socket("Geometry", in_out='INPUT', socket_type='NodeSocketGeometry')
     tree.interface.new_socket("Geometry", in_out='OUTPUT', socket_type='NodeSocketGeometry')
@@ -156,16 +135,7 @@ def _playback_nodes(name, points, frames, start, size, scale_attribute, stretch,
         link(align.outputs[0], put.inputs["Rotation"])
     else:
         link(radius, scale.inputs[2])
-    drawn = current
-    if scatter:
-        rand = node("FunctionNodeRandomValue", data_type='FLOAT_VECTOR')
-        _socket(rand.inputs, "Min").default_value = (-scatter,) * 3
-        _socket(rand.inputs, "Max").default_value = (scatter,) * 3
-        shift = node("GeometryNodeSetPosition")
-        link(current, shift.inputs["Geometry"])
-        link(_socket(rand.outputs, "Value"), shift.inputs["Offset"])
-        drawn = shift.outputs[0]
-    link(drawn, put.inputs["Points"])
+    link(current, put.inputs["Points"])
     link(paint.outputs[0], put.inputs["Instance"])
     link(scale.outputs[0], put.inputs["Scale"])
     visible = compare_float(node, link, radius)
@@ -186,87 +156,34 @@ def compare_float(node, link, radius):
     return n.outputs[0]
 
 
-def _result_object(name, mesh, tree, material, medium, rigid, props):
+def playback_object(scene, name, points, attributes, stretch, start, glow, show, props):
+    """One object that plays back points of shape (frames, count, 3)."""
+    frames, count = points.shape[:2]
+    mesh = _mesh(name, points.reshape(-1, 3), attributes)
+    mat = _material(name, glow)
+    mesh.materials.append(mat)
+    tree = _playback_nodes(name, count, frames, start, 1.0 if show else 0.0, "flow_size",
+                           stretch, mat)
     obj = bpy.data.objects.new(name, mesh)
-    mesh.materials.append(material)
-    for coll in (medium.users_collection or (bpy.context.scene.collection,)):
-        coll.objects.link(obj)
-    obj.parent = medium
-    obj.matrix_parent_inverse = medium.matrix_world.inverted() @ rigid
-    mod = obj.modifiers.new("Flow Playback", 'NODES')
-    mod.node_group = tree
+    scene.collection.objects.link(obj)
+    obj.modifiers.new("Flow Playback", 'NODES').node_group = tree
+    obj.hide_select = True
     for key, val in props.items():
         obj[key] = val
+    obj['flow_points'] = count
+    obj['flow_stamp'] = time.time()
     return obj
 
 
-def create(medium, kind, result, origin, spacing, rigid, start, dot_size, carrier_size):
-    """Build the field and carrier objects from a solver result."""
-    frames, n = result['value'].shape
-    dims = result['dims']
-    cells = result['cells']
-    props = {
-        'flow_unit_type': kind, 'flow_frames': frames, 'flow_frame_start': start,
-        'flow_dims': [int(d) for d in dims], 'flow_spacing': float(spacing),
-    }
-
-    velocity = result['velocity'] * spacing
-    speed = np.linalg.norm(velocity, axis=2)
-    top = max(float(np.percentile(speed[speed > 0], 99)) if (speed > 0).any() else 0.0, 1e-9)
-    points = origin + spacing * cells
-    linear = (cells[:, 0] * dims[1] + cells[:, 1]) * dims[2] + cells[:, 2]
-    name = f"{medium.name} Flow Field"
-    mesh = _mesh(name, np.tile(points, (frames, 1)), (
-        ("flow_value", 'FLOAT', result['value']),
-        ("flow_speed", 'FLOAT', np.minimum(speed / top, 1)),
-        ("flow_velocity", 'FLOAT_VECTOR', velocity),
-        ("flow_potential", 'FLOAT', np.tile(result['potential'], frames)),
-        ("flow_medium", 'FLOAT', np.tile(result['medium'], frames)),
-        ("flow_cell", 'INT', np.tile(linear, frames)),
-    ))
-    mat = _material(name, kind, "flow_value", GLOW[kind] * 0.6)
-    tree = _playback_nodes(name, n, frames, start, dot_size * spacing * FIELD_SCALE[kind], "flow_value", 0, mat,
-                           scatter=0.3 * spacing)
-    field = _result_object(name, mesh, tree, mat, medium, rigid,
-                           {**props, 'flow_kind': 'FIELD', 'flow_points': n})
-
-    carriers = None
-    m = result['carrier_pos'].shape[1]
-    if m:
-        name = f"{medium.name} Flow Carriers"
-        vel = result['carrier_vel'] * spacing
-        size = np.linalg.norm(vel, axis=2)
-        cap = max(float(np.percentile(size[size > 0], 99)) if (size > 0).any() else 0.0, 1e-9)
-        mesh = _mesh(name, (origin + spacing * result['carrier_pos']).reshape(-1, 3), (
-            ("flow_speed", 'FLOAT', np.minimum(size / cap, 1)),
-            ("flow_velocity", 'FLOAT_VECTOR', vel),
-            ("flow_alive", 'FLOAT', result['carrier_alive']),
-        ))
-        mat = _material(name, kind, "flow_speed", GLOW[kind])
-        # Slow carriers stay readable: start the ramp above its darkest colour.
-        ramp = next(x for x in mat.node_tree.nodes if x.type == 'VALTORGB').color_ramp
-        ramp.elements[0].color = ramp.elements[1].color
-        ramp.elements[2].color = (*CARRIER_TOP[kind], 1)
-        tree = _playback_nodes(name, m, frames, start, carrier_size * spacing, "flow_alive",
-                               STRETCH[kind], mat)
-        carriers = _result_object(name, mesh, tree, mat, medium, rigid,
-                                  {**props, 'flow_kind': 'CARRIERS', 'flow_points': m})
-    return field, carriers
-
-
-def set_size(obj, size):
-    """Change the drawn size of a result without running it again."""
-    if obj is None:
-        return
-    scale = FIELD_SCALE.get(obj.get('flow_unit_type'), 1.0) if obj.get('flow_kind') == 'FIELD' else 1.0
+def set_shown(obj, show):
+    """Hide the drawn dots but keep the data readable by other tools."""
     for mod in obj.modifiers:
         if mod.type == 'NODES' and mod.node_group and "Dot Size" in mod.node_group.nodes:
-            node = mod.node_group.nodes["Dot Size"]
-            node.outputs[0].default_value = size * obj.get('flow_spacing', 1.0) * scale
+            mod.node_group.nodes["Dot Size"].outputs[0].default_value = 1.0 if show else 0.0
 
 
-def remove_result(obj, medium):
-    if obj is None or obj.parent != medium or 'flow_kind' not in obj:
+def remove_result(obj):
+    if obj is None or 'flow_kind' not in obj:
         return
     mesh = obj.data
     trees = [m.node_group for m in obj.modifiers if m.type == 'NODES' and m.node_group]
@@ -311,28 +228,28 @@ def _shell_material():
     return mat
 
 
-def show_shell(medium, on):
+def show_shell(obj, on):
     """Swap in a see-through material per object; the mesh keeps its own."""
-    if on and 'flow_shell' not in medium:
-        added = not medium.material_slots
+    if on and 'flow_shell' not in obj:
+        added = not obj.material_slots
         if added:
-            medium.data.materials.append(None)
+            obj.data.materials.append(None)
         # Remember each slot as "link|object-level material" to restore later.
-        medium['flow_shell'] = [
+        obj['flow_shell'] = [
             f"{s.link}|{s.material.name if s.link == 'OBJECT' and s.material else ''}"
-            for s in medium.material_slots]
-        medium['flow_shell_added'] = added
+            for s in obj.material_slots]
+        obj['flow_shell_added'] = added
         shell = _shell_material()
-        for slot in medium.material_slots:
+        for slot in obj.material_slots:
             slot.link = 'OBJECT'
             slot.material = shell
-    elif not on and 'flow_shell' in medium:
-        for slot, saved in zip(medium.material_slots, list(medium['flow_shell'])):
+    elif not on and 'flow_shell' in obj:
+        for slot, saved in zip(obj.material_slots, list(obj['flow_shell'])):
             link, _, name = saved.partition("|")
             slot.link = 'OBJECT'
             slot.material = bpy.data.materials.get(name) if name else None
             slot.link = link
-        if medium.get('flow_shell_added') and len(medium.data.materials) == 1:
-            medium.data.materials.pop()
-        del medium['flow_shell']
-        del medium['flow_shell_added']
+        if obj.get('flow_shell_added') and len(obj.data.materials) == 1:
+            obj.data.materials.pop()
+        del obj['flow_shell']
+        del obj['flow_shell_added']
