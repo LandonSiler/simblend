@@ -1,4 +1,4 @@
-# Entropy View 0.1.0
+# Entropy View 0.1.1
 
 A Blender add-on that shows entropy inside an object and how it changes over time.
 It needs Blender 4.5 or newer.
@@ -7,7 +7,7 @@ It needs Blender 4.5 or newer.
 
 1. In Blender, open Edit > Preferences > Get Extensions.
 2. Open the menu at the top right (the down arrow) and choose Install from Disk.
-3. Pick `entropy_view-0.1.0.zip`. You can also drag the zip into the Blender window.
+3. Pick `entropy_view-0.1.1.zip`. You can also drag the zip into the Blender window.
 
 ## See the sample
 
@@ -28,7 +28,9 @@ Set the scene end frame to about 250 to see most of the mixing.
    Fit Range to This Frame.
 
 If the object already has a result from the flow add-on, it is picked for you
-(attribute `flow_value`).
+(attribute `flow_value`). You can hide the flow dots and still see the entropy.
+Other source objects that use modifiers must stay visible, in the viewport and
+in renders, because Blender does not calculate hidden objects.
 
 Move the slice with Axis and Position. Position can be keyframed. Dots fill the
 part behind the slice. Click the color bar to change the colors.

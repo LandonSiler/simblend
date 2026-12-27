@@ -142,9 +142,38 @@ def find_flow_result(obj):
     return next((c for c in obj.children if c.get("flow_kind") == "FIELD"), None)
 
 
+def _baked_frame(source, frame):
+    """The slice of points for one frame of a baked flow result, or None.
+
+    The flow add-on stores every frame in the original mesh and lets a modifier
+    keep one. Reading the original works even if the result is hidden.
+    """
+    points, frames = source.get("flow_points"), source.get("flow_frames")
+    if source.type != 'MESH' or not points or not frames:
+        return None
+    if len(source.data.vertices) != points * frames:
+        return None
+    step = min(max(frame - source.get("flow_frame_start", 1), 0), frames - 1)
+    return slice(step * points, (step + 1) * points)
+
+
+def _is_hidden(source, depsgraph):
+    if depsgraph.mode == 'RENDER':
+        return source.hide_render
+    return source.hide_viewport or not source.visible_get()
+
+
 def read_attribute(source, name, depsgraph):
     """Positions (local to the source) and values of a float point attribute."""
-    data = _source_geometry(source, depsgraph)
+    part = _baked_frame(source, depsgraph.scene.frame_current)
+    if part is not None:
+        data = source.data
+    else:
+        # Blender skips the modifiers of hidden objects, so their values
+        # would be wrong without any warning.
+        if source.modifiers and _is_hidden(source, depsgraph):
+            raise ViewError(f'Unhide "{source.name}" so that its values can be read')
+        data = _source_geometry(source, depsgraph)
     attribute = data.attributes.get(name)
     if attribute is None:
         raise ViewError(f'"{source.name}" has no attribute "{name}"')
@@ -157,7 +186,10 @@ def read_attribute(source, name, depsgraph):
     attribute.data.foreach_get("value", values)
     position = np.empty(count * 3, dtype=np.float32)
     data.attributes["position"].data.foreach_get("vector", position)
-    return position.reshape(-1, 3), np.nan_to_num(values)
+    position = position.reshape(-1, 3)
+    if part is not None:
+        position, values = position[part], values[part]
+    return position, np.nan_to_num(values)
 
 
 def _spread_to_cells(points, values, region, entry):
