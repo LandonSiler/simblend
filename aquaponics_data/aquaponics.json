@@ -1,0 +1,3500 @@
+{
+ "format": 1,
+ "version": "0.1.0",
+ "units": {
+  "amounts": "grams in the container, counted as counted_as",
+  "rates": "per day",
+  "half": "mg/L",
+  "temperature": "C"
+ },
+ "sources": {
+  "fao_feed": {
+   "title": "FAO small-scale aquaponics, appendix 4 (nitrogen budget, nitrification rate, media area)",
+   "url": "https://biblio.arktikfish.com/index.php/small-scale-aquaponic/3020-appendix-4"
+  },
+  "fao_ratio": {
+   "title": "FAO small-scale aquaponics, chapter 8 (feed per m2, stocking, media)",
+   "url": "https://farmhub.ag/resources/library/small-scale-aquaponic-food-production/8-management-and-troubleshooting"
+  },
+  "fao_fish": {
+   "title": "FAO small-scale aquaponics, table 7.1 (fish limits)",
+   "url": "https://farmhub.ag/resources/library/small-scale-aquaponic-food-production/7-fish-in-aquaponics"
+  },
+  "eck": {
+   "title": "Eck et al. 2019, Nutrient cycling in aquaponics systems",
+   "url": "https://orbi.uliege.be/bitstream/2268/238170/1/Eck2019_Chapter_NutrientCyclingInAquaponicsSys.pdf"
+  },
+  "wur": {
+   "title": "Wageningen thesis, tilapia feed minerals and balance (table A.4)",
+   "url": "https://edepot.wur.nl/365927"
+  },
+  "ebeling": {
+   "title": "Ebeling et al. 2006, stoichiometry of nitrifiers, heterotrophs and algae",
+   "url": "https://ag.arizona.edu/azaqua/ista/ISTA7/RecircWorkshop/Workshop%20PP%20%20%26%20Misc%20Papers%20Adobe%202006/7%20Biofiltration/Microbial%20Floc%20Systems/2006%20Aquaculture%20Stoichiometry%20of%20photo-auto-hetero%20-%20Ebeling.pdf"
+  },
+  "loading": {
+   "title": "Recirculating aquaculture workshop, loading and growth",
+   "url": "https://ag.arizona.edu/azaqua/ista/ISTA7/RecircWorkshop/Workshop%20PP%20%20&%20Misc%20Papers%20Adobe%202006/3%20Engineering%20Design/Loading%20%20Growth.pdf"
+  },
+  "wiesmann": {
+   "title": "Growth rates and oxygen constants after Wiesmann, table 1",
+   "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC3165423/table/T1"
+  },
+  "nob": {
+   "title": "Nitrite oxidizer kinetics (Nitrospira, Nitrobacter)",
+   "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC4277589"
+  },
+  "asm1": {
+   "title": "ASM1 activated sludge parameters",
+   "url": "https://arxiv.org/pdf/2205.12557"
+  },
+  "sludge": {
+   "title": "Fish sludge mineralization over 42 days",
+   "url": "https://popups.uliege.be:443/1780-4507/index.php?id=16406"
+  },
+  "emerson": {
+   "title": "Emerson et al. 1975 ammonia pKa, quoted by US EPA 1999",
+   "url": "https://www.waterboards.ca.gov/waterrights/water_issues/programs/bay_delta/docs/cmnt081712/srcsd/usepa99update.pdf"
+  },
+  "phreeqc": {
+   "title": "USGS PHREEQC database phreeqc.dat (carbonate, phosphate, gas constants)",
+   "url": "https://raw.githubusercontent.com/usgs-coupled/phreeqc3/master/database/phreeqc.dat"
+  },
+  "minteq": {
+   "title": "USGS PHREEQC database minteq.v4.dat (calcium phosphate)",
+   "url": "https://raw.githubusercontent.com/usgs-coupled/phreeqc3/master/database/minteq.v4.dat"
+  },
+  "tox": {
+   "title": "Global Seafood Alliance, ammonia, nitrite and nitrate toxicity",
+   "url": "https://www.globalseafood.org/advocate/water-quality-impacts-on-health-and-performance-of-fish-and-shrimp-part-3-the-nitrogenous-compounds-ammonia-nitrite-and-nitrate/"
+  },
+  "nmsu": {
+   "title": "New Mexico State University CR680, aquaponics water quality",
+   "url": "https://pubs.nmsu.edu/_circulars/CR680/"
+  },
+  "iron": {
+   "title": "Kasozi et al. 2019, iron in aquaponics",
+   "url": "https://nru.uncst.go.ug/bitstreams/435cf2e5-b14a-4740-b891-522c11b1ebe7/download"
+  },
+  "lettuce": {
+   "title": "Lettuce tissue analysis, control treatment, table 3",
+   "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7783079/table/T3"
+  },
+  "lettuce_n": {
+   "title": "Bibb lettuce nitrogen kinetics",
+   "url": "https://www.mdpi.com/2077-0472/14/8/1358"
+  },
+  "lettuce_w": {
+   "title": "Iceberg lettuce light and water use",
+   "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10322904"
+  },
+  "uga": {
+   "title": "University of Georgia plant analysis ranges (midpoints used)",
+   "url": "https://aesl.ces.uga.edu/publications/plant/contable.html"
+  },
+  "basil": {
+   "title": "Hydroponic basil leaf nutrients and oil",
+   "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11397607/"
+  },
+  "tomfruit": {
+   "title": "Hydroponic tomato fruit minerals (Durinta)",
+   "url": "https://bibliotecadigital.ipb.pt/bitstreams/bee334d5-07fe-4ac3-9d9f-6d191bd0d92d/download"
+  },
+  "oecd": {
+   "title": "OECD tomato composition consensus document",
+   "url": "https://one.oecd.org/document/env/jm/mono(2008)26/en/pdf"
+  },
+  "calc": {
+   "title": "Calculated from the formula",
+   "url": ""
+  },
+  "estimate": {
+   "title": "Claude's estimate, no source checked",
+   "url": ""
+  }
+ },
+ "context": {
+  "aeration_per_hour": {
+   "default": 0.2,
+   "unit": "1/h",
+   "help": "How fast oxygen and CO2 exchange with air. Sealed pipe 0, still tank 0.2, aerated tank 2 to 5, trickling bed 10"
+  },
+  "light_dli": {
+   "default": 0,
+   "unit": "mol/m2/day",
+   "help": "Light on the plants. Sunny day about 30, grow light about 15"
+  },
+  "water_light_dli": {
+   "default": 0,
+   "unit": "mol/m2/day",
+   "help": "Light that reaches the water. Above 0 lets algae grow"
+  },
+  "biofilter_m2": {
+   "default": 0,
+   "unit": "m2",
+   "help": "Surface for bacteria, on top of the walls. Media litres times area_m2_per_l"
+  },
+  "biofilter_maturity": {
+   "default": 0,
+   "unit": "0 to 1",
+   "help": "Bacteria at the start: 0 is new, 1 is fully cycled. Used only when the container has none"
+  },
+  "anoxic_fraction": {
+   "default": 0.05,
+   "unit": "0 to 1",
+   "help": "Share of the bacteria that gets no oxygen (sludge, dead corners)"
+  },
+  "fish_preset": {
+   "default": "",
+   "unit": "id",
+   "help": "A fish preset"
+  },
+  "fish_kg": {
+   "default": 0,
+   "unit": "kg",
+   "help": "Starting live weight. Used only when contents has no fish_mass"
+  },
+  "feed_preset": {
+   "default": "",
+   "unit": "id",
+   "help": "A feed preset. Empty uses the fish's own"
+  },
+  "feed_g_per_day": {
+   "default": -1,
+   "unit": "g/day",
+   "help": "-1 feeds the preset percent of body weight"
+  },
+  "plant_preset": {
+   "default": "",
+   "unit": "id",
+   "help": "A plant preset"
+  },
+  "plant_m2": {
+   "default": 0,
+   "unit": "m2",
+   "help": "Growing area"
+  },
+  "plant_start_g_dry": {
+   "default": -1,
+   "unit": "g",
+   "help": "-1 starts at 10 g dry per m2. Used only when contents has no plant_mass"
+  },
+  "plant_auto_harvest": {
+   "default": 1,
+   "unit": "0 or 1",
+   "help": "Moves growth beyond the harvest weight to harvest_mass"
+  },
+  "evaporation_l_per_day": {
+   "default": 0,
+   "unit": "L/day",
+   "help": "Water lost from the surface, besides what plants use"
+  },
+  "pressure_atm": {
+   "default": 1,
+   "unit": "atm",
+   "help": "Air pressure"
+  },
+  "co2_ppm": {
+   "default": 427,
+   "unit": "ppm",
+   "help": "Carbon dioxide in the air"
+  }
+ },
+ "species": {
+  "oxygen": {
+   "name": "Dissolved oxygen",
+   "formula": "O2",
+   "phase": "dissolved",
+   "group": "gas",
+   "counted_as": "O2",
+   "elements": {},
+   "charge_per_mol": 0,
+   "mol_g": 31.998,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#7FD4FF"
+  },
+  "inorganic_carbon": {
+   "name": "Carbon dioxide, bicarbonate and carbonate",
+   "formula": "CO2/HCO3-/CO3--",
+   "phase": "dissolved",
+   "group": "gas",
+   "counted_as": "C",
+   "elements": {
+    "C": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 12.011,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#B0B8C0",
+   "note": "Split by pH at read time"
+  },
+  "ammonia_total": {
+   "name": "Total ammonia (NH3 + NH4+)",
+   "formula": "NH3/NH4+",
+   "phase": "dissolved",
+   "group": "nitrogen",
+   "counted_as": "N",
+   "elements": {
+    "N": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 14.007,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#E6D93A",
+   "note": "Same as a test kit's ammonia nitrogen; split by pH"
+  },
+  "nitrite": {
+   "name": "Nitrite",
+   "formula": "NO2-",
+   "phase": "dissolved",
+   "group": "nitrogen",
+   "counted_as": "N",
+   "elements": {
+    "N": 1.0
+   },
+   "charge_per_mol": -1,
+   "mol_g": 14.007,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#C23BD6"
+  },
+  "nitrate": {
+   "name": "Nitrate",
+   "formula": "NO3-",
+   "phase": "dissolved",
+   "group": "nitrogen",
+   "counted_as": "N",
+   "elements": {
+    "N": 1.0
+   },
+   "charge_per_mol": -1,
+   "mol_g": 14.007,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#F07A2B"
+  },
+  "urea": {
+   "name": "Urea",
+   "formula": "CO(NH2)2",
+   "phase": "dissolved",
+   "group": "nitrogen",
+   "counted_as": "N",
+   "elements": {
+    "N": 1,
+    "C": 0.42875
+   },
+   "charge_per_mol": 0,
+   "mol_g": 14.007,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#F2EFB0"
+  },
+  "phosphate": {
+   "name": "Phosphate",
+   "formula": "H2PO4-/HPO4--",
+   "phase": "dissolved",
+   "group": "macronutrient",
+   "counted_as": "P",
+   "elements": {
+    "P": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 30.974,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#3FBF6B"
+  },
+  "potassium": {
+   "name": "Potassium",
+   "formula": "K+",
+   "phase": "dissolved",
+   "group": "macronutrient",
+   "counted_as": "K",
+   "elements": {
+    "K": 1.0
+   },
+   "charge_per_mol": 1,
+   "mol_g": 39.098,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#A46BE0"
+  },
+  "calcium": {
+   "name": "Calcium",
+   "formula": "Ca++",
+   "phase": "dissolved",
+   "group": "macronutrient",
+   "counted_as": "Ca",
+   "elements": {
+    "Ca": 1.0
+   },
+   "charge_per_mol": 2,
+   "mol_g": 40.078,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#EDEDED"
+  },
+  "magnesium": {
+   "name": "Magnesium",
+   "formula": "Mg++",
+   "phase": "dissolved",
+   "group": "macronutrient",
+   "counted_as": "Mg",
+   "elements": {
+    "Mg": 1.0
+   },
+   "charge_per_mol": 2,
+   "mol_g": 24.305,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#8FE3C0"
+  },
+  "sulfate": {
+   "name": "Sulfate",
+   "formula": "SO4--",
+   "phase": "dissolved",
+   "group": "macronutrient",
+   "counted_as": "S",
+   "elements": {
+    "S": 1.0
+   },
+   "charge_per_mol": -2,
+   "mol_g": 32.06,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#F5C542"
+  },
+  "sodium": {
+   "name": "Sodium",
+   "formula": "Na+",
+   "phase": "dissolved",
+   "group": "salt",
+   "counted_as": "Na",
+   "elements": {
+    "Na": 1.0
+   },
+   "charge_per_mol": 1,
+   "mol_g": 22.99,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#C9D4E8"
+  },
+  "chloride": {
+   "name": "Chloride",
+   "formula": "Cl-",
+   "phase": "dissolved",
+   "group": "salt",
+   "counted_as": "Cl",
+   "elements": {
+    "Cl": 1.0
+   },
+   "charge_per_mol": -1,
+   "mol_g": 35.45,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#9BD6A0"
+  },
+  "iron_chelate": {
+   "name": "Chelated iron (Fe-DTPA)",
+   "formula": "Fe-DTPA",
+   "phase": "dissolved",
+   "group": "micronutrient",
+   "counted_as": "Fe",
+   "elements": {
+    "Fe": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 55.845,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#B5391F",
+   "note": "Counted as iron. The chelate's own carbon and nitrogen are left out"
+  },
+  "iron_ferrous": {
+   "name": "Free ferrous iron",
+   "formula": "Fe++",
+   "phase": "dissolved",
+   "group": "micronutrient",
+   "counted_as": "Fe",
+   "elements": {
+    "Fe": 1.0
+   },
+   "charge_per_mol": 2,
+   "mol_g": 55.845,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#7FA36B"
+  },
+  "manganese": {
+   "name": "Manganese",
+   "formula": "Mn++",
+   "phase": "dissolved",
+   "group": "micronutrient",
+   "counted_as": "Mn",
+   "elements": {
+    "Mn": 1.0
+   },
+   "charge_per_mol": 2,
+   "mol_g": 54.938,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#E3A0B8"
+  },
+  "zinc": {
+   "name": "Zinc",
+   "formula": "Zn++",
+   "phase": "dissolved",
+   "group": "micronutrient",
+   "counted_as": "Zn",
+   "elements": {
+    "Zn": 1.0
+   },
+   "charge_per_mol": 2,
+   "mol_g": 65.38,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#A9B7C6"
+  },
+  "copper": {
+   "name": "Copper",
+   "formula": "Cu++",
+   "phase": "dissolved",
+   "group": "micronutrient",
+   "counted_as": "Cu",
+   "elements": {
+    "Cu": 1.0
+   },
+   "charge_per_mol": 2,
+   "mol_g": 63.546,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#2F86D1"
+  },
+  "boron": {
+   "name": "Boron (boric acid)",
+   "formula": "B(OH)3",
+   "phase": "dissolved",
+   "group": "micronutrient",
+   "counted_as": "B",
+   "elements": {
+    "B": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 10.81,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#D9F2D0"
+  },
+  "molybdenum": {
+   "name": "Molybdenum",
+   "formula": "MoO4--",
+   "phase": "dissolved",
+   "group": "micronutrient",
+   "counted_as": "Mo",
+   "elements": {
+    "Mo": 1.0
+   },
+   "charge_per_mol": -2,
+   "mol_g": 95.95,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#8C8CA6"
+  },
+  "organic_dissolved": {
+   "name": "Dissolved organic carbon",
+   "formula": "CH2O",
+   "phase": "dissolved",
+   "group": "organic",
+   "counted_as": "C",
+   "elements": {
+    "C": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 12.011,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#9C7A3C",
+   "note": "Leachate, root exudates and tannin-like color, treated as CH2O"
+  },
+  "sulfide": {
+   "name": "Hydrogen sulfide",
+   "formula": "H2S/HS-",
+   "phase": "dissolved",
+   "group": "gas",
+   "counted_as": "S",
+   "elements": {
+    "S": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 32.06,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#5B4A1E"
+  },
+  "methane": {
+   "name": "Methane",
+   "formula": "CH4",
+   "phase": "dissolved",
+   "group": "gas",
+   "counted_as": "C",
+   "elements": {
+    "C": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 12.011,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#CFCFCF"
+  },
+  "chlorine": {
+   "name": "Free chlorine",
+   "formula": "HOCl",
+   "phase": "dissolved",
+   "group": "tap water",
+   "counted_as": "Cl",
+   "elements": {
+    "Cl": 0.5
+   },
+   "charge_per_mol": 0,
+   "mol_g": 70.9,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#D8F542",
+   "note": "Counted as Cl2"
+  },
+  "chloramine": {
+   "name": "Chloramine",
+   "formula": "NH2Cl",
+   "phase": "dissolved",
+   "group": "tap water",
+   "counted_as": "Cl",
+   "elements": {
+    "Cl": 0.5,
+    "N": 0.19756
+   },
+   "charge_per_mol": 0,
+   "mol_g": 70.9,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#C5E05A",
+   "note": "Counted as Cl2, as test kits do; half of that is chlorine atoms"
+  },
+  "thiosulfate": {
+   "name": "Thiosulfate (dechlorinator)",
+   "formula": "S2O3--",
+   "phase": "dissolved",
+   "group": "tap water",
+   "counted_as": "S",
+   "elements": {
+    "S": 1.0
+   },
+   "charge_per_mol": -1,
+   "mol_g": 32.06,
+   "mobile": true,
+   "settles": 0.0,
+   "color": "#E8E8C8",
+   "note": "Counted as sulfur"
+  },
+  "waste_C": {
+   "name": "Fish waste solids: carbon",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "C",
+   "elements": {
+    "C": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 12.011,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_N": {
+   "name": "Fish waste solids: nitrogen",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "N",
+   "elements": {
+    "N": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 14.007,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_P": {
+   "name": "Fish waste solids: phosphorus",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "P",
+   "elements": {
+    "P": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 30.974,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_K": {
+   "name": "Fish waste solids: potassium",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "K",
+   "elements": {
+    "K": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 39.098,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_Ca": {
+   "name": "Fish waste solids: calcium",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "Ca",
+   "elements": {
+    "Ca": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 40.078,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_Mg": {
+   "name": "Fish waste solids: magnesium",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "Mg",
+   "elements": {
+    "Mg": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 24.305,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_S": {
+   "name": "Fish waste solids: sulfur",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "S",
+   "elements": {
+    "S": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 32.06,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_Na": {
+   "name": "Fish waste solids: sodium",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "Na",
+   "elements": {
+    "Na": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 22.99,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_Cl": {
+   "name": "Fish waste solids: chloride",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "Cl",
+   "elements": {
+    "Cl": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 35.45,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_Fe": {
+   "name": "Fish waste solids: iron",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "Fe",
+   "elements": {
+    "Fe": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 55.845,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_Mn": {
+   "name": "Fish waste solids: manganese",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "Mn",
+   "elements": {
+    "Mn": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 54.938,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_Zn": {
+   "name": "Fish waste solids: zinc",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "Zn",
+   "elements": {
+    "Zn": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 65.38,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_Cu": {
+   "name": "Fish waste solids: copper",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "Cu",
+   "elements": {
+    "Cu": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 63.546,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_B": {
+   "name": "Fish waste solids: boron",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "B",
+   "elements": {
+    "B": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 10.81,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "waste_Mo": {
+   "name": "Fish waste solids: molybdenum",
+   "formula": "",
+   "phase": "suspended",
+   "group": "solid waste",
+   "counted_as": "Mo",
+   "elements": {
+    "Mo": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 95.95,
+   "mobile": true,
+   "settles": 0.8,
+   "color": "#6B4A2B"
+  },
+  "algae": {
+   "name": "Algae",
+   "formula": "C106H263O110N16P",
+   "phase": "suspended",
+   "group": "living",
+   "counted_as": "dry mass",
+   "elements": {
+    "C": 0.358315,
+    "N": 0.063073,
+    "P": 0.008717
+   },
+   "charge_per_mol": 0,
+   "mol_g": null,
+   "mobile": true,
+   "settles": 0.2,
+   "color": "#3E8E2F"
+  },
+  "bacteria_aob": {
+   "name": "Ammonia-oxidizing bacteria (Nitrosomonas type)",
+   "formula": "C5H7O2N",
+   "phase": "attached",
+   "group": "living",
+   "counted_as": "dry mass",
+   "elements": {
+    "C": 0.53092,
+    "N": 0.12383
+   },
+   "charge_per_mol": 0,
+   "mol_g": null,
+   "mobile": false,
+   "settles": 0.0,
+   "color": "#D9A441"
+  },
+  "bacteria_nob": {
+   "name": "Nitrite-oxidizing bacteria (Nitrospira, Nitrobacter)",
+   "formula": "C5H7O2N",
+   "phase": "attached",
+   "group": "living",
+   "counted_as": "dry mass",
+   "elements": {
+    "C": 0.53092,
+    "N": 0.12383
+   },
+   "charge_per_mol": 0,
+   "mol_g": null,
+   "mobile": false,
+   "settles": 0.0,
+   "color": "#B5642E"
+  },
+  "bacteria_het": {
+   "name": "Heterotrophic bacteria",
+   "formula": "C5H7O2N",
+   "phase": "attached",
+   "group": "living",
+   "counted_as": "dry mass",
+   "elements": {
+    "C": 0.53092,
+    "N": 0.12383
+   },
+   "charge_per_mol": 0,
+   "mol_g": null,
+   "mobile": false,
+   "settles": 0.0,
+   "color": "#8A6E52"
+  },
+  "calcium_carbonate": {
+   "name": "Calcium carbonate (limestone, shell, coral)",
+   "formula": "CaCO3",
+   "phase": "settled",
+   "group": "mineral",
+   "counted_as": "CaCO3",
+   "elements": {
+    "Ca": 0.400436,
+    "C": 0.120007
+   },
+   "charge_per_mol": 0,
+   "mol_g": 100.086,
+   "mobile": false,
+   "settles": 0.0,
+   "color": "#F4F1E6"
+  },
+  "calcium_phosphate": {
+   "name": "Calcium phosphate scale",
+   "formula": "Ca3(PO4)2",
+   "phase": "settled",
+   "group": "mineral",
+   "counted_as": "Ca3(PO4)2",
+   "elements": {
+    "Ca": 0.387634,
+    "P": 0.19972
+   },
+   "charge_per_mol": 0,
+   "mol_g": 310.174,
+   "mobile": false,
+   "settles": 0.0,
+   "color": "#E5E9DA"
+  },
+  "iron_oxide": {
+   "name": "Iron hydroxide (rust floc)",
+   "formula": "Fe(OH)3",
+   "phase": "suspended",
+   "group": "mineral",
+   "counted_as": "Fe",
+   "elements": {
+    "Fe": 1.0
+   },
+   "charge_per_mol": 0,
+   "mol_g": 55.845,
+   "mobile": true,
+   "settles": 0.6,
+   "color": "#A3401A"
+  },
+  "fish_mass": {
+   "name": "Fish, live weight",
+   "formula": "",
+   "phase": "organism",
+   "group": "living",
+   "counted_as": "live mass",
+   "elements": {},
+   "charge_per_mol": 0,
+   "mol_g": null,
+   "mobile": false,
+   "settles": 0.0,
+   "color": "#F08A5D"
+  },
+  "plant_mass": {
+   "name": "Plants, dry weight",
+   "formula": "",
+   "phase": "organism",
+   "group": "living",
+   "counted_as": "dry mass",
+   "elements": {},
+   "charge_per_mol": 0,
+   "mol_g": null,
+   "mobile": false,
+   "settles": 0.0,
+   "color": "#4CAF50"
+  },
+  "harvest_mass": {
+   "name": "Harvested plants, dry weight",
+   "formula": "",
+   "phase": "organism",
+   "group": "living",
+   "counted_as": "dry mass",
+   "elements": {},
+   "charge_per_mol": 0,
+   "mol_g": null,
+   "mobile": false,
+   "settles": 0.0,
+   "color": "#8BC34A"
+  }
+ },
+ "reactions": [
+  {
+   "id": "ammonia_oxidation",
+   "name": "Ammonia to nitrite",
+   "key": "ammonia_total",
+   "amounts": {
+    "ammonia_total": -1,
+    "nitrite": 0.9814255,
+    "oxygen": -3.1508356,
+    "inorganic_carbon": -0.079638,
+    "bacteria_aob": 0.15
+   },
+   "kind": "growth",
+   "catalyst": "bacteria_aob",
+   "max_per_day": 5.133333333333334,
+   "half": {
+    "ammonia_total": 1.0,
+    "oxygen": 0.3
+   },
+   "inhibit": {
+    "chlorine": 0.05,
+    "chloramine": 0.2
+   },
+   "ph": [
+    [
+     5.5,
+     0
+    ],
+    [
+     6,
+     0.1
+    ],
+    [
+     7,
+     0.7
+    ],
+    [
+     7.5,
+     1
+    ],
+    [
+     8.5,
+     1
+    ],
+    [
+     9.5,
+     0
+    ]
+   ],
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 36,
+    "zero_at_c": 42
+   },
+   "sources": [
+    "wiesmann",
+    "asm1",
+    "ebeling"
+   ],
+   "note": "Growth 0.77 per day at 20 C. Yield split between the two steps is an estimate that adds up to Ebeling's 0.20 g."
+  },
+  {
+   "id": "nitrite_oxidation",
+   "name": "Nitrite to nitrate",
+   "key": "nitrite",
+   "amounts": {
+    "nitrite": -1,
+    "nitrate": 1,
+    "ammonia_total": -0.0061915,
+    "oxygen": -1.0714945,
+    "inorganic_carbon": -0.026546,
+    "bacteria_nob": 0.05
+   },
+   "kind": "growth",
+   "catalyst": "bacteria_nob",
+   "max_per_day": 21.6,
+   "half": {
+    "nitrite": 0.38,
+    "oxygen": 1.1
+   },
+   "inhibit": {
+    "chlorine": 0.05,
+    "chloramine": 0.2
+   },
+   "ph": [
+    [
+     5.5,
+     0
+    ],
+    [
+     6,
+     0.1
+    ],
+    [
+     7,
+     0.7
+    ],
+    [
+     7.5,
+     1
+    ],
+    [
+     8.5,
+     1
+    ],
+    [
+     9.5,
+     0
+    ]
+   ],
+   "temp": {
+    "theta": 1.06,
+    "ref_c": 20,
+    "full_below_c": 36,
+    "zero_at_c": 42
+   },
+   "sources": [
+    "wiesmann",
+    "nob",
+    "ebeling"
+   ],
+   "note": "Half-saturation is Nitrospira strain BS10 (27 uM)."
+  },
+  {
+   "id": "aerobic_breakdown",
+   "name": "Bacteria eat dissolved organics with oxygen",
+   "key": "organic_dissolved",
+   "amounts": {
+    "organic_dissolved": -1,
+    "oxygen": -1.1455449,
+    "inorganic_carbon": 0.43,
+    "bacteria_het": 1.0736084,
+    "ammonia_total": -0.1329446
+   },
+   "kind": "growth",
+   "catalyst": "bacteria_het",
+   "max_per_day": 3.7257534057483803,
+   "half": {
+    "organic_dissolved": 7.5,
+    "oxygen": 0.25,
+    "ammonia_total": 0.007
+   },
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 36,
+    "zero_at_c": 42
+   },
+   "sources": [
+    "asm1"
+   ]
+  },
+  {
+   "id": "denitrification",
+   "name": "Nitrate to nitrogen gas where oxygen is low",
+   "key": "organic_dissolved",
+   "amounts": {
+    "organic_dissolved": -1,
+    "nitrate": -0.4011663,
+    "air_N2": 0.3971546,
+    "air_N2O": 0.0040117,
+    "inorganic_carbon": 0.43,
+    "bacteria_het": 1.0736084,
+    "ammonia_total": -0.1329446
+   },
+   "kind": "growth",
+   "catalyst": "bacteria_het",
+   "max_per_day": 2.9806027245987043,
+   "half": {
+    "organic_dissolved": 7.5,
+    "nitrate": 0.5,
+    "ammonia_total": 0.007
+   },
+   "inhibit": {
+    "oxygen": 0.25
+   },
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 36,
+    "zero_at_c": 42
+   },
+   "sources": [
+    "asm1"
+   ],
+   "note": "Runs at 0.8 of the aerobic rate. The 1% that leaves as nitrous oxide is an estimate."
+  },
+  {
+   "id": "sulfate_reduction",
+   "name": "Sulfate to hydrogen sulfide in dead zones",
+   "key": "organic_dissolved",
+   "amounts": {
+    "organic_dissolved": -1,
+    "sulfate": -1.3346099,
+    "sulfide": 1.3346099,
+    "inorganic_carbon": 1
+   },
+   "kind": "growth",
+   "catalyst": "bacteria_het",
+   "max_per_day": 0.4,
+   "half": {
+    "organic_dissolved": 7.5,
+    "sulfate": 3
+   },
+   "inhibit": {
+    "oxygen": 0.05,
+    "nitrate": 0.5
+   },
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 36,
+    "zero_at_c": 42
+   },
+   "sources": [
+    "estimate"
+   ]
+  },
+  {
+   "id": "methane_formation",
+   "name": "Organics to methane in dead zones",
+   "key": "organic_dissolved",
+   "amounts": {
+    "organic_dissolved": -1,
+    "methane": 0.5,
+    "inorganic_carbon": 0.5
+   },
+   "kind": "growth",
+   "catalyst": "bacteria_het",
+   "max_per_day": 0.15,
+   "half": {
+    "organic_dissolved": 15
+   },
+   "inhibit": {
+    "oxygen": 0.02,
+    "nitrate": 0.2,
+    "sulfate": 3
+   },
+   "temp": {
+    "theta": 1.08,
+    "ref_c": 20,
+    "full_below_c": 36,
+    "zero_at_c": 42
+   },
+   "sources": [
+    "estimate"
+   ]
+  },
+  {
+   "id": "decay_aob",
+   "name": "Die-off of ammonia bacteria",
+   "key": "bacteria_aob",
+   "amounts": {
+    "bacteria_aob": -1,
+    "waste_C": 0.5309199,
+    "waste_N": 0.1238297
+   },
+   "kind": "first_order",
+   "per_day": 0.132,
+   "temp": {
+    "theta": 1.05,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "asm1"
+   ]
+  },
+  {
+   "id": "decay_nob",
+   "name": "Die-off of nitrite bacteria",
+   "key": "bacteria_nob",
+   "amounts": {
+    "bacteria_nob": -1,
+    "waste_C": 0.5309199,
+    "waste_N": 0.1238297
+   },
+   "kind": "first_order",
+   "per_day": 0.132,
+   "temp": {
+    "theta": 1.05,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "asm1"
+   ]
+  },
+  {
+   "id": "decay_het",
+   "name": "Die-off of heterotrophic bacteria",
+   "key": "bacteria_het",
+   "amounts": {
+    "bacteria_het": -1,
+    "waste_C": 0.5309199,
+    "waste_N": 0.1238297
+   },
+   "kind": "first_order",
+   "per_day": 0.5,
+   "temp": {
+    "theta": 1.05,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "asm1"
+   ]
+  },
+  {
+   "id": "mineralize_C",
+   "name": "Waste solids release carbon",
+   "key": "waste_C",
+   "amounts": {
+    "waste_C": -1,
+    "organic_dissolved": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.0223,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_N",
+   "name": "Waste solids release nitrogen",
+   "key": "waste_N",
+   "amounts": {
+    "waste_N": -1,
+    "ammonia_total": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.0223,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge",
+    "estimate"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_P",
+   "name": "Waste solids release phosphorus",
+   "key": "waste_P",
+   "amounts": {
+    "waste_P": -1,
+    "phosphate": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.0223,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_K",
+   "name": "Waste solids release potassium",
+   "key": "waste_K",
+   "amounts": {
+    "waste_K": -1,
+    "potassium": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.0223,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge",
+    "estimate"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_Ca",
+   "name": "Waste solids release calcium",
+   "key": "waste_Ca",
+   "amounts": {
+    "waste_Ca": -1,
+    "calcium": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.0223,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_Mg",
+   "name": "Waste solids release magnesium",
+   "key": "waste_Mg",
+   "amounts": {
+    "waste_Mg": -1,
+    "magnesium": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.0223,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_S",
+   "name": "Waste solids release sulfur",
+   "key": "waste_S",
+   "amounts": {
+    "waste_S": -1,
+    "sulfate": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.0223,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge",
+    "estimate"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_Na",
+   "name": "Waste solids release sodium",
+   "key": "waste_Na",
+   "amounts": {
+    "waste_Na": -1,
+    "sodium": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.0223,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge",
+    "estimate"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_Cl",
+   "name": "Waste solids release chloride",
+   "key": "waste_Cl",
+   "amounts": {
+    "waste_Cl": -1,
+    "chloride": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.0223,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge",
+    "estimate"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_Fe",
+   "name": "Waste solids release iron",
+   "key": "waste_Fe",
+   "amounts": {
+    "waste_Fe": -1,
+    "iron_ferrous": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.0223,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge",
+    "estimate"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_Mn",
+   "name": "Waste solids release manganese",
+   "key": "waste_Mn",
+   "amounts": {
+    "waste_Mn": -1,
+    "manganese": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.005,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_Zn",
+   "name": "Waste solids release zinc",
+   "key": "waste_Zn",
+   "amounts": {
+    "waste_Zn": -1,
+    "zinc": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.005,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_Cu",
+   "name": "Waste solids release copper",
+   "key": "waste_Cu",
+   "amounts": {
+    "waste_Cu": -1,
+    "copper": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.005,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_B",
+   "name": "Waste solids release boron",
+   "key": "waste_B",
+   "amounts": {
+    "waste_B": -1,
+    "boron": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.0223,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "mineralize_Mo",
+   "name": "Waste solids release molybdenum",
+   "key": "waste_Mo",
+   "amounts": {
+    "waste_Mo": -1,
+    "molybdenum": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.0223,
+   "anoxic_factor": 0.72,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "sludge",
+    "estimate"
+   ],
+   "note": "From about 60% (or 19% for zinc, copper, manganese) released in 42 days."
+  },
+  {
+   "id": "algae_on_ammonia",
+   "name": "Algae grow on ammonia",
+   "key": "algae",
+   "amounts": {
+    "algae": 1,
+    "ammonia_total": -0.063073,
+    "phosphate": -0.008717,
+    "inorganic_carbon": -0.358315,
+    "oxygen": 0.9545728
+   },
+   "kind": "growth",
+   "catalyst": "algae",
+   "max_per_day": 1.2,
+   "half": {
+    "ammonia_total": 0.05,
+    "phosphate": 0.01,
+    "inorganic_carbon": 0.3
+   },
+   "light_half_dli": 8,
+   "temp": {
+    "theta": 1.06,
+    "ref_c": 20,
+    "full_below_c": 32,
+    "zero_at_c": 40
+   },
+   "sources": [
+    "ebeling",
+    "estimate"
+   ],
+   "note": "Stoichiometry is sourced; the growth rate is an estimate."
+  },
+  {
+   "id": "algae_on_nitrate",
+   "name": "Algae grow on nitrate",
+   "key": "algae",
+   "amounts": {
+    "algae": 1,
+    "nitrate": -0.063073,
+    "phosphate": -0.008717,
+    "inorganic_carbon": -0.358315,
+    "oxygen": 1.2427457
+   },
+   "kind": "growth",
+   "catalyst": "algae",
+   "max_per_day": 1.0,
+   "half": {
+    "nitrate": 0.1,
+    "phosphate": 0.01,
+    "inorganic_carbon": 0.3
+   },
+   "inhibit": {
+    "ammonia_total": 0.1
+   },
+   "light_half_dli": 8,
+   "temp": {
+    "theta": 1.06,
+    "ref_c": 20,
+    "full_below_c": 32,
+    "zero_at_c": 40
+   },
+   "sources": [
+    "ebeling",
+    "estimate"
+   ]
+  },
+  {
+   "id": "algae_decay",
+   "name": "Algae die and break down",
+   "key": "algae",
+   "amounts": {
+    "algae": -1,
+    "waste_C": 0.358315,
+    "waste_N": 0.063073,
+    "waste_P": 0.008717
+   },
+   "kind": "first_order",
+   "per_day": 0.1,
+   "temp": {
+    "theta": 1.05,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "estimate"
+   ]
+  },
+  {
+   "id": "urea_breakdown",
+   "name": "Urea to ammonia",
+   "key": "urea",
+   "amounts": {
+    "urea": -1,
+    "ammonia_total": 1,
+    "inorganic_carbon": 0.4287499
+   },
+   "kind": "first_order",
+   "per_day": 1.5,
+   "temp": {
+    "theta": 1.07,
+    "ref_c": 20,
+    "full_below_c": 45,
+    "zero_at_c": 60
+   },
+   "sources": [
+    "estimate"
+   ]
+  },
+  {
+   "id": "sulfide_oxidation",
+   "name": "Hydrogen sulfide back to sulfate",
+   "key": "sulfide",
+   "amounts": {
+    "sulfide": -1,
+    "sulfate": 1,
+    "oxygen": -1.9961323
+   },
+   "kind": "first_order",
+   "per_day": 24,
+   "half": {
+    "oxygen": 1.0
+   },
+   "sources": [
+    "estimate"
+   ]
+  },
+  {
+   "id": "methane_loss",
+   "name": "Methane escapes",
+   "key": "methane",
+   "amounts": {
+    "methane": -1,
+    "air_CH4": 1
+   },
+   "kind": "first_order",
+   "per_day": 10,
+   "sources": [
+    "estimate"
+   ]
+  },
+  {
+   "id": "iron_oxidation",
+   "name": "Free iron rusts out",
+   "key": "iron_ferrous",
+   "amounts": {
+    "iron_ferrous": -1,
+    "iron_oxide": 1,
+    "oxygen": -0.1432447
+   },
+   "kind": "first_order",
+   "per_day": 230,
+   "half": {
+    "oxygen": 1.0
+   },
+   "ph_power": 2,
+   "sources": [
+    "estimate"
+   ],
+   "note": "230 per day at pH 7, 100 times faster per pH unit (Stumm and Lee rate law, from memory)."
+  },
+  {
+   "id": "chelate_breakdown",
+   "name": "Chelated iron breaks down",
+   "key": "iron_chelate",
+   "amounts": {
+    "iron_chelate": -1,
+    "iron_oxide": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.05,
+   "ph": [
+    [
+     4,
+     1
+    ],
+    [
+     7,
+     1
+    ],
+    [
+     8,
+     4
+    ],
+    [
+     9,
+     12
+    ]
+   ],
+   "sources": [
+    "iron",
+    "estimate"
+   ],
+   "note": "Rate fits the usual 2 mg/L dose every 3 weeks. DTPA is stable from pH 4 to 7."
+  },
+  {
+   "id": "chlorine_loss",
+   "name": "Chlorine gasses off",
+   "key": "chlorine",
+   "amounts": {
+    "chlorine": -1,
+    "chloride": 0.5
+   },
+   "kind": "first_order",
+   "per_day": 0.7,
+   "sources": [
+    "estimate"
+   ],
+   "note": "Ends as chloride. Faster with aeration."
+  },
+  {
+   "id": "chloramine_loss",
+   "name": "Chloramine breaks down",
+   "key": "chloramine",
+   "amounts": {
+    "chloramine": -1,
+    "chloride": 0.5,
+    "ammonia_total": 0.1975599
+   },
+   "kind": "first_order",
+   "per_day": 0.1,
+   "sources": [
+    "estimate"
+   ]
+  },
+  {
+   "id": "dechlorinate_chlorine",
+   "name": "Thiosulfate removes chlorine",
+   "key": "chlorine",
+   "amounts": {
+    "chlorine": -1,
+    "thiosulfate": -0.2260931,
+    "sulfate": 0.2260931,
+    "chloride": 0.5
+   },
+   "kind": "first_order",
+   "per_day": 2000,
+   "half": {
+    "thiosulfate": 0.01
+   },
+   "sources": [
+    "calc"
+   ],
+   "note": "4 Cl2 + S2O3-- + 5 H2O. Speed is an estimate."
+  },
+  {
+   "id": "dechlorinate_chloramine",
+   "name": "Thiosulfate removes chloramine",
+   "key": "chloramine",
+   "amounts": {
+    "chloramine": -1,
+    "thiosulfate": -0.2260931,
+    "sulfate": 0.2260931,
+    "chloride": 0.5,
+    "ammonia_total": 0.1975599
+   },
+   "kind": "first_order",
+   "per_day": 1000,
+   "half": {
+    "thiosulfate": 0.01
+   },
+   "sources": [
+    "calc"
+   ],
+   "note": "Releases the ammonia it carried. Speed is an estimate."
+  },
+  {
+   "id": "binding_Cu",
+   "name": "Copper sticks to solids and biofilm",
+   "key": "copper",
+   "amounts": {
+    "copper": -1,
+    "waste_Cu": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.1,
+   "sources": [
+    "estimate"
+   ]
+  },
+  {
+   "id": "binding_Zn",
+   "name": "Zinc sticks to solids and biofilm",
+   "key": "zinc",
+   "amounts": {
+    "zinc": -1,
+    "waste_Zn": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.05,
+   "sources": [
+    "estimate"
+   ]
+  },
+  {
+   "id": "binding_Mn",
+   "name": "Manganese sticks to solids and biofilm",
+   "key": "manganese",
+   "amounts": {
+    "manganese": -1,
+    "waste_Mn": 1
+   },
+   "kind": "first_order",
+   "per_day": 0.03,
+   "sources": [
+    "estimate"
+   ]
+  }
+ ],
+ "minerals": [
+  {
+   "id": "calcite",
+   "solid": "calcium_carbonate",
+   "ions": {
+    "Ca": 1,
+    "CO3": 1
+   },
+   "log_k": [
+    -67.87,
+    -0.051813,
+    0,
+    30.25746,
+    0
+   ],
+   "dissolve_per_day": 0.05,
+   "precipitate_per_day": 0.5,
+   "start_above_si": 0.5,
+   "sources": [
+    "phreeqc",
+    "estimate"
+   ],
+   "note": "Constant is sourced; both speeds and the start point are estimates."
+  },
+  {
+   "id": "calcium_phosphate",
+   "solid": "calcium_phosphate",
+   "ions": {
+    "Ca": 3,
+    "PO4": 2
+   },
+   "log_k": [
+    -28.92,
+    0,
+    0,
+    0,
+    0
+   ],
+   "dissolve_per_day": 0.01,
+   "precipitate_per_day": 0.2,
+   "start_above_si": 1.0,
+   "sources": [
+    "minteq",
+    "estimate"
+   ],
+   "note": "Constant is sourced; both speeds and the start point are estimates."
+  }
+ ],
+ "feeds": {
+  "tilapia_32": {
+   "name": "Tilapia grow-out pellet, 32% protein",
+   "proximate_percent": {
+    "protein": 32,
+    "fat": 6,
+    "carbohydrate": 40,
+    "fiber": 5,
+    "ash": 8,
+    "water": 9
+   },
+   "elements_g_per_kg": {
+    "C": 430,
+    "N": 51.2,
+    "P": 6.83,
+    "K": 2.0,
+    "Ca": 8.0,
+    "Mg": 1.8,
+    "S": 2.83,
+    "Na": 11.78,
+    "Cl": 18.22,
+    "Fe": 0.19,
+    "Mn": 0.08,
+    "Zn": 0.16,
+    "Cu": 0.02,
+    "B": 0.01,
+    "Mo": 0.001
+   },
+   "sources": [
+    "fao_feed",
+    "eck",
+    "wur",
+    "estimate"
+   ],
+   "note": "Nitrogen is protein times 16%. Minerals not given by a source are copied from the measured tilapia feed or estimated."
+  },
+  "omnivore_28": {
+   "name": "Low-protein omnivore pellet, 28%",
+   "proximate_percent": {
+    "protein": 28,
+    "fat": 5,
+    "carbohydrate": 45,
+    "fiber": 6,
+    "ash": 7,
+    "water": 9
+   },
+   "elements_g_per_kg": {
+    "C": 425,
+    "N": 44.8,
+    "P": 6.83,
+    "K": 2.0,
+    "Ca": 8.0,
+    "Mg": 1.8,
+    "S": 2.83,
+    "Na": 11.78,
+    "Cl": 18.22,
+    "Fe": 0.19,
+    "Mn": 0.08,
+    "Zn": 0.16,
+    "Cu": 0.02,
+    "B": 0.01,
+    "Mo": 0.001
+   },
+   "sources": [
+    "eck",
+    "estimate"
+   ],
+   "note": "Nitrogen is protein times 16%. Minerals not given by a source are copied from the measured tilapia feed or estimated."
+  },
+  "fry_45": {
+   "name": "Fry and fingerling crumble, 45%",
+   "proximate_percent": {
+    "protein": 45,
+    "fat": 12,
+    "carbohydrate": 20,
+    "fiber": 3,
+    "ash": 11,
+    "water": 9
+   },
+   "elements_g_per_kg": {
+    "C": 450,
+    "N": 72.0,
+    "P": 12,
+    "K": 2.0,
+    "Ca": 15,
+    "Mg": 1.8,
+    "S": 2.83,
+    "Na": 11.78,
+    "Cl": 18.22,
+    "Fe": 0.19,
+    "Mn": 0.08,
+    "Zn": 0.16,
+    "Cu": 0.02,
+    "B": 0.01,
+    "Mo": 0.001
+   },
+   "sources": [
+    "estimate"
+   ],
+   "note": "Nitrogen is protein times 16%. Minerals not given by a source are copied from the measured tilapia feed or estimated."
+  },
+  "trout_42": {
+   "name": "Trout pellet, 42% protein",
+   "proximate_percent": {
+    "protein": 42,
+    "fat": 20,
+    "carbohydrate": 18,
+    "fiber": 2,
+    "ash": 9,
+    "water": 9
+   },
+   "elements_g_per_kg": {
+    "C": 480,
+    "N": 67.2,
+    "P": 11,
+    "K": 2.0,
+    "Ca": 13,
+    "Mg": 1.8,
+    "S": 2.83,
+    "Na": 11.78,
+    "Cl": 18.22,
+    "Fe": 0.19,
+    "Mn": 0.08,
+    "Zn": 0.16,
+    "Cu": 0.02,
+    "B": 0.01,
+    "Mo": 0.001
+   },
+   "sources": [
+    "fao_fish",
+    "estimate"
+   ],
+   "note": "Nitrogen is protein times 16%. Minerals not given by a source are copied from the measured tilapia feed or estimated."
+  },
+  "prawn_35": {
+   "name": "Prawn pellet, 35% protein",
+   "proximate_percent": {
+    "protein": 35,
+    "fat": 7,
+    "carbohydrate": 35,
+    "fiber": 4,
+    "ash": 10,
+    "water": 9
+   },
+   "elements_g_per_kg": {
+    "C": 420,
+    "N": 56.0,
+    "P": 11,
+    "K": 2.0,
+    "Ca": 18,
+    "Mg": 1.8,
+    "S": 2.83,
+    "Na": 11.78,
+    "Cl": 18.22,
+    "Fe": 0.19,
+    "Mn": 0.08,
+    "Zn": 0.16,
+    "Cu": 0.02,
+    "B": 0.01,
+    "Mo": 0.001
+   },
+   "sources": [
+    "fao_fish",
+    "estimate"
+   ],
+   "note": "Nitrogen is protein times 16%. Minerals not given by a source are copied from the measured tilapia feed or estimated."
+  },
+  "duckweed_dry": {
+   "name": "Dried duckweed",
+   "proximate_percent": {
+    "protein": 35,
+    "fat": 4,
+    "carbohydrate": 34,
+    "fiber": 10,
+    "ash": 12,
+    "water": 5
+   },
+   "elements_g_per_kg": {
+    "C": 390,
+    "N": 56.0,
+    "P": 10,
+    "K": 30,
+    "Ca": 12,
+    "Mg": 4,
+    "S": 5,
+    "Na": 3,
+    "Cl": 8,
+    "Fe": 0.19,
+    "Mn": 0.08,
+    "Zn": 0.16,
+    "Cu": 0.02,
+    "B": 0.01,
+    "Mo": 0.001
+   },
+   "sources": [
+    "estimate"
+   ],
+   "note": "Nitrogen is protein times 16%. Minerals not given by a source are copied from the measured tilapia feed or estimated."
+  },
+  "black_soldier_fly": {
+   "name": "Dried black soldier fly larvae",
+   "proximate_percent": {
+    "protein": 42,
+    "fat": 30,
+    "carbohydrate": 8,
+    "fiber": 8,
+    "ash": 7,
+    "water": 5
+   },
+   "elements_g_per_kg": {
+    "C": 520,
+    "N": 67.2,
+    "P": 8,
+    "K": 12,
+    "Ca": 25,
+    "Mg": 3,
+    "S": 2.83,
+    "Na": 1.5,
+    "Cl": 3,
+    "Fe": 0.19,
+    "Mn": 0.08,
+    "Zn": 0.16,
+    "Cu": 0.02,
+    "B": 0.01,
+    "Mo": 0.001
+   },
+   "sources": [
+    "estimate"
+   ],
+   "note": "Nitrogen is protein times 16%. Minerals not given by a source are copied from the measured tilapia feed or estimated."
+  }
+ },
+ "fish_excretion": {
+  "retained_solid_dissolved": {
+   "C": [
+    0.22,
+    0.25,
+    0.53
+   ],
+   "N": [
+    0.3,
+    0.15,
+    0.55
+   ],
+   "P": [
+    0.34,
+    0.45,
+    0.21
+   ],
+   "K": [
+    0.07,
+    0.11,
+    0.82
+   ],
+   "Ca": [
+    0.268,
+    0.175,
+    0.557
+   ],
+   "Mg": [
+    0.203,
+    0.628,
+    0.169
+   ],
+   "S": [
+    0.35,
+    0.15,
+    0.5
+   ],
+   "Na": [
+    0.03,
+    0,
+    0.97
+   ],
+   "Cl": [
+    0,
+    0,
+    1
+   ],
+   "Fe": [
+    0.05,
+    0.7,
+    0.25
+   ],
+   "Mn": [
+    0.05,
+    0.86,
+    0.09
+   ],
+   "Zn": [
+    0.08,
+    0.81,
+    0.11
+   ],
+   "Cu": [
+    0.04,
+    0.32,
+    0.64
+   ],
+   "B": [
+    0,
+    0.1,
+    0.9
+   ],
+   "Mo": [
+    0.1,
+    0.4,
+    0.5
+   ]
+  },
+  "urea_share_of_dissolved_n": 0.1,
+  "organic_share_of_dissolved_c": 0.02,
+  "uneaten": 0.05,
+  "sources": {
+   "N": "fao_feed",
+   "C": "eck",
+   "P": "eck",
+   "K": "wur, eck",
+   "Ca": "eck, wur",
+   "Mg": "eck, wur",
+   "Na": "wur",
+   "Cl": "wur",
+   "Mn": "eck",
+   "Zn": "wur",
+   "Cu": "wur",
+   "S": "estimate",
+   "Fe": "estimate",
+   "B": "estimate",
+   "Mo": "estimate",
+   "urea_share_of_dissolved_n": "estimate",
+   "uneaten": "eck"
+  },
+  "note": "Respired carbon uses 2.66 g of oxygen per g, so oxygen use follows from the carbon budget."
+ },
+ "fish": {
+  "nile_tilapia": {
+   "name": "Nile tilapia",
+   "temp_survive_c": [
+    14,
+    36
+   ],
+   "temp_best_c": [
+    27,
+    30
+   ],
+   "ammonia_total_max": 2,
+   "nitrite_max": 1,
+   "oxygen_min": 4,
+   "nh3_max": 0.05,
+   "nitrate_max": 500,
+   "ph_range": [
+    6,
+    9
+   ],
+   "protein_percent": [
+    28,
+    32
+   ],
+   "feed_preset": "tilapia_32",
+   "feed_ratio": 1.6,
+   "feed_percent_body_per_day": 1.5,
+   "sources": [
+    "fao_fish",
+    "tox"
+   ]
+  },
+  "common_carp": {
+   "name": "Common carp and koi",
+   "temp_survive_c": [
+    4,
+    34
+   ],
+   "temp_best_c": [
+    25,
+    30
+   ],
+   "ammonia_total_max": 1,
+   "nitrite_max": 1,
+   "oxygen_min": 4,
+   "nh3_max": 0.05,
+   "nitrate_max": 107,
+   "ph_range": [
+    6,
+    9
+   ],
+   "protein_percent": [
+    30,
+    38
+   ],
+   "feed_preset": "tilapia_32",
+   "feed_ratio": 1.7,
+   "feed_percent_body_per_day": 1.5,
+   "sources": [
+    "fao_fish",
+    "tox",
+    "estimate"
+   ]
+  },
+  "channel_catfish": {
+   "name": "Channel catfish",
+   "temp_survive_c": [
+    5,
+    34
+   ],
+   "temp_best_c": [
+    24,
+    30
+   ],
+   "ammonia_total_max": 1,
+   "nitrite_max": 1,
+   "oxygen_min": 3,
+   "nh3_max": 0.05,
+   "nitrate_max": 140,
+   "ph_range": [
+    6,
+    9
+   ],
+   "protein_percent": [
+    25,
+    36
+   ],
+   "feed_preset": "tilapia_32",
+   "feed_ratio": 1.7,
+   "feed_percent_body_per_day": 1.5,
+   "sources": [
+    "fao_fish",
+    "tox",
+    "estimate"
+   ]
+  },
+  "rainbow_trout": {
+   "name": "Rainbow trout",
+   "temp_survive_c": [
+    10,
+    18
+   ],
+   "temp_best_c": [
+    14,
+    16
+   ],
+   "ammonia_total_max": 0.5,
+   "nitrite_max": 0.3,
+   "oxygen_min": 6,
+   "nh3_max": 0.008,
+   "nitrate_max": 80,
+   "ph_range": [
+    6,
+    9
+   ],
+   "protein_percent": [
+    42,
+    42
+   ],
+   "feed_preset": "trout_42",
+   "feed_ratio": 1.2,
+   "feed_percent_body_per_day": 1.5,
+   "sources": [
+    "fao_fish",
+    "tox",
+    "estimate"
+   ]
+  },
+  "flathead_mullet": {
+   "name": "Flathead mullet",
+   "temp_survive_c": [
+    8,
+    32
+   ],
+   "temp_best_c": [
+    20,
+    27
+   ],
+   "ammonia_total_max": 1,
+   "nitrite_max": 1,
+   "oxygen_min": 4,
+   "nh3_max": 0.05,
+   "nitrate_max": 150,
+   "ph_range": [
+    6,
+    9
+   ],
+   "protein_percent": [
+    30,
+    34
+   ],
+   "feed_preset": "tilapia_32",
+   "feed_ratio": 1.8,
+   "feed_percent_body_per_day": 1.5,
+   "sources": [
+    "fao_fish",
+    "tox",
+    "estimate"
+   ]
+  },
+  "river_prawn": {
+   "name": "Giant river prawn",
+   "temp_survive_c": [
+    17,
+    34
+   ],
+   "temp_best_c": [
+    26,
+    32
+   ],
+   "ammonia_total_max": 0.5,
+   "nitrite_max": 2,
+   "oxygen_min": 3,
+   "nh3_max": 0.05,
+   "nitrate_max": 150,
+   "ph_range": [
+    6,
+    9
+   ],
+   "protein_percent": [
+    35,
+    35
+   ],
+   "feed_preset": "prawn_35",
+   "feed_ratio": 2.0,
+   "feed_percent_body_per_day": 1.5,
+   "sources": [
+    "fao_fish",
+    "tox",
+    "estimate"
+   ]
+  },
+  "barramundi": {
+   "name": "Barramundi",
+   "temp_survive_c": [
+    18,
+    34
+   ],
+   "temp_best_c": [
+    26,
+    29
+   ],
+   "ammonia_total_max": 1,
+   "nitrite_max": 1,
+   "oxygen_min": 4,
+   "nh3_max": 0.05,
+   "nitrate_max": 150,
+   "ph_range": [
+    6,
+    9
+   ],
+   "protein_percent": [
+    38,
+    45
+   ],
+   "feed_preset": "fry_45",
+   "feed_ratio": 1.4,
+   "feed_percent_body_per_day": 1.5,
+   "sources": [
+    "fao_fish",
+    "tox",
+    "estimate"
+   ]
+  }
+ },
+ "plants": {
+  "lettuce": {
+   "name": "Lettuce",
+   "dry_fraction": 0.05,
+   "temp_c": [
+    4,
+    15,
+    25,
+    32
+   ],
+   "feed_g_per_m2_day": 45,
+   "growth_g_per_mol_light": 0.5,
+   "water_l_per_g_dry": 0.25,
+   "harvest_g_dry_per_m2": 310,
+   "elements_g_per_kg_dry": {
+    "C": 420,
+    "N": 37.6,
+    "P": 5.4,
+    "K": 42,
+    "Ca": 10.7,
+    "Mg": 5.2,
+    "S": 3.2,
+    "Na": 1.9,
+    "Cl": 5,
+    "Fe": 0.0742,
+    "Mn": 0.09179999999999999,
+    "Zn": 0.0431,
+    "Cu": 0.0132,
+    "B": 0.038799999999999994,
+    "Mo": 0.0005
+   },
+   "products": {
+    "edible_fraction_dry": 0.85,
+    "main_product": "leaves"
+   },
+   "sources": [
+    "lettuce",
+    "lettuce_w",
+    "fao_ratio",
+    "estimate"
+   ],
+   "note": "Light use and harvest weight are estimates."
+  },
+  "basil": {
+   "name": "Basil",
+   "dry_fraction": 0.09,
+   "temp_c": [
+    10,
+    20,
+    28,
+    36
+   ],
+   "feed_g_per_m2_day": 45,
+   "growth_g_per_mol_light": 0.5,
+   "water_l_per_g_dry": 0.25,
+   "harvest_g_dry_per_m2": 350,
+   "elements_g_per_kg_dry": {
+    "C": 420,
+    "N": 40.6,
+    "P": 6,
+    "K": 12.5,
+    "Ca": 5.8,
+    "Mg": 2.9,
+    "S": 3,
+    "Na": 1,
+    "Cl": 5,
+    "Fe": 0.0741,
+    "Mn": 0.0943,
+    "Zn": 0.053399999999999996,
+    "Cu": 0.0065,
+    "B": 0.0057,
+    "Mo": 0.0005
+   },
+   "products": {
+    "edible_fraction_dry": 0.85,
+    "main_product": "leaves",
+    "aroma_oil_percent_of_leaf_dry": 0.5,
+    "aroma_oil_makeup_percent": {
+     "methyl chavicol": 51.06,
+     "epi-alpha-cadinol": 5.58,
+     "alpha-bergamotene": 3.76,
+     "caryophyllene oxide": 1.05,
+     "1,8-cineole": 0.62
+    }
+   },
+   "sources": [
+    "basil",
+    "fao_ratio",
+    "estimate"
+   ],
+   "note": "Light use and harvest weight are estimates. Oil makeup is one measured variety; the total oil share is an estimate."
+  },
+  "kale": {
+   "name": "Kale and collards",
+   "dry_fraction": 0.12,
+   "temp_c": [
+    2,
+    15,
+    22,
+    32
+   ],
+   "feed_g_per_m2_day": 45,
+   "growth_g_per_mol_light": 0.55,
+   "water_l_per_g_dry": 0.25,
+   "harvest_g_dry_per_m2": 400,
+   "elements_g_per_kg_dry": {
+    "C": 420,
+    "N": 45,
+    "P": 4.5,
+    "K": 42.5,
+    "Ca": 22.5,
+    "Mg": 7.3,
+    "S": 10.3,
+    "Na": 1,
+    "Cl": 5,
+    "Fe": 0.07,
+    "Mn": 0.06,
+    "Zn": 0.045,
+    "Cu": 0.0065,
+    "B": 0.035,
+    "Mo": 0.0005
+   },
+   "products": {
+    "edible_fraction_dry": 0.85,
+    "main_product": "leaves"
+   },
+   "sources": [
+    "uga",
+    "fao_ratio",
+    "estimate"
+   ],
+   "note": "Light use and harvest weight are estimates."
+  },
+  "spinach": {
+   "name": "Spinach",
+   "dry_fraction": 0.08,
+   "temp_c": [
+    2,
+    15,
+    20,
+    28
+   ],
+   "feed_g_per_m2_day": 45,
+   "growth_g_per_mol_light": 0.5,
+   "water_l_per_g_dry": 0.25,
+   "harvest_g_dry_per_m2": 250,
+   "elements_g_per_kg_dry": {
+    "C": 420,
+    "N": 50,
+    "P": 4.5,
+    "K": 45,
+    "Ca": 12,
+    "Mg": 7,
+    "S": 3.5,
+    "Na": 1,
+    "Cl": 5,
+    "Fe": 0.165,
+    "Mn": 0.045,
+    "Zn": 0.0475,
+    "Cu": 0.0075,
+    "B": 0.0425,
+    "Mo": 0.0005
+   },
+   "products": {
+    "edible_fraction_dry": 0.85,
+    "main_product": "leaves"
+   },
+   "sources": [
+    "uga",
+    "fao_ratio",
+    "estimate"
+   ],
+   "note": "Light use and harvest weight are estimates."
+  },
+  "tomato": {
+   "name": "Tomato",
+   "dry_fraction": 0.063,
+   "temp_c": [
+    10,
+    20,
+    27,
+    35
+   ],
+   "feed_g_per_m2_day": 65,
+   "growth_g_per_mol_light": 0.7,
+   "water_l_per_g_dry": 0.3,
+   "harvest_g_dry_per_m2": 1500,
+   "elements_g_per_kg_dry": {
+    "C": 420,
+    "N": 30.12,
+    "P": 4.671,
+    "K": 39.84,
+    "Ca": 10.498,
+    "Mg": 3.074,
+    "S": 5.02,
+    "Na": 1,
+    "Cl": 5,
+    "Fe": 0.1056,
+    "Mn": 0.0977,
+    "Zn": 0.0358,
+    "Cu": 0.0092,
+    "B": 0.022,
+    "Mo": 0.0005
+   },
+   "products": {
+    "edible_fraction_dry": 0.6,
+    "main_product": "fruit",
+    "fruit_per_100g_dry": {
+     "glucose_g": 18.9,
+     "fructose_g": 24.1,
+     "sucrose_g": 1.56,
+     "citric_acid_g": 5.66,
+     "malic_acid_g": 0.88,
+     "protein_g": 14,
+     "fiber_g": 24,
+     "lycopene_mg": 46.8
+    }
+   },
+   "sources": [
+    "tomfruit",
+    "oecd",
+    "uga",
+    "fao_ratio",
+    "estimate"
+   ],
+   "note": "Light use and harvest weight are estimates. Whole-plant minerals assume 60% fruit and 40% leaf."
+  },
+  "cucumber": {
+   "name": "Cucumber",
+   "dry_fraction": 0.045,
+   "temp_c": [
+    12,
+    22,
+    28,
+    36
+   ],
+   "feed_g_per_m2_day": 65,
+   "growth_g_per_mol_light": 0.7,
+   "water_l_per_g_dry": 0.3,
+   "harvest_g_dry_per_m2": 1200,
+   "elements_g_per_kg_dry": {
+    "C": 420,
+    "N": 30.92,
+    "P": 4.671,
+    "K": 37.36,
+    "Ca": 11.098,
+    "Mg": 2.754,
+    "S": 3.1,
+    "Na": 1,
+    "Cl": 5,
+    "Fe": 0.1076,
+    "Mn": 0.0777,
+    "Zn": 0.0278,
+    "Cu": 0.018,
+    "B": 0.0228,
+    "Mo": 0.0005
+   },
+   "products": {
+    "edible_fraction_dry": 0.6,
+    "main_product": "fruit"
+   },
+   "sources": [
+    "uga",
+    "fao_ratio",
+    "estimate"
+   ],
+   "note": "Light use and harvest weight are estimates. Fruit minerals borrowed from tomato."
+  },
+  "pepper": {
+   "name": "Pepper",
+   "dry_fraction": 0.08,
+   "temp_c": [
+    12,
+    21,
+    28,
+    35
+   ],
+   "feed_g_per_m2_day": 65,
+   "growth_g_per_mol_light": 0.6,
+   "water_l_per_g_dry": 0.3,
+   "harvest_g_dry_per_m2": 1000,
+   "elements_g_per_kg_dry": {
+    "C": 420,
+    "N": 30.92,
+    "P": 4.271,
+    "K": 44.36,
+    "Ca": 6.778,
+    "Mg": 2.954,
+    "S": 3.02,
+    "Na": 1,
+    "Cl": 5,
+    "Fe": 0.1056,
+    "Mn": 0.0377,
+    "Zn": 0.0346,
+    "Cu": 0.012,
+    "B": 0.0208,
+    "Mo": 0.0005
+   },
+   "products": {
+    "edible_fraction_dry": 0.6,
+    "main_product": "fruit"
+   },
+   "sources": [
+    "uga",
+    "fao_ratio",
+    "estimate"
+   ],
+   "note": "Light use and harvest weight are estimates. Fruit minerals borrowed from tomato."
+  },
+  "duckweed": {
+   "name": "Duckweed (fish food crop)",
+   "dry_fraction": 0.06,
+   "temp_c": [
+    6,
+    20,
+    30,
+    35
+   ],
+   "feed_g_per_m2_day": 0,
+   "growth_g_per_mol_light": 0.6,
+   "water_l_per_g_dry": 0.1,
+   "harvest_g_dry_per_m2": 60,
+   "elements_g_per_kg_dry": {
+    "C": 420,
+    "N": 55,
+    "P": 10,
+    "K": 30,
+    "Ca": 12,
+    "Mg": 4,
+    "S": 5,
+    "Na": 1,
+    "Cl": 5,
+    "Fe": 0.5,
+    "Mn": 0.3,
+    "Zn": 0.08,
+    "Cu": 0.01,
+    "B": 0.03,
+    "Mo": 0.0005
+   },
+   "products": {
+    "edible_fraction_dry": 1,
+    "main_product": "whole plant, can be fed back as duckweed_dry"
+   },
+   "sources": [
+    "estimate"
+   ]
+  }
+ },
+ "plant_uptake": {
+  "half_mg_l": {
+   "N": 1.331,
+   "P": 0.05,
+   "K": 0.5,
+   "Ca": 0.5,
+   "Mg": 0.2,
+   "S": 0.2,
+   "Fe": 0.02,
+   "Mn": 0.002,
+   "Zn": 0.002,
+   "Cu": 0.0005,
+   "B": 0.005,
+   "Mo": 0.0001
+  },
+  "ammonia_preference": 3,
+  "root_oxygen_g_per_g_dry": 0.2,
+  "root_oxygen_half": 0.5,
+  "exudate_share_of_carbon": 0.05,
+  "canopy_g_dry_per_m2": 35,
+  "start_g_dry_per_m2": 10,
+  "ph": [
+   [
+    4,
+    0
+   ],
+   [
+    5.5,
+    1
+   ],
+   [
+    6.5,
+    1
+   ],
+   [
+    7.5,
+    0.8
+   ],
+   [
+    8.5,
+    0.3
+   ]
+  ],
+  "sources": {
+   "N": "lettuce_n",
+   "everything else": "estimate"
+  }
+ },
+ "waters": {
+  "reverse_osmosis": {
+   "name": "Reverse osmosis",
+   "mg_per_l": {
+    "oxygen": 8.5,
+    "inorganic_carbon": 2.13,
+    "sodium": 1.5,
+    "chloride": 1,
+    "calcium": 0.3
+   },
+   "sources": [
+    "estimate"
+   ],
+   "ph": 6.0
+  },
+  "rain": {
+   "name": "Rainwater",
+   "mg_per_l": {
+    "oxygen": 8.5,
+    "inorganic_carbon": 1.944,
+    "sodium": 1,
+    "chloride": 1.5,
+    "calcium": 1.2,
+    "nitrate": 0.3,
+    "sulfate": 0.3
+   },
+   "sources": [
+    "estimate"
+   ],
+   "ph": 5.6
+  },
+  "soft_tap": {
+   "name": "Soft tap water",
+   "mg_per_l": {
+    "oxygen": 8.5,
+    "inorganic_carbon": 10.382,
+    "calcium": 15,
+    "magnesium": 3,
+    "sodium": 10,
+    "chloride": 14,
+    "sulfate": 4,
+    "potassium": 1,
+    "nitrate": 0.5,
+    "chlorine": 1,
+    "boron": 0.02,
+    "copper": 0.005,
+    "zinc": 0.01,
+    "manganese": 0.005,
+    "molybdenum": 0.001
+   },
+   "sources": [
+    "estimate"
+   ],
+   "ph": 7.3
+  },
+  "hard_tap": {
+   "name": "Hard tap water",
+   "mg_per_l": {
+    "oxygen": 8.5,
+    "inorganic_carbon": 56.52,
+    "calcium": 80,
+    "magnesium": 20,
+    "sodium": 25,
+    "chloride": 40,
+    "sulfate": 17,
+    "potassium": 3,
+    "nitrate": 2,
+    "chlorine": 1,
+    "boron": 0.02,
+    "copper": 0.005,
+    "zinc": 0.01,
+    "manganese": 0.005,
+    "molybdenum": 0.001
+   },
+   "sources": [
+    "estimate"
+   ],
+   "ph": 7.6
+  },
+  "well": {
+   "name": "Well water",
+   "mg_per_l": {
+    "oxygen": 8.5,
+    "inorganic_carbon": 63.002,
+    "calcium": 70,
+    "magnesium": 25,
+    "sodium": 20,
+    "chloride": 20,
+    "sulfate": 15,
+    "potassium": 2,
+    "nitrate": 2,
+    "boron": 0.02,
+    "copper": 0.005,
+    "zinc": 0.01,
+    "manganese": 0.05,
+    "molybdenum": 0.001
+   },
+   "sources": [
+    "estimate"
+   ],
+   "ph": 7.4
+  },
+  "chloramine_tap": {
+   "name": "Tap water with chloramine",
+   "mg_per_l": {
+    "oxygen": 8.5,
+    "inorganic_carbon": 26.962,
+    "calcium": 40,
+    "magnesium": 8,
+    "sodium": 20,
+    "chloride": 25,
+    "sulfate": 10,
+    "potassium": 2,
+    "nitrate": 1,
+    "chloramine": 2,
+    "boron": 0.02,
+    "copper": 0.005,
+    "zinc": 0.01,
+    "manganese": 0.005,
+    "molybdenum": 0.001
+   },
+   "sources": [
+    "estimate"
+   ],
+   "ph": 7.8
+  },
+  "mature_system": {
+   "name": "Established aquaponics water",
+   "mg_per_l": {
+    "oxygen": 8.5,
+    "inorganic_carbon": 18.693,
+    "calcium": 60,
+    "magnesium": 14,
+    "sodium": 15,
+    "chloride": 20,
+    "sulfate": 15,
+    "potassium": 40,
+    "nitrate": 40,
+    "phosphate": 6,
+    "ammonia_total": 0.3,
+    "nitrite": 0.1,
+    "iron_chelate": 1.5,
+    "boron": 0.1,
+    "copper": 0.03,
+    "zinc": 0.15,
+    "manganese": 0.1,
+    "molybdenum": 0.01
+   },
+   "sources": [
+    "estimate"
+   ],
+   "ph": 6.9
+  }
+ },
+ "media": {
+  "volcanic_tuff": {
+   "name": "Volcanic tuff",
+   "area_m2_per_l": 0.3,
+   "sources": [
+    "fao_feed"
+   ]
+  },
+  "bioballs": {
+   "name": "Bioballs",
+   "area_m2_per_l": 0.6,
+   "sources": [
+    "fao_ratio"
+   ]
+  },
+  "expanded_clay": {
+   "name": "Expanded clay pebbles",
+   "area_m2_per_l": 0.25,
+   "sources": [
+    "estimate"
+   ]
+  },
+  "river_gravel": {
+   "name": "River gravel, 20 mm",
+   "area_m2_per_l": 0.15,
+   "sources": [
+    "estimate"
+   ]
+  },
+  "moving_bed": {
+   "name": "Moving bed plastic (K1 type)",
+   "area_m2_per_l": 0.5,
+   "sources": [
+    "estimate"
+   ]
+  },
+  "sand": {
+   "name": "Coarse sand",
+   "area_m2_per_l": 3.0,
+   "sources": [
+    "estimate"
+   ]
+  },
+  "raft_and_roots": {
+   "name": "Raft underside and roots, per L of bed",
+   "area_m2_per_l": 0.05,
+   "sources": [
+    "estimate"
+   ]
+  }
+ },
+ "additives": {
+  "calcium_hydroxide": {
+   "name": "Hydrated lime",
+   "formula": "Ca(OH)2",
+   "use": "Raises pH, adds calcium",
+   "gives_g_per_g": {
+    "calcium": 0.540922
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "potassium_hydroxide": {
+   "name": "Potassium hydroxide",
+   "formula": "KOH",
+   "use": "Raises pH, adds potassium",
+   "gives_g_per_g": {
+    "potassium": 0.696872
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "potassium_bicarbonate": {
+   "name": "Potassium bicarbonate",
+   "formula": "KHCO3",
+   "use": "Raises pH and buffering, adds potassium",
+   "gives_g_per_g": {
+    "potassium": 0.390535,
+    "inorganic_carbon": 0.119973
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "potassium_carbonate": {
+   "name": "Potassium carbonate",
+   "formula": "K2CO3",
+   "use": "Raises pH, adds potassium",
+   "gives_g_per_g": {
+    "potassium": 0.565801,
+    "inorganic_carbon": 0.086908
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "sodium_bicarbonate": {
+   "name": "Baking soda",
+   "formula": "NaHCO3",
+   "use": "Raises buffering, but sodium builds up",
+   "gives_g_per_g": {
+    "sodium": 0.273671,
+    "inorganic_carbon": 0.142978
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "calcium_carbonate": {
+   "name": "Crushed shell, coral or limestone",
+   "formula": "CaCO3",
+   "use": "Slow buffer that dissolves as pH falls",
+   "gives_g_per_g": {
+    "calcium_carbonate": 1.0
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "hydrochloric_acid": {
+   "name": "Hydrochloric acid (pure weight)",
+   "formula": "HCl",
+   "use": "Lowers pH",
+   "gives_g_per_g": {
+    "chloride": 0.972352
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "phosphoric_acid": {
+   "name": "Phosphoric acid (pure weight)",
+   "formula": "H3PO4",
+   "use": "Lowers pH, adds phosphorus",
+   "gives_g_per_g": {
+    "phosphate": 0.316081
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "nitric_acid": {
+   "name": "Nitric acid (pure weight)",
+   "formula": "HNO3",
+   "use": "Lowers pH, adds nitrate",
+   "gives_g_per_g": {
+    "nitrate": 0.222291
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "sulfuric_acid": {
+   "name": "Sulfuric acid (pure weight)",
+   "formula": "H2SO4",
+   "use": "Lowers pH",
+   "gives_g_per_g": {
+    "sulfate": 0.326903
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "salt": {
+   "name": "Aquarium salt",
+   "formula": "NaCl",
+   "use": "Chloride protects fish from nitrite",
+   "gives_g_per_g": {
+    "sodium": 0.393395,
+    "chloride": 0.606605
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "calcium_chloride": {
+   "name": "Calcium chloride",
+   "formula": "CaCl2",
+   "use": "Adds calcium and chloride",
+   "gives_g_per_g": {
+    "calcium": 0.361135,
+    "chloride": 0.638865
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "gypsum": {
+   "name": "Gypsum",
+   "formula": "CaSO4·2H2O",
+   "use": "Adds calcium without changing pH",
+   "gives_g_per_g": {
+    "calcium": 0.23279,
+    "sulfate": 0.186218
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "epsom_salt": {
+   "name": "Epsom salt",
+   "formula": "MgSO4·7H2O",
+   "use": "Adds magnesium",
+   "gives_g_per_g": {
+    "magnesium": 0.098614,
+    "sulfate": 0.130079
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "potassium_sulfate": {
+   "name": "Potassium sulfate",
+   "formula": "K2SO4",
+   "use": "Adds potassium without changing pH",
+   "gives_g_per_g": {
+    "potassium": 0.448752,
+    "sulfate": 0.183986
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "potassium_nitrate": {
+   "name": "Potassium nitrate",
+   "formula": "KNO3",
+   "use": "Adds potassium and nitrate",
+   "gives_g_per_g": {
+    "potassium": 0.386718,
+    "nitrate": 0.138543
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "calcium_nitrate": {
+   "name": "Calcium nitrate",
+   "formula": "Ca(NO3)2",
+   "use": "Adds calcium and nitrate",
+   "gives_g_per_g": {
+    "calcium": 0.24425,
+    "nitrate": 0.170728
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "monopotassium_phosphate": {
+   "name": "Monopotassium phosphate",
+   "formula": "KH2PO4",
+   "use": "Adds phosphorus and potassium",
+   "gives_g_per_g": {
+    "potassium": 0.287308,
+    "phosphate": 0.227609
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "ammonium_chloride": {
+   "name": "Ammonium chloride",
+   "formula": "NH4Cl",
+   "use": "Feeds bacteria for fishless cycling",
+   "gives_g_per_g": {
+    "ammonia_total": 0.261867,
+    "chloride": 0.662753
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "urea": {
+   "name": "Urea",
+   "formula": "CO(NH2)2",
+   "use": "Slower ammonia source for cycling",
+   "gives_g_per_g": {
+    "urea": 0.466465
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "sodium_thiosulfate": {
+   "name": "Dechlorinator (sodium thiosulfate)",
+   "formula": "Na2S2O3·5H2O",
+   "use": "Removes chlorine and chloramine",
+   "gives_g_per_g": {
+    "sodium": 0.185275,
+    "thiosulfate": 0.258369
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "iron_sulfate": {
+   "name": "Iron sulfate",
+   "formula": "FeSO4·7H2O",
+   "use": "Cheap iron, rusts out quickly above pH 6",
+   "gives_g_per_g": {
+    "iron_ferrous": 0.200877,
+    "sulfate": 0.115321
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "manganese_sulfate": {
+   "name": "Manganese sulfate",
+   "formula": "MnSO4·1H2O",
+   "use": "Micronutrient",
+   "gives_g_per_g": {
+    "manganese": 0.32506,
+    "sulfate": 0.189694
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "zinc_sulfate": {
+   "name": "Zinc sulfate",
+   "formula": "ZnSO4·7H2O",
+   "use": "Micronutrient, toxic to fish if overdosed",
+   "gives_g_per_g": {
+    "zinc": 0.227376,
+    "sulfate": 0.111497
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "copper_sulfate": {
+   "name": "Copper sulfate",
+   "formula": "CuSO4·5H2O",
+   "use": "Micronutrient, toxic to fish and algae if overdosed",
+   "gives_g_per_g": {
+    "copper": 0.254513,
+    "sulfate": 0.128406
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "boric_acid": {
+   "name": "Boric acid",
+   "formula": "H3BO3",
+   "use": "Micronutrient",
+   "gives_g_per_g": {
+    "boron": 0.174831
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "sodium_molybdate": {
+   "name": "Sodium molybdate",
+   "formula": "Na2MoO4·2H2O",
+   "use": "Micronutrient",
+   "gives_g_per_g": {
+    "sodium": 0.190035,
+    "molybdenum": 0.39656
+   },
+   "sources": [
+    "calc"
+   ]
+  },
+  "iron_dtpa": {
+   "name": "Chelated iron (Fe-DTPA, 11% iron)",
+   "formula": "Fe-DTPA",
+   "use": "Main iron dose: 2 mg/L of iron every 3 weeks",
+   "gives_g_per_g": {
+    "iron_chelate": 0.11
+   },
+   "sources": [
+    "iron",
+    "estimate"
+   ]
+  }
+ },
+ "biofilm_max_g_per_m2": {
+  "bacteria_aob": 0.2,
+  "bacteria_nob": 0.05,
+  "bacteria_het": 5,
+  "sources": [
+   "fao_feed",
+   "estimate"
+  ],
+  "note": "Set so mature media removes about 1 g of ammonia nitrogen per m2 per day at 20 C, inside FAO's 0.2 to 2 range"
+ },
+ "limits": {
+  "ph_low": 6,
+  "ph_high": 7.5,
+  "alkalinity_low": 50,
+  "chloride_to_nitrite": 6,
+  "chlorine_max": 0.02,
+  "sulfide_max": 0.01,
+  "copper_max": 0.1,
+  "zinc_max": 1,
+  "iron_free_max": 1.7,
+  "sources": [
+   "nmsu",
+   "tox",
+   "iron",
+   "estimate"
+  ]
+ }
+}
