@@ -26,11 +26,136 @@ def _mesh(name, points, attributes):
     return mesh
 
 
-def _socket(sockets, name):
+def socket(sockets, name):
+    """The input or output in use, for nodes that hide one per data type."""
     for s in sockets:
         if s.name == name and s.enabled:
             return s
     raise KeyError(name)
+
+
+class Nodes:
+    """Short ways to add and connect nodes, in a new geometry tree or a given one."""
+
+    def __init__(self, name="", tree=None):
+        self.x = 0
+        self.tree = tree
+        if tree:
+            tree.nodes.clear()
+            return
+        self.tree = bpy.data.node_groups.new(name, 'GeometryNodeTree')
+        for way in ('INPUT', 'OUTPUT'):
+            self.tree.interface.new_socket("Geometry", in_out=way,
+                                           socket_type='NodeSocketGeometry')
+
+    def link(self, a, b):
+        self.tree.links.new(a, b)
+
+    def node(self, kind, **props):
+        n = self.tree.nodes.new(kind)
+        for key, val in props.items():
+            setattr(n, key, val)
+        n.location = (self.x % 6000, -(self.x // 6000) * 400)
+        self.x += 190
+        return n
+
+    def put(self, item, target):
+        """Connect a socket or set a plain value."""
+        if isinstance(item, bpy.types.NodeSocket):
+            self.link(item, target)
+        elif item is not None:
+            target.default_value = item
+
+    def math(self, op, a, b=None):
+        n = self.node("ShaderNodeMath", operation=op)
+        self.put(a, n.inputs[0])
+        self.put(b, n.inputs[1])
+        return n.outputs[0]
+
+    def vector(self, op, a, b):
+        n = self.node("ShaderNodeVectorMath", operation=op)
+        self.put(a, n.inputs[0])
+        self.put(b, socket(n.inputs, "Scale") if op == 'SCALE' else n.inputs[1])
+        return n.outputs[0]
+
+    def value(self, label, number):
+        n = self.node("ShaderNodeValue", label=label)
+        n.outputs[0].default_value = number
+        return n.outputs[0]
+
+    def integer(self, label):
+        return self.node("FunctionNodeInputInt", label=label).outputs[0]
+
+    def compare(self, op, a, b, kind='FLOAT'):
+        n = self.node("FunctionNodeCompare", data_type=kind, operation=op)
+        self.put(a, socket(n.inputs, "A"))
+        self.put(b, socket(n.inputs, "B"))
+        return n.outputs[0]
+
+    def both(self, a, b):
+        n = self.node("FunctionNodeBooleanMath", operation='AND')
+        self.link(a, n.inputs[0])
+        self.link(b, n.inputs[1])
+        return n.outputs[0]
+
+    def named(self, kind, attribute):
+        n = self.node("GeometryNodeInputNamedAttribute", data_type=kind)
+        n.inputs["Name"].default_value = attribute
+        return socket(n.outputs, "Attribute")
+
+    def mix(self, factor, a, b, kind):
+        n = self.node("ShaderNodeMix", data_type=kind)
+        self.put(factor, socket(n.inputs, "Factor"))
+        self.put(a, socket(n.inputs, "A"))
+        self.put(b, socket(n.inputs, "B"))
+        return socket(n.outputs, "Result")
+
+    def part(self, vector, axis):
+        n = self.node("ShaderNodeSeparateXYZ")
+        self.link(vector, n.inputs[0])
+        return n.outputs[axis]
+
+    def join_xyz(self, *items):
+        n = self.node("ShaderNodeCombineXYZ")
+        for item, target in zip(items, n.inputs):
+            self.put(item, target)
+        return n.outputs[0]
+
+    def join(self, *parts):
+        n = self.node("GeometryNodeJoinGeometry")
+        for part in parts:
+            self.link(part, n.inputs[0])
+        return n.outputs[0]
+
+    def paint(self, geometry, material):
+        n = self.node("GeometryNodeSetMaterial")
+        self.link(geometry, n.inputs["Geometry"])
+        n.inputs["Material"].default_value = material
+        return n.outputs[0]
+
+    def primitive(self, kind, material, smooth=False, **settings):
+        n = self.node(kind)
+        for key, val in settings.items():
+            n.inputs[key].default_value = val
+        out = n.outputs["Mesh"]
+        if smooth:
+            soft = self.node("GeometryNodeSetShadeSmooth")
+            self.link(out, soft.inputs[0])
+            out = soft.outputs[0]
+        return self.paint(out, material)
+
+    def instances(self, points, piece, scale, where, turn=None):
+        n = self.node("GeometryNodeInstanceOnPoints")
+        for item, name in ((points, "Points"), (piece, "Instance"), (scale, "Scale"),
+                           (where, "Selection"), (turn, "Rotation")):
+            self.put(item, n.inputs[name])
+        return n.outputs[0]
+
+    def frame(self, now, frames, start):
+        """Number of the stored frame to show, from 0."""
+        m = self.math
+        frame = m('FLOOR', m('ADD', m('SUBTRACT', now, self.value("Start Frame", start)), 0.001))
+        return m('MINIMUM', m('MAXIMUM', frame, 0), frames - 1)
 
 
 def _material(name, glow):
@@ -55,105 +180,34 @@ def _material(name, glow):
 
 def _playback_nodes(name, points, frames, start, size, scale_attribute, stretch, material):
     """Keep the current frame, then draw one small sphere per point."""
-    tree = bpy.data.node_groups.new(name, 'GeometryNodeTree')
-    tree.interface.new_socket("Geometry", in_out='INPUT', socket_type='NodeSocketGeometry')
-    tree.interface.new_socket("Geometry", in_out='OUTPUT', socket_type='NodeSocketGeometry')
-    link = tree.links.new
-    column = {'x': 0}
-
-    def node(kind, **props):
-        n = tree.nodes.new(kind)
-        for key, val in props.items():
-            setattr(n, key, val)
-        n.location = (column['x'], 0)
-        column['x'] += 190
-        return n
-
-    def math(op, a, b=None):
-        n = node("ShaderNodeMath", operation=op)
-        for i, item in enumerate((a, b)):
-            if item is None:
-                continue
-            if isinstance(item, (int, float)):
-                n.inputs[i].default_value = item
-            else:
-                link(item, n.inputs[i])
-        return n.outputs[0]
-
-    def value(label, number):
-        n = node("ShaderNodeValue", label=label)
-        n.name = label
-        n.outputs[0].default_value = number
-        return n.outputs[0]
-
-    def compare(op, a, b):
-        n = node("FunctionNodeCompare", data_type='INT', operation=op)
-        link(a, _socket(n.inputs, "A"))
-        link(b, _socket(n.inputs, "B"))
-        return n.outputs[0]
-
-    def named(kind, attribute):
-        n = node("GeometryNodeInputNamedAttribute", data_type=kind)
-        n.inputs["Name"].default_value = attribute
-        return _socket(n.outputs, "Attribute")
-
-    inp = node("NodeGroupInput")
-    now = node("GeometryNodeInputSceneTime").outputs["Frame"]
-    frame = math('SUBTRACT', now, value("Start Frame", start))
-    frame = math('FLOOR', math('ADD', frame, 0.001))
-    frame = math('MINIMUM', math('MAXIMUM', frame, 0), frames - 1)
-    first = math('MULTIPLY', frame, points)
-    end = math('ADD', first, points)
-    idx = node("GeometryNodeInputIndex").outputs[0]
-    both = node("FunctionNodeBooleanMath", operation='AND')
-    link(compare('GREATER_EQUAL', idx, first), both.inputs[0])
-    link(compare('LESS_THAN', idx, end), both.inputs[1])
-    keep = node("GeometryNodeSeparateGeometry", domain='POINT')
-    link(inp.outputs[0], keep.inputs["Geometry"])
-    link(both.outputs[0], keep.inputs["Selection"])
+    n = Nodes(name)
+    m = n.math
+    inp = n.node("NodeGroupInput")
+    frame = n.frame(n.node("GeometryNodeInputSceneTime").outputs["Frame"], frames, start)
+    first = m('MULTIPLY', frame, points)
+    idx = n.node("GeometryNodeInputIndex").outputs[0]
+    keep = n.node("GeometryNodeSeparateGeometry", domain='POINT')
+    n.link(inp.outputs[0], keep.inputs["Geometry"])
+    n.link(n.both(n.compare('GREATER_EQUAL', idx, first, 'INT'),
+                  n.compare('LESS_THAN', idx, m('ADD', first, points), 'INT')),
+           keep.inputs["Selection"])
     current = keep.outputs["Selection"]
-
-    ball = node("GeometryNodeMeshIcoSphere")
-    ball.inputs["Radius"].default_value = 1.0
-    ball.inputs["Subdivisions"].default_value = 2
-    paint = node("GeometryNodeSetMaterial")
-    paint.inputs["Material"].default_value = material
-    link(ball.outputs["Mesh"], paint.inputs["Geometry"])
-
-    amount = named('FLOAT', scale_attribute)
-    radius = math('MULTIPLY', amount, value("Dot Size", size))
-    scale = node("ShaderNodeCombineXYZ")
-    link(radius, scale.inputs[0])
-    link(radius, scale.inputs[1])
-    put = node("GeometryNodeInstanceOnPoints")
+    ball = n.primitive("GeometryNodeMeshIcoSphere", material, Radius=1.0, Subdivisions=2)
+    dots = n.node("ShaderNodeValue", label="Dot Size")
+    dots.name = "Dot Size"
+    dots.outputs[0].default_value = size
+    radius = m('MULTIPLY', n.named('FLOAT', scale_attribute), dots.outputs[0])
+    length, turn = radius, None
     if stretch:
-        speed = named('FLOAT', "flow_speed")
-        longer = math('ADD', math('MULTIPLY', speed, stretch), 1.0)
-        link(math('MULTIPLY', radius, longer), scale.inputs[2])
-        align = node("FunctionNodeAlignRotationToVector", axis='Z')
-        link(named('FLOAT_VECTOR', "flow_velocity"), align.inputs["Vector"])
-        link(align.outputs[0], put.inputs["Rotation"])
-    else:
-        link(radius, scale.inputs[2])
-    link(current, put.inputs["Points"])
-    link(paint.outputs[0], put.inputs["Instance"])
-    link(scale.outputs[0], put.inputs["Scale"])
-    visible = compare_float(node, link, radius)
-    link(visible, put.inputs["Selection"])
-
-    join = node("GeometryNodeJoinGeometry")
-    link(put.outputs[0], join.inputs[0])
-    link(current, join.inputs[0])
-    out = node("NodeGroupOutput")
-    link(join.outputs[0], out.inputs[0])
-    return tree
-
-
-def compare_float(node, link, radius):
-    n = node("FunctionNodeCompare", data_type='FLOAT', operation='GREATER_THAN')
-    link(radius, _socket(n.inputs, "A"))
-    _socket(n.inputs, "B").default_value = 1e-5
-    return n.outputs[0]
+        length = m('MULTIPLY', radius,
+                   m('ADD', m('MULTIPLY', n.named('FLOAT', "flow_speed"), stretch), 1.0))
+        align = n.node("FunctionNodeAlignRotationToVector", axis='Z')
+        n.link(n.named('FLOAT_VECTOR', "flow_velocity"), align.inputs["Vector"])
+        turn = align.outputs[0]
+    put = n.instances(current, ball, n.join_xyz(radius, radius, length),
+                      n.compare('GREATER_THAN', radius, 1e-5), turn)
+    n.link(n.join(put, current), n.node("NodeGroupOutput").inputs[0])
+    return n.tree
 
 
 def playback_object(scene, name, points, attributes, stretch, start, glow, show, props):

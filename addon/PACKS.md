@@ -67,3 +67,12 @@ An engine takes over the chemistry of every tank in the scene. Only one can run 
 
 `part` has `obj`, `role`, `nodes`, `volume`, `capacity`, `mesh_volume` (m3), `footprint_mesh` (m2)
 and `start_volume`. `sim` has `conc`, `clock` (seconds since the start), `net` and `notes`.
+
+## Fluid styles
+
+A pack can add styles to the Fluid Style menu. Give the pack object a `styles` dict:
+
+    styles = {'Swamp': {'contents': 'LIQUID', 'movers': 'BUBBLES', 'tint': 1.0,
+                        'tint_color': (0.1, 0.2, 0.05), 'waves': 0.6}}
+
+The settings and their defaults are in `DEFAULTS` in `look.py`. What you leave out keeps its default.

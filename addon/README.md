@@ -1,4 +1,4 @@
-# Flow Network 0.3.0
+# Flow Network 0.4.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on calculates electricity, fluids and dissolved
@@ -11,7 +11,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.3.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.4.0.zip`. It replaces an older version if you have one.
 
 The controls are in the 3D view sidebar (press N), in the Flow tab.
 
@@ -119,6 +119,32 @@ Add chemicals to a tank or supply in grams per litre. They travel with the fluid
 In Chemistry, write reactions such as `HCl + NaOH -> NaCl + H2O`. Formulas give the molar
 mass, and you get a warning when an equation does not balance. A reaction is Instant or has
 a rate, for amounts in mol/L and time in seconds. The starter rates are only illustrations.
+
+### Fluid styles
+
+The Fluid Style panel changes how the fluid looks, during playback and without calculating again.
+Pick one from the menu, then adjust it. The motion still follows the calculated levels, flow and
+direction.
+
+| Style | Look |
+| --- | --- |
+| Particles | Drifting drops, with streaks in the pipes |
+| Clear Water | See-through water with gentle waves and a few bubbles |
+| Fizzy | Many rising bubbles and a bright surface |
+| Blocks | Stacked cubes that fill the tank and ride the pipes |
+| Flow Arrows | Faint water with arrows that point the way it goes |
+| Neon Pulse | Bright bands that run along the pipes |
+| Streamlines | Long thin streaks, with empty-looking tanks |
+| Lava | Slow glowing orange with bulging pulses |
+| Slime | Slow green with thick waves |
+| Mist | Soft drifting puffs |
+
+- **Inside Parts** and **Moving Pieces** can be mixed freely, for example liquid with arrows.
+- **Own Color** at 0 shows the calculated colors, such as pressure or the chemical mixture. Lava,
+  Slime and part of Mist use their own color, so set it to 0 to see the calculated ones.
+- The plus button saves the current look under a name, and it is then in the menu for all your files.
+  Saved styles are lost when you remove the add-on, but not when you update it.
+- Styles are for fluids. Electricity keeps its own look.
 
 ### Sources and extensions
 

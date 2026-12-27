@@ -8,7 +8,7 @@ import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty,
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 
-from . import batteries, build, chemistry, display, examples, geometry, model, packs
+from . import batteries, build, chemistry, display, examples, geometry, look, model, packs, styles
 
 ROLES = (
     ('NONE', "Not a Part", "This mesh takes no part in the network"),
@@ -168,9 +168,18 @@ class FlowPart(bpy.types.PropertyGroup):
 def _shown(self, _context):
     for name in RESULTS:
         obj = getattr(self, name)
-        if obj:
+        if obj and obj.get('flow_unit_type') == 'ELECTRIC':
             build.set_shown(obj, self.show_field if name.endswith("field")
                             else self.show_particles)
+    show_look(self)
+
+
+def show_look(net):
+    look.apply(net.fluid_carriers, net.look, net.show_field, net.show_particles)
+
+
+def _look(self, _context):
+    show_look(self.id_data.flow_net)
 
 
 def _shells(self, context):
@@ -179,7 +188,48 @@ def _shells(self, context):
             build.show_shell(obj, self.see_through)
 
 
+def _amount(name, key, high, text="", low=0.0, **more):
+    return FloatProperty(name=name, description=text, default=look.DEFAULTS[key], min=low,
+                         max=high, update=_look, **more)
+
+
+class FlowLook(bpy.types.PropertyGroup):
+    """How the fluid is drawn. Every setting works at once, without calculating again."""
+    style: StringProperty(name="Style", default="Particles")
+    contents: EnumProperty(name="Inside Parts", default='DOTS', update=_look, items=(
+        ('NONE', "Nothing", ""), ('DOTS', "Dots", "Loose drops that drift"),
+        ('LIQUID', "Liquid", "A body of fluid with a moving surface"),
+        ('BLOCKS', "Blocks", "Stacked cubes")))
+    movers: EnumProperty(name="Moving Pieces", default='STREAKS', update=_look, items=(
+        ('NONE', "Nothing", ""), ('STREAKS', "Streaks", "Longer where the flow is faster"),
+        ('ARROWS', "Arrows", "Point the way the fluid goes"), ('BLOCKS', "Blocks", ""),
+        ('BUBBLES', "Bubbles", "")))
+    speed: _amount("Animation Speed", 'speed', 10.0, "For looks only. Does not change any number")
+    amount: _amount("Pieces", 'amount', float(look.MOST), "How many moving pieces to show")
+    size: _amount("Piece Size", 'size', 10.0, low=0.05)
+    length: _amount("Streak Length", 'length', 40.0)
+    dot_size: _amount("Dot Size", 'dot_size', 10.0, low=0.05)
+    drift: _amount("Drift", 'drift', 2.0, "How far the dots wander")
+    waves: _amount("Waves", 'waves', 2.0, "Higher in tanks with more flow through them")
+    bubbles: _amount("Rising Bubbles", 'bubbles', 1.0)
+    foam: _amount("Bright Surface", 'foam', 1.0)
+    pulse: _amount("Pulses", 'pulse', 3.0, "Bright bands that travel along the pipes")
+    pulse_spacing: _amount("Pulse Spacing", 'pulse_spacing', 50.0, "In pipe widths", low=0.5)
+    swell: _amount("Pulse Swell", 'swell', 0.5, "How much the fluid bulges at each pulse. "
+                                                "Large values can reach through the pipe wall")
+    tint: _amount("Own Color", 'tint', 1.0, "0 shows the calculated colors, 1 only your color")
+    tint_color: FloatVectorProperty(name="Color", subtype='COLOR', size=3, min=0, max=1,
+                                    default=look.DEFAULTS['tint_color'], update=_look)
+    opacity: _amount("Opacity", 'opacity', 1.0)
+    gloss: _amount("Gloss", 'gloss', 1.0)
+    glow: _amount("Glow", 'glow', 10.0)
+    piece_opacity: _amount("Piece Opacity", 'piece_opacity', 1.0)
+    piece_glow: _amount("Piece Glow", 'piece_glow', 10.0)
+    softness: _amount("Soft Edges", 'softness', 1.0)
+
+
 class FlowNet(bpy.types.PropertyGroup):
+    look: PointerProperty(type=FlowLook)
     connect: EnumProperty(name="Connect By", items=CONNECT, default='BOTH')
     touch_distance: FloatProperty(name="Touch Distance", default=0.01, min=0.0001, precision=4,
                                   subtype='DISTANCE',
@@ -213,7 +263,7 @@ class FlowNet(bpy.types.PropertyGroup):
         ('MIXTURE', "Mixture", "Blend the colors of the chemicals"),
         ('CHEMICAL', "One Chemical", "Show how much there is of one chemical")))
     particles: IntProperty(name="Particles", default=700, min=0, max=20000)
-    particle_speed: FloatProperty(name="Particle Speed", default=1.0, min=0.05, max=10.0,
+    particle_speed: FloatProperty(name="Electricity Speed", default=1.0, min=0.05, max=10.0,
                                   description="For looks only. Does not change any number")
     show_field: BoolProperty(name="Show Contents", default=True, update=_shown)
     show_particles: BoolProperty(name="Show Particles", default=True, update=_shown)
@@ -300,6 +350,7 @@ def run(context):
         field, carriers = display.bake(sim, domain, context.scene)
         setattr(net, f"{key}_field", field)
         setattr(net, f"{key}_carriers", carriers)
+    show_look(net)
     for obj in model.parts_in(context.scene):
         build.show_shell(obj, net.see_through)
     for part in (p for d in sim.parts.values() for p in d.values()):
@@ -552,6 +603,88 @@ class FLOW_OT_example(ObjectMode, bpy.types.Operator):
         return finish(self, context)
 
 
+def use_style(net, name):
+    """Give the fluid one of the ready-made, pack or saved styles."""
+    found = styles.every().get(name)
+    if found is None:
+        raise ValueError(f"There is no style called {name}")
+    look.assign(net.look, found)
+    net.look.style = name
+
+
+class FLOW_OT_style(bpy.types.Operator):
+    bl_idname = "flow_sim.style"
+    bl_label = "Use Style"
+    bl_description = "Change how the fluid looks. Nothing is calculated again"
+    bl_options = {'REGISTER', 'UNDO'}
+    name: StringProperty()
+
+    def execute(self, context):
+        try:
+            use_style(context.scene.flow_net, self.name)
+        except ValueError as err:
+            self.report({'ERROR'}, str(err))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class FLOW_OT_save_style(bpy.types.Operator):
+    bl_idname = "flow_sim.save_style"
+    bl_label = "Save Style"
+    bl_description = "Keep the current look under a name, for all your files"
+    name: StringProperty(name="Name", default="My Style")
+
+    def invoke(self, context, _event):
+        now = context.scene.flow_net.look.style
+        self.name = now if now in styles.saved() else f"My {now}"
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        name = self.name.strip()
+        try:
+            styles.save(name, look.values(context.scene.flow_net.look))
+        except (ValueError, OSError) as err:
+            self.report({'ERROR'}, f"Could not save: {err}")
+            return {'CANCELLED'}
+        context.scene.flow_net.look.style = name
+        self.report({'INFO'}, f"Saved {name}")
+        return {'FINISHED'}
+
+
+class FLOW_OT_remove_style(bpy.types.Operator):
+    bl_idname = "flow_sim.remove_style"
+    bl_label = "Delete Saved Style"
+    bl_description = "Delete this style from your saved styles. The current look stays"
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.flow_net.look.style in styles.saved()
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_confirm(self, event)
+
+    def execute(self, context):
+        try:
+            styles.remove(context.scene.flow_net.look.style)
+        except OSError as err:
+            self.report({'ERROR'}, f"Could not save: {err}")
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class FLOW_MT_style(bpy.types.Menu):
+    bl_idname = "FLOW_MT_style"
+    bl_label = "Style"
+
+    def draw(self, _context):
+        col = self.layout.column()
+        for group in (look.STYLES, styles.from_packs(), styles.saved()):
+            for name in group:
+                col.operator("flow_sim.style", text=name).name = name
+            if group:
+                col.separator()
+
+
 class FLOW_OT_measure(ObjectMode, bpy.types.Operator):
     bl_idname = "flow_sim.measure"
     bl_label = "Measure Size"
@@ -787,6 +920,41 @@ class FLOW_PT_chemistry(FlowPanel, bpy.types.Panel):
                 layout.prop(item, "color", text=item.name)
 
 
+class FLOW_PT_look(FlowPanel, bpy.types.Panel):
+    bl_label = "Fluid Style"
+
+    def draw(self, context):
+        layout, now = self.layout, context.scene.flow_net.look
+        row = layout.row(align=True)
+        row.menu("FLOW_MT_style", text=now.style)
+        row.operator("flow_sim.save_style", text="", icon='ADD')
+        row.operator("flow_sim.remove_style", text="", icon='TRASH')
+        layout.use_property_split = True
+        for keys in _look_settings(now):
+            col = layout.column(align=True)
+            for key in keys:
+                col.prop(now, key)
+
+
+def _look_settings(now):
+    """The settings that do something in the current look, in groups."""
+    liquid, dots = now.contents == 'LIQUID', now.contents == 'DOTS'
+    yield ("contents", "movers", "speed")
+    if now.movers != 'NONE':
+        yield ("amount", "size") + (("length",) if now.movers == 'STREAKS' else ())
+    if dots:
+        yield ("dot_size", "drift")
+    if liquid:
+        yield ("waves", "foam", "bubbles")
+        yield ("pulse", "pulse_spacing", "swell")
+    yield ("tint", "tint_color") if now.tint else ("tint",)
+    if liquid:
+        yield ("opacity", "glow")
+    if now.movers != 'NONE' or now.contents in {'DOTS', 'BLOCKS'} or (liquid and now.bubbles):
+        yield ("piece_opacity", "piece_glow", "softness")
+    yield ("gloss",)
+
+
 class FLOW_PT_display(FlowPanel, bpy.types.Panel):
     bl_label = "Display"
     bl_options = {'DEFAULT_CLOSED'}
@@ -848,11 +1016,14 @@ def draw_labels():
     blf.disable(0, blf.SHADOW)
 
 
-CLASSES = (FlowLink, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowNet, FLOW_OT_run,
+CLASSES = (FlowLink, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook, FlowNet,
+           FLOW_OT_run,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
-           FLOW_OT_example, FLOW_OT_export, FLOW_OT_measure, FLOW_PT_network, FLOW_PT_part, FLOW_PT_links,
-           FLOW_PT_chemistry, FLOW_PT_display, FLOW_PT_examples)
+           FLOW_OT_example, FLOW_OT_export, FLOW_OT_measure,
+           FLOW_OT_style, FLOW_OT_save_style, FLOW_OT_remove_style, FLOW_MT_style,
+           FLOW_PT_network, FLOW_PT_part, FLOW_PT_links,
+           FLOW_PT_chemistry, FLOW_PT_look, FLOW_PT_display, FLOW_PT_examples)
 _handle = None
 
 

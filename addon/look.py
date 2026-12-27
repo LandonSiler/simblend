@@ -1,0 +1,616 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Animated looks of the fluid.
+
+One mesh holds everything a look can need: a small table with the level, travel and
+speed of every stretch at every frame, the routes, seeds for moving pieces, points
+inside each part, closed bodies of the tanks and tubes for the pipes. Geometry nodes
+turn that into the chosen look, so a look can change without calculating again, and
+playback needs neither handlers nor the add-on.
+"""
+import math
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+from . import build, geometry
+
+TABLE, ROUTE, MOVER, CONTENT, BUBBLE, TANK, CUTTER, SOLID, TUBE = range(9)
+STEPS = 48          # samples along each route
+MOST = 3            # movers are stored for this many times the wanted number
+FULL = 1e9          # level of parts that are always full
+CONTENTS = ('NONE', 'DOTS', 'LIQUID', 'BLOCKS')
+MOVERS = ('NONE', 'STREAKS', 'ARROWS', 'BLOCKS', 'BUBBLES')
+
+DEFAULTS = {
+    'contents': 'DOTS', 'movers': 'STREAKS', 'speed': 1.0, 'amount': 1.0, 'size': 1.0,
+    'length': 3.0, 'dot_size': 1.0, 'drift': 0.3, 'waves': 0.3, 'bubbles': 0.0, 'foam': 0.0,
+    'pulse': 0.0, 'pulse_spacing': 4.0, 'swell': 0.0, 'tint': 0.0, 'tint_color': (0.02, 0.3, 0.8),
+    'opacity': 0.6, 'gloss': 0.8, 'glow': 0.3, 'piece_opacity': 1.0, 'piece_glow': 1.0,
+    'softness': 0.0,
+}
+STYLES = {
+    'Particles': {},
+    'Clear Water': {
+        'contents': 'LIQUID', 'movers': 'BUBBLES', 'amount': 0.5, 'size': 0.8, 'waves': 0.35,
+        'bubbles': 0.15, 'foam': 0.25, 'opacity': 0.55, 'gloss': 0.95, 'glow': 0.25},
+    'Fizzy': {
+        'contents': 'LIQUID', 'movers': 'BUBBLES', 'amount': 2.0, 'size': 0.9, 'waves': 0.6,
+        'bubbles': 1.0, 'foam': 0.7, 'opacity': 0.45, 'gloss': 0.9, 'glow': 0.3},
+    'Blocks': {
+        'contents': 'BLOCKS', 'movers': 'BLOCKS', 'amount': 0.5, 'size': 3.0, 'gloss': 0.2,
+        'glow': 0.45, 'piece_glow': 0.7},
+    'Flow Arrows': {
+        'contents': 'LIQUID', 'movers': 'ARROWS', 'amount': 0.3, 'size': 4.0, 'waves': 0.0,
+        'opacity': 0.25, 'gloss': 0.3, 'glow': 0.35, 'piece_glow': 1.6},
+    'Neon Pulse': {
+        'contents': 'LIQUID', 'movers': 'NONE', 'waves': 0.2, 'pulse': 1.0, 'pulse_spacing': 5.0,
+        'swell': 0.12, 'opacity': 0.4, 'gloss': 0.6, 'glow': 0.35},
+    'Streamlines': {
+        'contents': 'NONE', 'movers': 'STREAKS', 'amount': 1.6, 'size': 0.6, 'length': 14.0,
+        'piece_glow': 1.5},
+    'Lava': {
+        'contents': 'LIQUID', 'movers': 'NONE', 'speed': 0.4, 'waves': 0.8, 'bubbles': 0.25,
+        'pulse': 0.6, 'pulse_spacing': 3.0, 'swell': 0.2, 'tint': 1.0,
+        'tint_color': (0.9, 0.07, 0.003), 'opacity': 1.0, 'gloss': 0.25, 'glow': 0.9},
+    'Slime': {
+        'contents': 'LIQUID', 'movers': 'BUBBLES', 'speed': 0.5, 'amount': 0.5, 'size': 1.5,
+        'waves': 1.0, 'bubbles': 0.4, 'pulse': 0.15, 'pulse_spacing': 3.0, 'swell': 0.3,
+        'tint': 1.0, 'tint_color': (0.12, 0.75, 0.05), 'opacity': 0.75, 'gloss': 0.9, 'glow': 0.3},
+    'Mist': {
+        'contents': 'DOTS', 'movers': 'BUBBLES', 'amount': 1.2, 'size': 4.0, 'dot_size': 4.5,
+        'drift': 1.0, 'speed': 0.6, 'tint': 0.4, 'tint_color': (0.75, 0.85, 1.0),
+        'piece_opacity': 0.16, 'piece_glow': 0.7, 'softness': 1.0},
+}
+
+
+# ---- geometry of the bodies
+
+def _closed(bm):
+    return bool(bm.edges) and all(len(e.link_faces) == 2 for e in bm.edges)
+
+
+def _body(shape, tank):
+    """Closed, outward-facing mesh of what a part holds, as (points, triangles)."""
+    bm = bmesh.new()
+    basin = shape.basin() if tank else None
+    if basin:
+        half = basin[3] / 2
+        points = basin[1]
+        for corner in np.ndindex(2, 2, 2):
+            for p in points[_outer(points)]:
+                bm.verts.new(p + half * (2 * np.array(corner) - 1))
+    else:
+        tris = shape.cavity()[3]
+        used, index = np.unique(tris, return_inverse=True)
+        verts = [bm.verts.new(v) for v in shape.verts[used]]
+        for tri in index.reshape(-1, 3):
+            try:
+                bm.faces.new([verts[i] for i in tri])
+            except ValueError:
+                pass        # the same triangle twice
+        if not _closed(bm):
+            bmesh.ops.holes_fill(bm, edges=bm.edges[:])
+            bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    if not _closed(bm):
+        spots = [v.co.copy() for v in bm.verts]
+        bm.clear()
+        found = bmesh.ops.convex_hull(bm, input=[bm.verts.new(p) for p in spots])
+        loose = list({v for v in found['geom_interior'] + found['geom_unused']
+                      if isinstance(v, bmesh.types.BMVert)})
+        bmesh.ops.delete(bm, geom=loose, context='VERTS')
+        bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm.normal_update()
+    size = max((max(v.co[k] for v in bm.verts) - min(v.co[k] for v in bm.verts))
+               for k in range(3))
+    # Just inside the wall, so the two surfaces never flicker through each other.
+    thick = bm.calc_volume() / max(sum(f.calc_area() for f in bm.faces), 1e-12)
+    inset = min(size * 0.006, thick * 0.06)
+    points = np.array([v.co - v.normal * inset for v in bm.verts])
+    bm.verts.index_update()
+    faces = np.array([[v.index for v in f.verts] for f in bm.faces])
+    bm.free()
+    return points, faces
+
+
+def _outer(points):
+    """The highest and lowest points of each column, enough for a hull."""
+    _, column = np.unique(np.round(points[:, :2], 6), axis=0, return_inverse=True)
+    order = np.lexsort((points[:, 2], column.ravel()))
+    sorted_ = column.ravel()[order]
+    first = np.r_[True, sorted_[1:] != sorted_[:-1]]
+    return order[first | np.r_[first[1:], True]]
+
+
+def _cutter(low, high, cells=26):
+    """A box around a tank whose top is a fine grid. Returns points, quads and top flags."""
+    pad = 0.02 * (high - low) + 1e-6
+    low, high = low - pad, high + pad
+    size = high[:2] - low[:2]
+    nx, ny = np.clip(np.ceil(size / size.max() * cells), 2, cells).astype(int) + 1
+    x, y = np.linspace(low[0], high[0], nx), np.linspace(low[1], high[1], ny)
+    grid = np.stack(np.meshgrid(x, y, indexing='ij'), -1).reshape(-1, 2)
+    count = len(grid)
+    points = np.vstack((np.c_[grid, np.full(count, high[2])], np.c_[grid, np.full(count, low[2])]))
+    at = np.arange(count).reshape(nx, ny)
+    a, b, c, d = at[:-1, :-1], at[1:, :-1], at[1:, 1:], at[:-1, 1:]
+    top = np.stack((a, b, c, d), -1).reshape(-1, 4)
+    rim = np.concatenate((at[:, 0], at[-1, 1:], at[-2::-1, -1], at[0, -2:0:-1]))
+    after = np.roll(rim, -1)
+    sides = np.stack((rim, rim + count, after + count, after), -1)
+    return points, np.vstack((top, top[:, ::-1] + count, sides)), np.arange(2 * count) < count
+
+
+def _frames(path, samples):
+    """Evenly spaced centres with two steady directions across the path."""
+    total = float(geometry.path_lengths(path)[-1])
+    centre = geometry.along(path, np.linspace(0, total, samples))
+    way = np.gradient(centre, axis=0)
+    way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-12)
+    side = np.cross(way[0], (0.31, 0.52, 0.79))
+    sides, ups = [], []
+    for w in way:
+        side = side - w * (side @ w)
+        side = side / max(np.linalg.norm(side), 1e-12)
+        sides.append(side)
+        ups.append(np.cross(w, side))
+    return centre, np.array(sides), np.array(ups), total
+
+
+def _tube(path, radius, tree, caps, round_=14):
+    """Tube inside a pipe of any section. Returns points, faces, distances and directions."""
+    total = float(geometry.path_lengths(path)[-1])
+    rings = int(np.clip(total / max(0.6 * radius, 1e-9), 2, 160)) + 1
+    centre, side, up, total = _frames(path, rings)
+    angle = np.arange(round_) / round_ * 2 * math.pi
+    points, ways = [], []
+    for k in range(rings):
+        for a in angle:
+            way = math.cos(a) * side[k] + math.sin(a) * up[k]
+            hit = tree.ray_cast(Vector(centre[k]), Vector(way), 3 * radius)[3] if tree else None
+            points.append(centre[k] + way * 0.86 * float(np.clip(hit or radius, 0.2 * radius,
+                                                                 3 * radius)))
+            ways.append(points[-1] - centre[k])
+    at = np.arange(rings * round_).reshape(rings, round_)
+    next_ = np.roll(at, -1, axis=1)
+    faces = np.stack((at[:-1], next_[:-1], next_[1:], at[1:]), -1).reshape(-1, 4).tolist()
+    if caps[0]:
+        faces.append(at[0][::-1].tolist())
+    if caps[1]:
+        faces.append(at[-1].tolist())
+    return np.array(points), faces, np.repeat(np.linspace(0, total, rings), round_), np.array(ways)
+
+
+class _Store:
+    """Collects points with their attributes and faces."""
+
+    KEYS = {'kind': 1, 'row': 1, 'base': 1, 'a': 1, 'b': 1, 'c': 1, 'd': 1, 'e': 1,
+            'side': 3, 'up': 3}
+    WHOLE = {'kind', 'row', 'base'}
+
+    def __init__(self):
+        self.points, self.faces, self.count = [], [], 0
+        self.data = {k: [] for k in self.KEYS}
+
+    def add(self, kind, points, faces=(), **data):
+        n = len(points)
+        self.points.append(np.asarray(points, float).reshape(n, 3))
+        self.faces += [[int(i) + self.count for i in f] for f in faces]
+        for key, width in self.KEYS.items():
+            shape = (n, width) if width > 1 else (n,)
+            value = kind if key == 'kind' else data.get(key, 0)
+            self.data[key].append(np.broadcast_to(np.asarray(value), shape))
+        self.count += n
+
+    def mesh(self, name):
+        mesh = bpy.data.meshes.new(name)
+        mesh.from_pydata(np.vstack(self.points).tolist(), [], self.faces)
+        for key, width in self.KEYS.items():
+            kind = 'FLOAT_VECTOR' if width > 1 else 'INT' if key in self.WHOLE else 'FLOAT'
+            attr = mesh.attributes.new(f"look_{key}", kind, 'POINT')
+            field, dtype = build.FIELDS[kind]
+            attr.data.foreach_set(field, np.concatenate(self.data[key]).astype(dtype).ravel())
+        return mesh
+
+
+def bake(sim, scene, parts, field, contents, routes):
+    """The object that draws the fluid.
+
+    contents: (row, points, jitter, spacing) for each group of points inside a part.
+    routes: a display.Routes with the paths that fluid moves along.
+    """
+    store, u, rng = _Store(), sim.unit, np.random.default_rng(0)
+    rec = sim.record['FLUID']
+    frames, first = len(rec['q']), len(parts)
+    rows = first + len(routes.paths)
+    level = np.full((frames, rows), FULL)
+    drive, travel, sign = (np.zeros((frames, rows)) for _ in range(3))
+    through = rec['table'][:, :, 1]
+    drive[:, :first] = np.sqrt(through / max(float(through.max()), 1e-30))
+    for k, part in enumerate(parts):
+        if part.role == 'TANK':
+            level[:, k] = rec['level'][:, k] / u
+    drive[:, first:], travel[:, first:] = np.sqrt(routes.share), routes.ride
+    sign[:, first:] = np.sign(routes.pace)
+    store.add(TABLE, np.zeros((frames * rows, 3)), a=level.ravel(), b=travel.ravel(),
+              c=drive.ravel(), d=sign.ravel())
+
+    lengths = np.maximum(routes.lengths, 1e-9)
+    start = store.count
+    for path in routes.paths:
+        centre, side, up, _ = _frames(path, STEPS)
+        store.add(ROUTE, centre, side=side, up=up)
+    counts = np.maximum(np.rint(MOST * sim.net.particles * lengths / max(lengths.sum(), 1e-9)),
+                        2 * MOST)
+    for r, n in enumerate(counts.astype(int) if sim.net.particles else ()):
+        angle, out = rng.random(n) * 2 * math.pi, 0.72 * routes.radii[r] * np.sqrt(rng.random(n))
+        store.add(MOVER, routes.paths[r][:1].repeat(n, 0), row=first + r, base=start + r * STEPS,
+                  a=(np.arange(n) + rng.random(n)) / n, b=np.cos(angle) * out,
+                  c=np.sin(angle) * out, d=rng.permutation(n) / n * MOST, e=routes.radii[r] * 0.13,
+                  side=(lengths[r], 0, 0))
+
+    for k, points, jitter, spacing in contents:
+        tubes = parts[k].role in ('PIPE',)
+        store.add(CONTENT, points, row=k, side=jitter, b=float(not tubes), c=spacing,
+                  e=spacing * (0.2 if parts[k].role == 'TANK' else 0.14) if not tubes
+                  else 0.45 * parts[k].mesh_radius)
+
+    for k, part in enumerate(parts):
+        if part.role == 'PIPE':
+            _add_pipe(store, part, k, first, routes)
+            continue
+        points, faces = _body(part.shape, part.role == 'TANK')
+        if part.role != 'TANK':
+            middle = (points.min(0) + points.max(0)) / 2
+            store.add(SOLID, middle + (points - middle) * 0.8, faces, row=k)
+            continue
+        low, high = points.min(0), points.max(0)
+        size = float((high - low).max())
+        store.add(TANK, points, faces, row=k)
+        box, quads, top = _cutter(low, high)
+        store.add(CUTTER, box, quads, row=k, a=top, b=low[2], c=size, d=high[2])
+        _add_bubbles(store, k, points, faces, size, rng)
+    mesh = store.mesh("Fluid Look")
+    mats = [_material("Fluid Body", False), _material("Fluid Pieces", True)]
+    for mat in mats:
+        mesh.materials.append(mat)
+    obj = bpy.data.objects.new("Fluid Look", mesh)
+    scene.collection.objects.link(obj)
+    obj.modifiers.new("Flow Look", 'NODES').node_group = _nodes(
+        field, frames, rows, sim.net.frame_start, *mats)
+    obj.hide_select = True
+    for key, val in {'flow_kind': 'LOOK', 'flow_unit_type': 'FLUID', 'flow_frames': frames,
+                     'flow_frame_start': sim.net.frame_start}.items():
+        obj[key] = val
+    return obj
+
+
+def _add_pipe(store, part, k, first, routes):
+    total = float(geometry.path_lengths(part.path)[-1])
+    own = [r for r, owner in enumerate(routes.owners) if owner == k]
+    ends = [(p, s) for _b, _na, _nb, p, s in part.segments]
+    pieces = [(first + r, p, s) for r, (p, s) in zip(own, ends)]
+    low, high = min((p for p, _ in ends), default=1), max((s for _, s in ends), default=1)
+    # Stretches past the last connection hold fluid that stands still.
+    pieces += [(k, p, s) for p, s in ((0, low), (high, 1))
+               if (s - p) * total > 0.05 * part.mesh_radius]
+    for row, p, s in pieces:
+        path = routes.stretch(part, p, s)
+        points, faces, along, ways = _tube(path, part.mesh_radius, part.shape.tree,
+                                           (p < 1e-3, s > 1 - 1e-3))
+        store.add(TUBE, points, faces, row=row, a=along, d=2 * part.mesh_radius,
+                  c=float(row >= first), side=ways)
+
+
+def _add_bubbles(store, k, points, faces, size, rng, count=160):
+    """Seeds on the floor of a tank, each with the height of its own column."""
+    tree = BVHTree.FromPolygons(points.tolist(), faces.tolist())
+    low, high = points.min(0), points.max(0)
+    seeds, tops = [], []
+    for _ in range(count * 3):
+        x, y = rng.uniform(low[:2], high[:2])
+        hit = tree.ray_cast(Vector((x, y, low[2] - size)), Vector((0, 0, 1)))[0]
+        if hit is None:
+            continue
+        roof = tree.ray_cast(hit + Vector((0, 0, 1e-4 * size)), Vector((0, 0, 1)))[0]
+        if roof is not None and roof.z - hit.z > 0.05 * size:
+            seeds.append(hit)
+            tops.append(roof.z)
+        if len(seeds) == count:
+            break
+    n = len(seeds)
+    if n:
+        store.add(BUBBLE, np.array(seeds), row=k, a=np.array(tops), b=rng.random(n),
+                  c=size, d=np.arange(n) / n, e=size * rng.uniform(0.006, 0.02, n))
+
+
+# ---- nodes
+
+def _nodes(field, frames, rows, start, body_mat, piece_mat):
+    n = build.Nodes("Fluid Look")
+    link, m, vec, value, compare = n.link, n.math, n.vector, n.value, n.compare
+    named, mix = n.named, n.mix
+    source = n.node("NodeGroupInput").outputs[0]
+    data = {key: named('FLOAT', f"look_{key}") for key in 'abcde'}
+    a, b, c, d, e = (data[k] for k in 'abcde')
+    side, up = named('FLOAT_VECTOR', "look_side"), named('FLOAT_VECTOR', "look_up")
+    row, base = named('INT', "look_row"), named('INT', "look_base")
+    position = n.node("GeometryNodeInputPosition").outputs[0]
+    clock = n.node("GeometryNodeInputSceneTime")
+    seconds = m('MULTIPLY', clock.outputs["Seconds"], value("speed", 1.0))
+    frame = n.frame(clock.outputs["Frame"], frames, start)
+
+    def sample(kind, what, index):
+        s = n.node("GeometryNodeSampleIndex", data_type=kind, domain='POINT', clamp=True)
+        link(source, s.inputs["Geometry"])
+        link(what, build.socket(s.inputs, "Value"))
+        link(index, build.socket(s.inputs, "Index"))
+        return build.socket(s.outputs, "Value")
+
+    spot = m('ADD', m('MULTIPLY', frame, rows), row)
+    level, ride, drive, sign = (sample('FLOAT', x, spot) for x in (a, b, c, d))
+    travel = m('MULTIPLY', ride, value("speed", 1.0))
+
+    def only(kind):
+        keep = n.node("GeometryNodeSeparateGeometry", domain='POINT')
+        link(source, keep.inputs["Geometry"])
+        link(compare('EQUAL', named('INT', "look_kind"), kind, 'INT'), keep.inputs["Selection"])
+        return keep.outputs["Selection"]
+
+    def switch(on, yes, no=None, kind='GEOMETRY'):
+        s = n.node("GeometryNodeSwitch", input_type=kind)
+        link(on, build.socket(s.inputs, "Switch"))
+        for name, item in (("True", yes), ("False", no)):
+            n.put(item, build.socket(s.inputs, name))
+        return build.socket(s.outputs, "Output")
+
+    def move(geo, where=None, offset=None):
+        s = n.node("GeometryNodeSetPosition")
+        link(geo, s.inputs["Geometry"])
+        n.put(where, s.inputs["Position"])
+        n.put(offset, s.inputs["Offset"])
+        return s.outputs[0]
+
+    def keep_attribute(geo, name, kind, what):
+        s = n.node("GeometryNodeStoreNamedAttribute", data_type=kind, domain='POINT')
+        link(geo, s.inputs["Geometry"])
+        s.inputs["Name"].default_value = name
+        n.put(what, build.socket(s.inputs, "Value"))
+        return s.outputs[0]
+
+    def noise(where, when):
+        t = n.node("ShaderNodeTexNoise", noise_dimensions='4D')
+        link(where, t.inputs["Vector"])
+        link(when, t.inputs["W"])
+        t.inputs["Scale"].default_value = 1.0
+        t.inputs["Detail"].default_value = 1.0
+        return t.outputs
+
+    # The calculated colour comes from the nearest point of the network object.
+    info = n.node("GeometryNodeObjectInfo", transform_space='RELATIVE')
+    info.inputs["Object"].default_value = field
+    near = n.node("GeometryNodeSampleNearest", domain='POINT')
+    link(info.outputs["Geometry"], near.inputs["Geometry"])
+    pick = n.node("GeometryNodeSampleIndex", data_type='FLOAT_COLOR', domain='POINT')
+    link(info.outputs["Geometry"], pick.inputs["Geometry"])
+    link(named('FLOAT_COLOR', "flow_color"), build.socket(pick.inputs, "Value"))
+    link(near.outputs[0], build.socket(pick.inputs, "Index"))
+    tint = n.node("FunctionNodeInputColor")
+    tint.name = "tint_color"
+    color = mix(value("tint", 0.0), build.socket(pick.outputs, "Value"), tint.outputs[0], 'RGBA')
+    pale = mix(0.3, color, (1, 1, 1, 1), 'RGBA')
+    contents, movers = n.integer("contents"), n.integer("movers")
+
+    def is_(what, options, name):
+        return compare('EQUAL', what, options.index(name), 'INT')
+
+    # Moving pieces: slide each seed along its route.
+    at = m('MULTIPLY', m('FRACT', m('ADD', a, m('DIVIDE', travel, n.part(side, 0)))), STEPS - 1.001)
+    lower = m('FLOOR', at)
+    share = m('SUBTRACT', at, lower)
+    one = m('ADD', base, lower)
+    two = m('ADD', one, 1)
+    here, there = sample('FLOAT_VECTOR', position, one), sample('FLOAT_VECTOR', position, two)
+    where = mix(share, here, there, 'VECTOR')
+    for direction, amount in ((side, b), (up, c)):
+        across = mix(share, sample('FLOAT_VECTOR', direction, one),
+                     sample('FLOAT_VECTOR', direction, two), 'VECTOR')
+        where = vec('ADD', where, vec('SCALE', across, amount))
+    heading = vec('SCALE', vec('SUBTRACT', there, here), sign)
+    # Positions are set last, so these are read from the seeds before they move.
+    seeds = keep_attribute(only(MOVER), "look_way", 'FLOAT_VECTOR', heading)
+    seeds = keep_attribute(seeds, "look_drive", 'FLOAT', drive)
+    seeds = keep_attribute(move(seeds, where), "flow_color", 'FLOAT_COLOR', pale)
+    going = named('FLOAT', "look_drive")
+    radius = m('MULTIPLY', e, value("size", 1.0))
+    live = n.both(compare('GREATER_THAN', going, 0.002), compare('LESS_THAN', d, value("amount", 1.0)))
+    streak = is_(movers, MOVERS, 'STREAKS')
+    long_ = m('ADD', 1.0, m('MULTIPLY', going, value("length", 3.0)))
+    scale = switch(streak, n.join_xyz(1.0, 1.0, long_), n.join_xyz(1.0, 1.0, 1.0), 'VECTOR')
+    ball = n.primitive("GeometryNodeMeshIcoSphere", piece_mat, Radius=1.0, Subdivisions=2)
+    round_ball = n.primitive("GeometryNodeMeshIcoSphere", piece_mat, smooth=True, Radius=1.0,
+                             Subdivisions=2)
+    cube = n.primitive("GeometryNodeMeshCube", piece_mat, Size=(1.7, 1.7, 1.7))
+    arrow = n.primitive("GeometryNodeMeshCone", piece_mat, Vertices=10,
+                        **{"Radius Bottom": 1.0, "Depth": 2.6})
+    piece = switch(is_(movers, MOVERS, 'ARROWS'), arrow, ball)
+    piece = switch(is_(movers, MOVERS, 'BLOCKS'), cube, piece)
+    piece = switch(is_(movers, MOVERS, 'BUBBLES'), round_ball, piece)
+    align = n.node("FunctionNodeAlignRotationToVector", axis='Z')
+    link(named('FLOAT_VECTOR', "look_way"), align.inputs["Vector"])
+    still = n.node("FunctionNodeEulerToRotation").outputs[0]
+    turn = switch(is_(movers, MOVERS, 'BLOCKS'), still, align.outputs[0], 'ROTATION')
+    moving = n.instances(seeds, piece, vec('SCALE', scale, radius), live, turn)
+    moving = switch(compare('GREATER_THAN', movers, 0, 'INT'), moving)
+
+    # Points inside the parts, as dots or blocks.
+    height = n.part(position, 2)
+    shown = m('MINIMUM', m('MAXIMUM', m('ADD', m('DIVIDE', m('SUBTRACT', level, height), c), 0.5),
+                           0.0), 1.0)
+    inside = keep_attribute(only(CONTENT), "look_shown", 'FLOAT', shown)
+    inside = keep_attribute(inside, "flow_color", 'FLOAT_COLOR', color)
+    shown = named('FLOAT', "look_shown")
+    swirl = vec('SCALE', vec('SUBTRACT', noise(vec('SCALE', position, m('DIVIDE', 0.4, c)),
+                                               m('MULTIPLY', seconds, 0.4))["Color"],
+                             (0.5, 0.5, 0.5)), m('MULTIPLY', m('MULTIPLY', c, 3.0),
+                                                 value("drift", 0.3)))
+    dots = move(inside, offset=vec('ADD', side, vec('SCALE', swirl, b)))
+    dot = m('MULTIPLY', m('MULTIPLY', e, shown), value("dot_size", 1.0))
+    dots = n.instances(dots, ball, n.join_xyz(dot, dot, dot), compare('GREATER_THAN', dot, 1e-6))
+    # A block that is partly full keeps its floor and loses height.
+    drop = m('MULTIPLY', m('MULTIPLY', c, m('SUBTRACT', shown, 1.0)), 0.5)
+    blocks = move(inside, offset=n.join_xyz(0.0, 0.0, drop))
+    unit = n.primitive("GeometryNodeMeshCube", piece_mat, Size=(0.86, 0.86, 0.86))
+    chance = n.node("FunctionNodeRandomValue", data_type='FLOAT')
+    pale_some = m('MULTIPLY', build.socket(chance.outputs, "Value"), 0.25)
+    blocks = keep_attribute(blocks, "flow_color", 'FLOAT_COLOR',
+                            mix(pale_some, named('FLOAT_COLOR', "flow_color"), (1, 1, 1, 1), 'RGBA'))
+    blocks = n.instances(blocks, unit, vec('SCALE', n.join_xyz(1.0, 1.0, shown), c),
+                         n.both(compare('GREATER_THAN', shown, 0.02), compare('GREATER_THAN', b, 0.5)))
+
+    # Liquid: cut each tank's body off at a moving surface.
+    share = m('MINIMUM', m('DIVIDE', m('SUBTRACT', level, b), m('MULTIPLY', c, 0.1)), 1.0)
+    rough = noise(vec('SCALE', position, m('DIVIDE', 3.5, c)), m('MULTIPLY', seconds, 0.7))[0]
+    height_ = m('MULTIPLY', m('SUBTRACT', rough, 0.5), m('MULTIPLY', m('MULTIPLY', c, 0.22),
+                                                          value("waves", 0.3)))
+    height_ = m('MULTIPLY', height_, m('MULTIPLY', m('MAXIMUM', share, 0.0),
+                                       m('ADD', 0.35, m('MULTIPLY', drive, 0.65))))
+    # Full and empty tanks still need a cutter with some thickness.
+    top = m('MAXIMUM', m('ADD', m('MINIMUM', level, d), height_), m('SUBTRACT', b, m('MULTIPLY', c, 0.004)))
+    x, y = n.part(position, 0), n.part(position, 1)
+    lid = switch(compare('GREATER_THAN', a, 0.5), n.join_xyz(x, y, top), position, 'VECTOR')
+    cut = n.node("GeometryNodeMeshBoolean", operation='INTERSECT', solver='MANIFOLD')
+    link(only(TANK), cut.inputs[1])
+    link(move(only(CUTTER), lid), cut.inputs[1])
+    phase = m('DIVIDE', m('SUBTRACT', a, travel), m('MULTIPLY', d, value("pulse_spacing", 4.0)))
+    beat = m('POWER', m('ADD', 0.5, m('MULTIPLY', m('COSINE', m('MULTIPLY', phase, 2 * math.pi)), 0.5)),
+             4.0)
+    active = m('MULTIPLY', c, compare('GREATER_THAN', drive, 0.002))
+    tubes = keep_attribute(only(TUBE), "flow_phase", 'FLOAT', phase)
+    tubes = keep_attribute(tubes, "flow_mask", 'FLOAT', active)
+    tubes = move(tubes, offset=vec('SCALE', side, m('MULTIPLY', m('MULTIPLY', beat, active),
+                                                     value("swell", 0.0))))
+    liquid = n.join(cut.outputs[0], only(SOLID), tubes)
+    liquid = keep_attribute(liquid, "flow_color", 'FLOAT_COLOR', color)
+    liquid = keep_attribute(liquid, "flow_time", 'FLOAT', seconds)
+    liquid = n.paint(liquid, body_mat)
+
+    # Bubbles rise in their own column up to the surface.
+    roof = m('MINIMUM', level, a)
+    tall = m('SUBTRACT', roof, height)
+    pace = m('MULTIPLY', seconds, m('MULTIPLY', m('ADD', 0.5, b), 0.22))
+    rise = m('FRACT', m('ADD', b, pace))
+    sway = m('MULTIPLY', m('SINE', m('ADD', m('MULTIPLY', seconds, 3.0), m('MULTIPLY', b, 40.0))),
+             m('MULTIPLY', c, 0.006))
+    bubbles = keep_attribute(only(BUBBLE), "look_shown", 'FLOAT', m('DIVIDE', tall, c))
+    bubbles = keep_attribute(bubbles, "look_drive", 'FLOAT', rise)
+    bubbles = move(bubbles, offset=n.join_xyz(sway, 0.0, m('MULTIPLY', rise, tall)))
+    bubbles = keep_attribute(bubbles, "flow_color", 'FLOAT_COLOR', mix(0.55, color, (1, 1, 1, 1), 'RGBA'))
+    grown = m('MULTIPLY', e, m('ADD', 0.6, m('MULTIPLY', named('FLOAT', "look_drive"), 0.6)))
+    bubbles = n.instances(bubbles, round_ball, n.join_xyz(grown, grown, grown),
+                          n.both(compare('GREATER_THAN', shown, 0.03),
+                                 compare('LESS_THAN', d, value("bubbles", 0.0))))
+    liquid = n.join(liquid, bubbles)
+
+    inner = switch(is_(contents, CONTENTS, 'DOTS'), dots)
+    inner = switch(is_(contents, CONTENTS, 'BLOCKS'), blocks, inner)
+    inner = switch(is_(contents, CONTENTS, 'LIQUID'), liquid, inner)
+    link(n.join(inner, moving), n.node("NodeGroupOutput").inputs[0])
+    return n.tree
+
+
+def _material(name, pieces):
+    """Shiny, glowing and see-through material. Its look comes from named value nodes."""
+    mat = bpy.data.materials.new(name)
+    if not mat.node_tree:
+        mat.use_nodes = True
+    n = build.Nodes(tree=mat.node_tree)
+    link, m, value = n.link, n.math, n.value
+
+    def attribute(key, where='GEOMETRY'):
+        return n.node("ShaderNodeAttribute", attribute_type=where, attribute_name=key)
+
+    color = attribute("flow_color", 'INSTANCER' if pieces else 'GEOMETRY').outputs["Color"]
+    skin = n.node("ShaderNodeBsdfPrincipled")
+    link(m('SUBTRACT', 1.0, value("gloss", 0.8)), skin.inputs["Roughness"])
+    edge = n.node("ShaderNodeLayerWeight")
+    edge.inputs["Blend"].default_value = 0.4
+    facing = edge.outputs["Facing"]
+    if pieces:
+        # Soft pieces fade out toward their edge, like a puff.
+        soft = m('POWER', m('SUBTRACT', 1.0, facing), 2.0)
+        fade = n.mix(value("softness", 0.0), 1.0, soft, 'FLOAT')
+        alpha = m('MULTIPLY', value("piece_opacity", 1.0), fade)
+        glow = value("piece_glow", 1.0)
+        link(color, skin.inputs["Base Color"])
+    else:
+        phase, mask = attribute("flow_phase").outputs["Fac"], attribute("flow_mask").outputs["Fac"]
+        wave = m('COSINE', m('MULTIPLY', phase, 2 * math.pi))
+        beat = m('POWER', m('ADD', 0.5, m('MULTIPLY', wave, 0.5)), 4.0)
+        beat = m('MULTIPLY', m('MULTIPLY', beat, mask), value("pulse", 0.0))
+        upward = n.part(n.node("ShaderNodeNewGeometry").outputs["Normal"], 2)
+        foam = m('MULTIPLY', m('GREATER_THAN', upward, 0.75), value("foam", 0.0))
+        foam = m('MULTIPLY', foam, m('SUBTRACT', 1.0, mask))
+        base = n.mix(m('MULTIPLY', foam, 0.6), color, (1, 1, 1, 1), 'RGBA')
+        base = n.mix(m('MULTIPLY', beat, 0.5), base, (1, 1, 1, 1), 'RGBA')
+        link(base, skin.inputs["Base Color"])
+        color = base
+        alpha = m('MINIMUM', m('ADD', m('ADD', value("opacity", 0.6), m('MULTIPLY', facing, 0.25)),
+                               m('MULTIPLY', beat, 0.6)), 1.0)
+        glow = m('ADD', value("glow", 0.3), m('MULTIPLY', beat, 2.5))
+        ripple = n.node("ShaderNodeTexNoise", noise_dimensions='4D')
+        ripple.inputs["Scale"].default_value = 5.0
+        link(n.node("ShaderNodeNewGeometry").outputs["Position"], ripple.inputs["Vector"])
+        link(attribute("flow_time").outputs["Fac"], ripple.inputs["W"])
+        bump = n.node("ShaderNodeBump")
+        link(ripple.outputs[0], bump.inputs["Height"])
+        link(m('MULTIPLY', value("waves", 0.3), 0.35), bump.inputs["Strength"])
+        link(bump.outputs[0], skin.inputs["Normal"])
+    link(alpha, skin.inputs["Alpha"])
+    link(color, skin.inputs["Emission Color"])
+    link(glow, skin.inputs["Emission Strength"])
+    link(skin.outputs[0], n.node("ShaderNodeOutputMaterial").inputs["Surface"])
+    return mat
+
+
+# ---- settings
+
+def apply(obj, look, show_contents=True, show_movers=True):
+    """Write the settings into the nodes. Nothing is calculated again."""
+    if obj is None or obj.get('flow_kind') != 'LOOK':
+        return
+    trees = [mod.node_group for mod in obj.modifiers if mod.type == 'NODES' and mod.node_group]
+    trees += [mat.node_tree for mat in obj.data.materials if mat]
+    whole = {'contents': CONTENTS.index(look.contents) if show_contents else 0,
+             'movers': MOVERS.index(look.movers) if show_movers else 0}
+    for tree in trees:
+        for node in tree.nodes:
+            key = node.label
+            if key in whole:
+                node.integer = whole[key]
+            elif key == "tint_color" or node.name == "tint_color":
+                node.value = (*look.tint_color, 1.0)
+            elif key in DEFAULTS and node.type == 'VALUE':
+                node.outputs[0].default_value = getattr(look, key)
+
+
+def values(look):
+    """The settings of a look as plain data."""
+    out = {}
+    for key, usual in DEFAULTS.items():
+        val = getattr(look, key)
+        out[key] = [round(x, 4) for x in val] if isinstance(usual, tuple) else \
+            round(val, 4) if isinstance(usual, float) else val
+    return out
+
+
+def assign(look, settings):
+    """Set a whole look. Settings that are missing go back to their defaults."""
+    for key, usual in DEFAULTS.items():
+        try:
+            setattr(look, key, settings.get(key, usual))
+        except (TypeError, ValueError):
+            setattr(look, key, usual)       # a damaged or newer style file

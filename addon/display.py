@@ -5,7 +5,7 @@ import math
 import bpy
 import numpy as np
 
-from . import build, geometry
+from . import build, geometry, look
 from .model import COLUMNS, GALLON, GPM, PSI, TUBES
 
 RAMPS = {
@@ -62,9 +62,12 @@ def bake(sim, domain, scene):
     head, q, table = rec['head'], rec['q'], rec['table']
     fluid = domain == 'FLUID'
     pos, owner, radius, pots, flows, cells, shown = [], [], [], [], [], [], []
+    contents = []       # the same points for the fluid looks: (part, points, jitter, spacing)
 
-    def add(points, k, r, pot, flow, cell, show=None):
+    def add(points, k, r, pot, flow, cell, show=None, jitter=0.0, spacing=0.0):
         n = len(points)
+        contents.append((k, points, np.broadcast_to(jitter, points.shape), spacing or 2 * r))
+        points = points + jitter
         pos.append(points)
         owner.append(np.full(n, k))
         radius.append(np.full(n, r))
@@ -95,18 +98,19 @@ def bake(sim, domain, scene):
             continue
         store = part.role in {'TANK', 'BATTERY'}
         points, spacing = part.shape.fill_points(10 if store else 5, part.role == 'TANK')
-        points = points + np.random.default_rng(k).uniform(-0.25, 0.25, points.shape) * spacing
+        jitter = np.random.default_rng(k).uniform(-0.25, 0.25, points.shape) * spacing
+        height = points[:, 2] + jitter[:, 2]
         show = None
         if part.role == 'TANK':
             level = rec['level'][:, k] / u
-            show = np.clip((level[:, None] - points[:, 2]) / spacing + 0.5, 0, 1)
+            show = np.clip((level[:, None] - height) / spacing + 0.5, 0, 1)
         elif part.role == 'BATTERY':
             low, high = part.shape.low[2], part.shape.high[2]
             level = low + rec['level'][:, k] * (high - low)
-            show = np.clip((level[:, None] - points[:, 2]) / spacing + 0.5, 0, 1)
+            show = np.clip((level[:, None] - height) / spacing + 0.5, 0, 1)
         node = part.nodes[0]
         add(points, k, spacing * (0.2 if store else 0.14), head[:, [node]],
-            table[:, [k], 1], node, show)
+            table[:, [k], 1], node, show, jitter, spacing)
 
     pos, owner, radius = np.concatenate(pos), np.concatenate(owner), np.concatenate(radius)
     pots, flows = np.concatenate(pots, axis=1), np.concatenate(flows, axis=1)
@@ -155,10 +159,12 @@ def bake(sim, domain, scene):
             props['flow_life'] = np.nan_to_num(rec['life'], nan=-1.0).ravel().tolist()
     field = build.playback_object(
         scene, f"{label} Network", np.broadcast_to(pos, (frames,) + pos.shape), attrs, 0,
-        net.frame_start, 0.55 if mode not in {'MIXTURE', 'CHEMICAL'} else 0.8, net.show_field,
+        net.frame_start, 0.55 if mode not in {'MIXTURE', 'CHEMICAL'} else 0.8, net.show_field and not fluid,
         {**props, 'flow_kind': 'FIELD'})
-    carriers = _particles(sim, domain, scene, parts, mode, label, color, cells, owner, pos)
-    return field, carriers
+    routes = Routes(sim, domain, parts)
+    if fluid:
+        return field, look.bake(sim, scene, parts, field, contents, routes)
+    return field, _particles(sim, scene, routes)
 
 
 def _rgba(color):
@@ -167,52 +173,66 @@ def _rgba(color):
     return flat
 
 
-def _particles(sim, domain, scene, parts, mode, label, color, cells, owner, pos):
-    """Particles that ride along each stretch at a speed set by its flow."""
-    net, q = sim.net, sim.record[domain]['q']
-    frames = len(q)
-    routes = []         # (path, branch, sign, radius, part)
-    for k, part in enumerate(parts):
-        if part.role in TUBES:
-            total = float(geometry.path_lengths(part.path)[-1])
-            for b, _na, _nb, p, s in part.segments:
-                t = geometry.path_lengths(part.path) / total
-                inner = part.path[(t > p) & (t < s)]
-                ends = geometry.along(part.path, np.array((p, s)) * total)
-                routes.append((np.vstack((ends[:1], inner, ends[1:])), b, 1,
-                               part.mesh_radius, k))
-        elif part.role != 'TANK':
-            size = 4 * part.shape.volume / part.shape.area
-            for spot in part.spots:
-                path = np.array((spot['point'], part.shape.centre))
-                routes.append((path, spot['branch'], -spot['sign'], size * 0.2, k))
-    for one, i, two, j in sim.joints[domain]:       # links that bridge a gap
-        a, b = one.spots[i], two.spots[j]
-        if np.linalg.norm(a['point'] - b['point']) > 1e-4:
-            routes.append((np.array((a['point'], b['point'])), a['branch'], 1,
-                           0.02 * net.touch_distance + 0.01, parts.index(one)))
-    if not routes or not net.particles:
+class Routes:
+    """The paths that something moves along, and how far it has come at every frame."""
+
+    def __init__(self, sim, domain, parts):
+        net, q = sim.net, sim.record[domain]['q']
+        routes = []         # (path, branch, sign, radius, part)
+        for k, part in enumerate(parts):
+            if part.role in TUBES:
+                for b, _na, _nb, p, s in part.segments:
+                    routes.append((self.stretch(part, p, s), b, 1, part.mesh_radius, k))
+            elif part.role != 'TANK':
+                size = 4 * part.shape.volume / part.shape.area
+                for spot in part.spots:
+                    path = np.array((spot['point'], part.shape.centre))
+                    routes.append((path, spot['branch'], -spot['sign'], size * 0.2, k))
+        for one, i, two, j in sim.joints[domain]:       # links that bridge a gap
+            a, b = one.spots[i], two.spots[j]
+            if np.linalg.norm(a['point'] - b['point']) > 1e-4:
+                routes.append((np.array((a['point'], b['point'])), a['branch'], 1,
+                               0.02 * net.touch_distance + 0.01, parts.index(one)))
+        self.paths = [r[0] for r in routes]
+        self.radii, self.owners = [r[3] for r in routes], [r[4] for r in routes]
+        self.lengths = np.array([geometry.path_lengths(p)[-1] for p in self.paths])
+        if not routes:          # tanks that touch directly
+            self.share = self.pace = self.ride = np.zeros((len(q), 0))
+            return
+        flow = np.stack([q[:, r[1]] * r[2] for r in routes], axis=1)
+        areas = np.array([parts[k].hold if parts[k].role == 'PIPE' else 0 for k in self.owners])
+        drive = np.abs(flow)
+        if domain == 'FLUID' and areas.any():
+            drive = drive / np.where(areas > 0, areas, areas[areas > 0].mean())
+        self.share = drive / max(float(drive.max()), 1e-30)
+        # Square root keeps slow stretches visibly moving.
+        self.pace = np.where(self.share > 1e-5, np.sqrt(self.share), 0) * np.sign(flow)
+        speed = net.particle_speed if domain == 'ELECTRIC' else 1.0
+        reach = np.linalg.norm(np.ptp(np.concatenate(self.paths), axis=0)) * 0.012 * speed
+        self.ride = np.concatenate((np.zeros((1, len(routes))),
+                                    np.cumsum(self.pace * reach, axis=0)[:-1]))
+
+    @staticmethod
+    def stretch(part, p, s):
+        """The centre line between two shares of a tube's length."""
+        t = geometry.path_lengths(part.path)
+        ends = geometry.along(part.path, np.array((p, s)) * t[-1])
+        inner = part.path[(t > p * t[-1]) & (t < s * t[-1])]
+        return np.vstack((ends[:1], inner, ends[1:]))
+
+
+def _particles(sim, scene, routes):
+    """Charges that ride along each cable at a speed set by its current."""
+    net, frames = sim.net, len(routes.ride)
+    if not net.particles or not routes.paths:
         return None
-    lengths = np.array([geometry.path_lengths(r[0])[-1] for r in routes])
+    lengths = routes.lengths
     counts = np.maximum(np.rint(net.particles * lengths / lengths.sum()), 2).astype(int)
-    flow = np.stack([q[:, r[1]] * r[2] for r in routes], axis=1)
-    areas = np.array([parts[r[4]].hold if parts[r[4]].role == 'PIPE' else 0 for r in routes])
-    drive = np.abs(flow)
-    if domain == 'FLUID' and areas.any():
-        drive = drive / np.where(areas > 0, areas, areas[areas > 0].mean())
-    top = max(float(drive.max()), 1e-30)
-    share = drive / top
-    # Square root keeps slow stretches visibly moving.
-    pace = np.where(share > 1e-5, np.sqrt(share), 0) * np.sign(flow)
-    everything = np.concatenate([r[0] for r in routes])
-    reach = np.linalg.norm(np.ptp(everything, axis=0)) * 0.012 * net.particle_speed
-    ride = np.concatenate((np.zeros((1, len(routes))), np.cumsum(pace * reach, axis=0)[:-1]))
     rng = np.random.default_rng(0)
-    out_pos, out_vel, out_speed, out_size, out_color = [], [], [], [], []
-    for k, (path, _b, _sign, r, part) in enumerate(routes):
+    out_pos, out_way, out_speed, out_size = [], [], [], []
+    for k, (path, r) in enumerate(zip(routes.paths, routes.radii)):
         n, length = counts[k], max(lengths[k], 1e-9)
-        s = (ride[:, [k]] + (np.arange(n) + rng.random(n)) / n * length) % length
-        here = geometry.along(path, s)
+        s = (routes.ride[:, [k]] + (np.arange(n) + rng.random(n)) / n * length) % length
         step = geometry.along(path, np.minimum(s + 1e-3 * length, length)) \
             - geometry.along(path, np.maximum(s - 1e-3 * length, 0))
         way = step / np.maximum(np.linalg.norm(step, axis=-1, keepdims=True), 1e-12)
@@ -220,32 +240,21 @@ def _particles(sim, domain, scene, parts, mode, label, color, cells, owner, pos)
         side /= np.maximum(np.linalg.norm(side, axis=-1, keepdims=True), 1e-9)
         up = np.cross(way, side)
         angle, out = rng.random(n) * 2 * math.pi, 0.72 * r * np.sqrt(rng.random(n))
-        here = here + (side * (np.cos(angle) * out)[:, None] + up * (np.sin(angle) * out)[:, None])
-        speed = np.repeat(np.sqrt(share[:, [k]]), n, axis=1)
-        live = np.abs(pace[:, [k]]) > 0
-        out_pos.append(here)
-        out_vel.append(way * (pace[:, k] * reach)[:, None, None])
-        out_speed.append(speed)
-        out_size.append(np.where(live, r * 0.13, 0) * np.ones(n))
-        if mode in {'MIXTURE', 'CHEMICAL'}:
-            mine = np.nonzero(owner == part)[0]
-            near = np.argmin(np.linalg.norm(pos[mine][None] - geometry.along(
-                path, np.linspace(0, 1, 24) * length)[:, None], axis=2), axis=1)
-            pick = mine[near][np.minimum((s / length * 24).astype(int), 23)]
-            tint = color[np.arange(frames)[:, None], pick]
-            out_color.append(tint * 0.6 + 0.4)
-        else:
-            out_color.append(ramp(domain, 0.45 + 0.55 * speed) * 0.7 + 0.3)
+        out_pos.append(geometry.along(path, s) + side * (np.cos(angle) * out)[:, None]
+                       + up * (np.sin(angle) * out)[:, None])
+        out_way.append(way * routes.pace[:, k][:, None, None])
+        out_speed.append(np.repeat(np.sqrt(routes.share[:, [k]]), n, axis=1))
+        out_size.append(np.where(np.abs(routes.pace[:, [k]]) > 0, r * 0.13, 0) * np.ones(n))
     speed = np.concatenate(out_speed, axis=1)
     attrs = [
         ("flow_speed", 'FLOAT', speed), ("flow_size", 'FLOAT', np.concatenate(out_size, axis=1)),
-        ("flow_velocity", 'FLOAT_VECTOR', np.concatenate(out_vel, axis=1)),
-        ("flow_color", 'BYTE_COLOR', _rgba(np.concatenate(out_color, axis=1))),
+        ("flow_velocity", 'FLOAT_VECTOR', np.concatenate(out_way, axis=1)),
+        ("flow_color", 'BYTE_COLOR', _rgba(ramp('ELECTRIC', 0.45 + 0.55 * speed) * 0.7 + 0.3)),
     ]
     return build.playback_object(
-        scene, f"{label} Particles", np.concatenate(out_pos, axis=1), attrs,
-        3.0 if domain == 'ELECTRIC' else 1.2, net.frame_start, 1.8, net.show_particles,
-        {'flow_kind': 'CARRIERS', 'flow_unit_type': domain, 'flow_frames': frames,
+        scene, "Electric Particles", np.concatenate(out_pos, axis=1), attrs, 3.0,
+        net.frame_start, 1.8, net.show_particles,
+        {'flow_kind': 'CARRIERS', 'flow_unit_type': 'ELECTRIC', 'flow_frames': frames,
          'flow_frame_start': net.frame_start})
 
 
