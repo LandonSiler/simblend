@@ -10,7 +10,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import batteries, build, chemistry, display, examples, geometry, grow, look, model, models, nodes, packs, styles, \
+from . import batteries, build, chemistry, components, display, examples, geometry, grow, look, model, models, nodes, packs, scope, styles, \
     workspace
 
 ROLES = (
@@ -26,14 +26,27 @@ ROLES = (
     ('PUMP', "Pump", "Pushes fluid in one direction"),
     ('VALVE', "Valve", "Throttles or shuts off the flow. Can be animated"),
     ('DRAIN', "Drain", "Lets fluid out into the open through a hole"),
+    # Files store the place in this list, so new types go at the end.
+    ('RESISTOR', "Resistor", "Holds back the current and turns the rest into heat"),
+    ('CAPACITOR', "Capacitor", "Stores a small charge. Smooths a voltage when its Out side is free"),
+    ('INDUCTOR', "Inductor", "A coil that resists changes of the current"),
+    ('DIODE', "Diode", "Lets current through one way only. Turns AC into half waves of DC"),
+    ('LED', "LED", "A light that needs DC and something that limits its current"),
+    ('FUSE', "Fuse", "Melts and cuts the circuit when too much current flows for too long"),
+    ('RELAY', "Relay", "A switch that closes when its coil gets power"),
+    ('MOTOR', "Motor", "Draws a lot while it starts, and less once it turns"),
+    ('SOLAR', "Solar Panel", "Gives DC that depends on the sunlight and the panel's size"),
+    ('CONVERTER', "DC Converter", "Turns one DC voltage into another, up or down"),
+    ('INVERTER', "Inverter", "Turns DC into AC"),
+    ('RECTIFIER', "Rectifier", "Turns AC into DC"),
 )
 FIELDS = {
-    'GENERATOR': ("running", "volts", "max_amps", "inner_ohms"),
+    'GENERATOR': ("running", "power_type", "volts", "hertz", "wave_shape", "max_amps", "inner_ohms"),
     'BATTERY': ("technology", "volts", "fill", "battery_wh", "discharge_amps", "charge_amps",
                 "battery_ohms", "unrealistic"),
     'CABLE': ("metal", "diameter", "length", "ohms", "rating", "unrealistic"),
     'SWITCH': ("closed",),
-    'LOAD': ("running", "volts", "watts"),
+    'LOAD': ("running", "runs_on", "volts", "watts"),
     'SUPPLY': ("psi", "max_gpm"),
     'TANK': ("capacity", "unrealistic", "fill", "gas_psi"),
     'PIPE': ("pipe_wall", "diameter", "length", "fittings", "rating",
@@ -41,16 +54,32 @@ FIELDS = {
     'PUMP': ("running", "axis", "psi", "max_gpm", "powered"),
     'VALVE': ("opened", "diameter"),
     'DRAIN': ("opening",),
+    'RESISTOR': ("resistance", "axis", "unrealistic"),
+    'CAPACITOR': ("capacitor_type", "microfarads", "rated_volts", "start_volts", "axis", "unrealistic"),
+    'INDUCTOR': ("millihenries", "coil_ohms", "rating", "axis"),
+    'DIODE': ("diode_type", "rating", "axis"),
+    'LED': ("led_color", "led_amps", "led_count", "axis"),
+    'FUSE': ("fuse_amps", "fuse_speed", "axis"),
+    'RELAY': ("relay_rest", "coil_volts", "coil_watts", "rating", "axis"),
+    'MOTOR': ("running", "motor_type", "volts", "watts", "motor_load", "efficiency", "spin_up", "unrealistic"),
+    'SOLAR': ("sunlight", "panel_volts", "max_watts", "unrealistic"),
+    'CONVERTER': ("running", "out_volts", "max_watts", "efficiency", "min_volts", "axis", "unrealistic"),
+    'INVERTER': ("running", "ac_volts", "hertz", "wave_shape", "max_watts", "efficiency", "min_volts", "axis",
+                 "unrealistic"),
+    'RECTIFIER': ("rectifier_type", "smoothing", "diode_type", "rating", "axis"),
 }
 LABELS = {
     ('BATTERY', "fill"): "Charge (%)", ('TANK', "fill"): "Fill (%)",
     ('GENERATOR', "volts"): "Volts", ('LOAD', "volts"): "Rated Volts",
     ('LOAD', "watts"): "Rated Watts", ('PUMP', "volts"): "Motor Volts",
     ('CABLE', "diameter"): "Wire Diameter (mm)", ('PIPE', "diameter"): "Bore (mm)",
+    ('MOTOR', "volts"): "Rated Volts", ('MOTOR', "watts"): "Rated Watts",
+    ('PUMP', "axis"): "Pushes Toward", ('SOLAR', "max_watts"): "Watts in Full Sun",
+    **{(role, "rating"): "Rating (A)" for role in ('INDUCTOR', 'DIODE', 'RELAY', 'RECTIFIER')},
     ('CABLE', "rating"): "Rating (A)", ('PIPE', "rating"): "Rating (psi)",
     ('PUMP', "psi"): "Top Pressure (psi)", ('PUMP', "max_gpm"): "Top Flow (gpm)",
 }
-MEASURED = {'TANK', 'BATTERY', 'PIPE', 'CABLE'}
+MEASURED = {'TANK', 'BATTERY', 'PIPE', 'CABLE'} | model.RATED
 RESULTS = ("electric_field", "electric_carriers", "fluid_field", "fluid_carriers")
 
 
@@ -60,7 +89,8 @@ def _changed(self, _context):
 
 
 ENDS = (('AUTO', "By Place", "Decided by where the meshes meet"),
-        ('IN', "In", "The side that takes in"), ('OUT', "Out", "The side that gives out"))
+        ('IN', "In", "The side that takes in"), ('OUT', "Out", "The side that gives out"),
+        ('COIL', "Coil", "The coil of a relay"))
 
 
 class FlowLink(bpy.types.PropertyGroup):
@@ -97,6 +127,10 @@ class FlowReaction(bpy.types.PropertyGroup):
 CONNECT = (('TOUCH', "Touching", "Meshes that touch or overlap connect"),
            ('LINKS', "Chosen Links", "Only the connections you add yourself"),
            ('BOTH', "Both", "Touching meshes and the links you add"))
+
+
+KINDS = (('DC', "DC", "Direct current: always the same way"),
+         ('AC', "AC", "Alternating current: swings back and forth. Volts and amps are RMS values"))
 
 
 class FlowPart(bpy.types.PropertyGroup):
@@ -164,8 +198,68 @@ class FlowPart(bpy.types.PropertyGroup):
         ('IRON', "Cast Iron", ""), ('CONCRETE', "Concrete", "")))
     fittings: FloatProperty(name="Bends and Fittings (K)", default=1.0, min=0.0,
                             description="Extra loss. An elbow adds about 0.5 to 1")
-    axis: EnumProperty(name="Pushes Toward", default='+X', update=_changed,
-                       items=[(k, k, "Local direction of the flow") for k in model.AXES])
+    axis: EnumProperty(name="Out Side", default='+X', update=_changed,
+                       items=[(k, k, "Local direction from the In side to the Out side")
+                              for k in model.AXES])
+    power_type: EnumProperty(name="Power", default='DC', items=KINDS, update=_changed)
+    hertz: FloatProperty(name="Frequency (Hz)", default=60.0, min=0.1, soft_max=1000.0,
+                         description="Full waves in each second. Mains are 60 Hz in America "
+                                     "and 50 Hz in Europe")
+    wave_shape: EnumProperty(name="Wave", default='SINE', items=(
+        ('SINE', "Sine", "Like the mains"),
+        ('MODIFIED', "Modified Sine", "Steps with a rest in between, as from cheap inverters"),
+        ('SQUARE', "Square", "Jumps between plus and minus")))
+    runs_on: EnumProperty(name="Runs On", default='ANY', update=_changed, items=(
+        ('ANY', "Any", "Works on both, such as a heater or a plain bulb"),) + KINDS)
+    motor_type: EnumProperty(name="Runs On", default='DC', items=KINDS, update=_changed)
+    resistance: FloatProperty(name="Resistance (ohm)", default=100.0, min=0.0001, precision=3)
+    capacitor_type: EnumProperty(name="Kind", default='ELECTROLYTIC', update=_changed,
+                                 items=components.items(components.CAPACITORS, lambda row:
+                                                        f"Holds about {row[1] / 1000:g} J per cm3"))
+    microfarads: FloatProperty(name="Capacitance (uF)", default=10000.0, min=0.0001, precision=2,
+                               description="1,000,000 uF is one farad")
+    rated_volts: FloatProperty(name="Highest Volts", default=200.0, min=0.1,
+                               description="A higher rating leaves room for less capacitance")
+    start_volts: FloatProperty(name="Volts at Start", default=0.0)
+    millihenries: FloatProperty(name="Inductance (mH)", default=100.0, min=0.0001, precision=3)
+    coil_ohms: FloatProperty(name="Wire Resistance (ohm)", default=0.5, min=0.0001, precision=3)
+    diode_type: EnumProperty(name="Diodes", default='SILICON', items=components.items(
+        components.DIODES, lambda row: f"Loses about {row[1]:g} V"))
+    led_color: EnumProperty(name="Color", default='WHITE', items=components.items(
+        components.LEDS, lambda row: f"Needs about {row[1]:g} V"))
+    led_amps: FloatProperty(name="Rated Amps", default=0.02, min=0.0001, precision=3)
+    led_count: IntProperty(name="LEDs in a Row", default=1, min=1, soft_max=100,
+                           description="Each one adds its volts")
+    fuse_amps: FloatProperty(name="Rated Amps", default=10.0, min=0.001)
+    fuse_speed: EnumProperty(name="Speed", default='FAST', items=components.items(
+        components.FUSES, lambda row: f"Warms up in about {row[1]:g} s"))
+    relay_rest: EnumProperty(name="At Rest", default='OPEN', items=(
+        ('OPEN', "Open", "Power on the coil closes it"),
+        ('CLOSED', "Closed", "Power on the coil opens it")))
+    coil_volts: FloatProperty(name="Coil Volts", default=12.0, min=0.1)
+    coil_watts: FloatProperty(name="Coil Watts", default=1.0, min=0.001)
+    efficiency: FloatProperty(name="Efficiency", default=90.0, min=1.0, max=99.9, subtype='PERCENTAGE')
+    motor_load: FloatProperty(name="Load", default=100.0, min=0.0, soft_max=200.0, subtype='PERCENTAGE',
+                              description="How hard the machine is to turn. Can be animated")
+    spin_up: FloatProperty(name="Spin-Up Time (s)", default=1.0, min=0.001,
+                           description="Time to reach full speed at the rated push, without a load")
+    sunlight: FloatProperty(name="Sunlight", default=100.0, min=0.0, soft_max=100.0, max=150.0,
+                            subtype='PERCENTAGE',
+                            description="100% is full sun, 1000 W on each square metre. Can be animated")
+    panel_volts: FloatProperty(name="Volts at Best Power", default=36.0, min=0.1)
+    max_watts: FloatProperty(name="Max Watts", default=0.0, min=0.0,
+                             description="0 works it out from the mesh size")
+    out_volts: FloatProperty(name="Volts Out", default=12.0, min=0.1)
+    ac_volts: FloatProperty(name="Volts Out (RMS)", default=120.0, min=0.1)
+    min_volts: FloatProperty(name="Lowest Volts In", default=0.0, min=0.0,
+                             description="Takes less power rather than pull its source below this. "
+                                         "0 suits it to the source, and keeps solar panels at their best")
+    rectifier_type: EnumProperty(name="Uses", default='FULL', items=(
+        ('FULL', "Full Wave", "A bridge of four diodes uses both halves of each wave"),
+        ('HALF', "Half Wave", "One diode uses only the upper half")))
+    smoothing: FloatProperty(name="Smoothing (uF)", default=1000.0, min=0.0,
+                             description="A capacitor inside that fills the gaps between waves. "
+                                         "0 leaves the bare humps")
     powered: BoolProperty(name="Needs Electricity", default=False, update=_changed,
                           description="Runs only when a cable or battery feeds it")
     behavior: StringProperty(name="Extension", description="What a pack adds to this tank")
@@ -299,6 +393,7 @@ class FlowLook(bpy.types.PropertyGroup):
 
 class FlowNet(bpy.types.PropertyGroup):
     look: PointerProperty(type=FlowLook)
+    scope: PointerProperty(type=scope.FlowScope)
     power_look: PointerProperty(type=FlowLook)
     look_page: EnumProperty(name="Style Of", default='FLUID', items=(
         ('FLUID', "Fluid", "How fluid looks in tanks and pipes", 'MATFLUID', 0),
@@ -386,6 +481,8 @@ def measure(obj, shape, unit):
     part = obj.flow_part
     if part.role == 'BATTERY':
         part.measured = batteries.Limits(part, shape.bulk() * unit ** 3 * 1000).text()
+    elif part.role in model.RATED:
+        part.measured = components.Rating(part, part.role, shape, unit).text
     elif part.role in {'PIPE', 'CABLE'}:
         path, dia = geometry.tube(shape)
         hold, flow, conduct = (x * unit for x in geometry.bore(shape, path, dia))
@@ -437,6 +534,14 @@ def run(context):
                    f"{sim.step_seconds * net.frames:,.0f} s simulated "
                    f"in {time.perf_counter() - began:.1f} s")
     net.warnings = "\n".join(dict.fromkeys(sim.notes))
+    traces = net.scope.traces
+    for k in reversed(range(len(traces))):      # their parts were deleted
+        if traces[k].part is None or traces[k].part.name not in context.scene.objects:
+            traces.remove(k)
+    net.scope.view = 'RUN'
+    if any(p.hertz and not p.off for p in sim.parts['ELECTRIC'].values()) and net.electric_field:
+        scope.capture(context, context.scene.frame_current)
+        net.scope.view = 'CLOSE'
     return sim
 
 
@@ -934,7 +1039,7 @@ class FLOW_OT_measure(ObjectMode, bpy.types.Operator):
         found = [o for o in {part_object(context), *context.selected_objects}
                  if o and o.type == 'MESH' and o.flow_part.role in MEASURED]
         if not found:
-            self.report({'ERROR'}, "Select a tank, battery, pipe or cable")
+            self.report({'ERROR'}, "Select a part whose size matters, such as a tank or a battery")
             return {'CANCELLED'}
         try:
             for obj in found:
@@ -1057,7 +1162,7 @@ class FLOW_PT_part(FlowPanel, bpy.types.Panel):
         if models.fitting(part.role):
             layout.menu("FLOW_MT_models", icon='MESH_DATA')
         col = layout.column(align=True)
-        for key in FIELDS[part.role]:
+        for key in fields(part, FIELDS):
             col.prop(part, key, text=LABELS.get((part.role, key)))
         if part.role == 'CABLE' and part.metal == 'CUSTOM':
             col.prop(part, "resistivity")
@@ -1362,8 +1467,22 @@ def draw_labels():
     blf.disable(0, blf.SHADOW)
 
 
+def fields(part, table):
+    """The settings to show. A direct current source has no frequency or wave."""
+    return [key for key in table[part.role]
+            if part.role != 'GENERATOR' or part.power_type == 'AC' or key not in {"hertz", "wave_shape"}]
+
+
 NODE_FIELDS = {**FIELDS, 'BATTERY': ("technology", "volts", "fill"),
-               'GENERATOR': ("running", "volts", "max_amps"), 'CABLE': ("metal", "diameter"),
+               'GENERATOR': ("running", "power_type", "volts", "hertz", "max_amps"),
+               'LOAD': ("running", "volts", "watts"), 'RESISTOR': ("resistance",),
+               'CAPACITOR': ("capacitor_type", "microfarads"), 'INDUCTOR': ("millihenries",),
+               'DIODE': ("diode_type",), 'LED': ("led_color", "led_amps"),
+               'FUSE': ("fuse_amps", "fuse_speed"), 'RELAY': ("relay_rest", "coil_volts"),
+               'MOTOR': ("running", "motor_type", "volts", "watts"), 'SOLAR': ("sunlight", "panel_volts"),
+               'CONVERTER': ("running", "out_volts"),
+               'INVERTER': ("running", "ac_volts", "hertz", "wave_shape"),
+               'RECTIFIER': ("rectifier_type", "smoothing"), 'CABLE': ("metal", "diameter"),
                'TANK': ("fill",), 'PIPE': ("pipe_wall", "diameter"),
                'PUMP': ("running", "psi", "max_gpm"), 'VALVE': ("opened",)}
 
@@ -1381,7 +1500,7 @@ def draw_node(node, context, layout):
         return
     part = node.part.flow_part
     col = layout.column(align=True)
-    for key in NODE_FIELDS[node.role]:
+    for key in fields(part, NODE_FIELDS):
         col.prop(part, key, text=LABELS.get((node.role, key)))
     if node.role == 'TANK' and (packs.behaviors() or part.behavior):
         found = packs.behaviors().get(part.behavior)
@@ -1393,7 +1512,12 @@ def draw_node(node, context, layout):
         col.scale_y = 0.75
         for line in lines[:4]:
             col.label(text=line)
+    told = nodes.power_notes(node)
+    for line in told:       # known before anything is calculated
+        layout.label(text=line, icon='ERROR')
     for line in context.scene.flow_net.warnings.split("\n"):
+        if line.partition(" ")[2] in told or line[len(node.part.name) + 1:] in told:
+            continue
         if line.startswith(node.part.name + " ") or line.startswith(node.part.name + ":"):
             layout.label(text=line[len(node.part.name) + 1:].strip(), icon='ERROR')
 
@@ -1403,7 +1527,9 @@ def _in_tree(context):
     return space.type == 'NODE_EDITOR' and space.tree_type == nodes.TREE
 
 
-GROUPS = (("Electricity", ('GENERATOR', 'BATTERY', 'CABLE', 'SWITCH', 'LOAD')),
+GROUPS = (("Electricity", ('GENERATOR', 'BATTERY', 'SOLAR', 'CABLE', 'SWITCH', 'LOAD', 'MOTOR', 'LED')),
+          ("Components", ('RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'FUSE', 'RELAY')),
+          ("Conversion", ('CONVERTER', 'INVERTER', 'RECTIFIER')),
           ("Fluid", ('SUPPLY', 'TANK', 'PIPE', 'PUMP', 'VALVE', 'DRAIN')))
 NAMES = {role: label for role, label, _text in ROLES}
 
@@ -1429,7 +1555,7 @@ class FLOW_MT_examples(bpy.types.Menu):
 
 def draw_examples(layout):
     for kind in examples.BUILD:
-        layout.operator("flow_sim.example", text=kind.title()).kind = kind
+        layout.operator("flow_sim.example", text=kind.title().replace("Ac ", "AC ")).kind = kind
     for kind, (label, _build) in packs.examples().items():
         layout.operator("flow_sim.example", text=label).kind = kind
 
@@ -1455,6 +1581,7 @@ def draw_header(self, context):
         row = self.layout.row(align=True)
         row.operator("flow_sim.run", icon='PLAY')
         row.operator("flow_sim.arrange", icon='SNAP_GRID')
+        row.prop(context.scene.flow_net.scope, "show", icon='FORCE_HARMONIC', toggle=True)
 
 
 def _twin(panel):
@@ -1482,7 +1609,8 @@ class FlowPreferences(bpy.types.AddonPreferences):
         self.layout.prop(self, "auto_mesh")
 
 
-CLASSES = (FlowLink, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook, FlowNet,
+CLASSES = (FlowLink, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
+           *scope.CLASSES, FlowNet,
            FLOW_OT_run,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
@@ -1516,6 +1644,7 @@ def register():
     bpy.types.VIEW3D_MT_add.append(draw_view_add_menu)
     bpy.types.NODE_HT_header.append(draw_header)
     nodes.start()
+    scope.start()
     workspace.start()
     styles.start()
 
@@ -1524,6 +1653,7 @@ def unregister():
     global _handle
     styles.stop()
     workspace.stop()
+    scope.stop()
     nodes.stop()
     bpy.types.NODE_HT_header.remove(draw_header)
     bpy.types.VIEW3D_MT_add.remove(draw_view_add_menu)

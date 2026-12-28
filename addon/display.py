@@ -188,6 +188,9 @@ def bake(sim, domain, scene):
         'flow_columns': list(COLUMNS), 'flow_seconds_per_frame': sim.step_seconds,
         'flow_table': table.astype(float).ravel().tolist(),
     }
+    if not fluid:       # where the oscilloscope can start from
+        props['flow_states'] = np.concatenate(
+            (rec['state'], np.array(sim.energy)[:, :, None]), axis=2).ravel().tolist()
     if fluid and sim.mix.names:
         props['flow_chemicals'] = list(sim.mix.names)
         amount = np.stack([(rec['conc'][:, sim.cells_of(p)]).mean(axis=1) * sim.mix.mass
@@ -292,6 +295,55 @@ def _num(x):
     return f"{x:,.0f}" if abs(x) >= 1000 else f"{x:.3g}"
 
 
+def _scaled(x, unit):
+    """A value with a prefix that keeps it short."""
+    for size, prefix in ((1e6, "M"), (1e3, "k"), (1, ""), (1e-3, "m"), (1e-6, "u")):
+        if abs(x) >= size * 0.9995:
+            return f"{x / size:.3g} {prefix}{unit}"
+    return f"0 {unit}"
+
+
+def _electric_lines(role, row):
+    hertz = row.get('hertz', 0)
+    volts, amps = f"{_num(row['pot'])} V", f"{_num(row['flow'])} A"
+    if 'hertz' in row:      # results from before version 0.8.0 are all direct current
+        volts += f" AC, {hertz:g} Hz" if hertz and role not in FROM_AC else " DC"
+    if role in IN_LINE:
+        return [f"{_num(row['across'])} V across" + (" (AC)" if hertz else ""),
+                _scaled(row['flow'], "A"), *_extra(role, row)]
+    out = [volts, amps]
+    if role in CONVERTS:
+        kind = "AC" if role in FROM_AC and hertz else "DC"
+        return [f"{volts} out", amps, f"from {_num(row['across'])} V {kind}",
+                f"{_num(row['watts'])} W out, {_num(row['loss'])} W lost"]
+    if role in {'GENERATOR', 'BATTERY', 'LOAD', 'PUMP', 'MOTOR', 'SOLAR'}:
+        out.append(f"{_num(row['watts'])} W")
+    if role in {'CABLE', 'SWITCH', 'GENERATOR', 'BATTERY'}:
+        out.append(f"{_num(row['loss'])} W lost")
+    if role == 'BATTERY':
+        out.append(f"{_num(row['store'])} Wh ({row['fill'] * 100:.0f}%)")
+    if role == 'MOTOR':
+        out.append(f"{row['fill'] * 100:.0f}% speed")
+    return out
+
+
+IN_LINE = {'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'LED', 'FUSE', 'RELAY'}
+CONVERTS = {'CONVERTER', 'INVERTER', 'RECTIFIER'}
+FROM_AC = {'RECTIFIER', 'DIODE'}        # their hertz are on the In side
+
+
+def _extra(role, row):
+    if role == 'CAPACITOR':
+        return [f"holds {_scaled(row['store'], 'J')} ({row['fill'] * 100:.0f}%)"]
+    if role == 'INDUCTOR':
+        return [f"holds {_scaled(row['store'], 'J')}"]
+    if role == 'FUSE':
+        return ["Blown" if row['state'] else "Whole"]
+    if role == 'RELAY':
+        return ["Coil on" if row['state'] else "Coil off"]
+    return [_scaled(row['loss'], "W")]
+
+
 def lines_for(obj, part_name, frame):
     """Readable values of one part in one network at a scene frame."""
     names = list(obj['flow_part_names'])
@@ -303,13 +355,7 @@ def lines_for(obj, part_name, frame):
     row = dict(zip(COLUMNS, table[f, k]))
     role = obj['flow_part_roles'][k]
     if obj['flow_unit_type'] == 'ELECTRIC':
-        out = [f"{_num(row['pot'])} V", f"{_num(row['flow'])} A"]
-        if role in {'GENERATOR', 'BATTERY', 'LOAD', 'PUMP'}:
-            out.append(f"{_num(row['watts'])} W")
-        if role in {'CABLE', 'SWITCH', 'GENERATOR', 'BATTERY'}:
-            out.append(f"{_num(row['loss'])} W lost")
-        if role == 'BATTERY':
-            out.append(f"{_num(row['store'])} Wh ({row['fill'] * 100:.0f}%)")
+        out = _electric_lines(role, row)
         return out
     out = [f"{_num(row['pot'] / PSI)} psi", f"{_num(row['flow'] / GPM)} gpm"]
     if role == 'PIPE':
@@ -342,9 +388,12 @@ def export_rows(obj):
     if fluid:
         head = ["psi", "gpm", "watts", "loss_watts", "fill_percent", "gallons", "ft_per_s"]
         scale = np.array((1 / PSI, 1 / GPM, 1, 1, 100, 1 / GALLON, 1 / 0.3048))
+        table = table[:, :, :len(head)]
     else:
-        head = ["volts", "amps", "watts", "loss_watts", "charge_percent", "watt_hours", ""]
-        scale = np.array((1, 1, 1, 1, 100, 1, 1))
+        # What is stored counts in watt-hours for batteries and in joules for the rest.
+        head = ["volts", "amps", "watts", "loss_watts", "charge_percent", "stored_wh_or_j",
+                "", "volts_across", "hertz", "state"][:table.shape[2]]
+        scale = np.array((1, 1, 1, 1, 100, 1, 1, 1, 1, 1))[:len(head)]
     use = [k for k, h in enumerate(head) if h]
     yield ["frame", "seconds", "part", "type", *(h for h in head if h),
            *(f"{c}_g_per_L" for c in chems),

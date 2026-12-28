@@ -18,12 +18,17 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, PointerProperty, StringProperty
 from mathutils import Euler, Vector
 
-from . import grow, model
+from . import grow, model, power
 
 TREE = 'FlowNodeTree'
 COLORS = {'ELECTRIC': (1.0, 0.72, 0.18, 1.0), 'FLUID': (0.25, 0.6, 1.0, 1.0)}
+ALTERNATING = (0.78, 0.42, 1.0, 1.0)      # wires with alternating current
 TINTS = {'ELECTRIC': (0.33, 0.26, 0.12), 'FLUID': (0.13, 0.25, 0.37)}
 WIDTH, ROW = 200, 60
+SOURCES = {'GENERATOR', 'SUPPLY', 'SOLAR'}
+# These have a fixed In and Out side, so their wires always run from the left to the right.
+DIRECTED = {'PUMP', 'DIODE', 'LED', 'RELAY', 'CONVERTER', 'INVERTER', 'RECTIFIER'}
+EITHER = {'VALVE', 'SWITCH', 'RESISTOR', 'INDUCTOR', 'FUSE', 'CAPACITOR'}
 SLOW = 1.0          # seconds of measuring after which meshes are only checked on request
 
 _state = {'busy': 0, 'survey': False, 'timer': False, 'node': None, 'object': None, 'slow': False,
@@ -77,10 +82,13 @@ class FlowNodeTree(bpy.types.NodeTree):
 class FlowSocket:
     """Joins parts. The wire can go either way, the pressure or voltage decides"""
 
-    def draw(self, _context, layout, _node, text):
-        layout.label(text=text)
+    def draw(self, _context, layout, node, text):
+        kind = power_kind(node, self) if self.domain == 'ELECTRIC' else None
+        layout.label(text=f"{text} {kind}" if kind else text)
 
-    def draw_color(self, _context, _node):
+    def draw_color(self, _context, node):
+        if self.domain == 'ELECTRIC' and power_kind(node, self) == 'AC':
+            return ALTERNATING
         return COLORS[self.domain]
 
     @classmethod
@@ -144,11 +152,13 @@ class FlowNode:
         entry = self.inputs.new(kind, "In" if both else name, identifier='IN',
                                 use_multi_input=True)
         leave = self.outputs.new(kind, "Out" if both else name, identifier='OUT')
-        entry.hide = self.role in {'GENERATOR', 'SUPPLY'}
+        entry.hide = self.role in SOURCES
         leave.hide = self.role == 'DRAIN'
         if self.role == 'PUMP':
             self.inputs.new(SOCKETS['ELECTRIC'], "Power", identifier='POWER',
                             use_multi_input=True)
+        if self.role == 'RELAY':
+            self.inputs.new(kind, "Coil", identifier='COIL', use_multi_input=True)
 
     def copy(self, _original):
         # Two nodes can't be the same mesh, so a copy waits for its own.
@@ -187,6 +197,42 @@ def part_nodes(tree):
     return {n.part: n for n in tree.nodes if getattr(n, 'part', None)}
 
 
+# ---- direct or alternating current
+
+_power = {'time': 0.0, 'tree': None, 'kinds': None}
+
+
+def _power_of(tree):
+    """The kinds of current in a tree, worked out from its wires. Kept for a moment, as every
+    socket asks while the editor draws."""
+    now = time.perf_counter()
+    if _power['tree'] != tree.name or now - _power['time'] > 0.1:
+        parts = {n.name: (n.role, n.part.flow_part) for n in tree.nodes
+                 if getattr(n, 'part', None) and 'ELECTRIC' in model.domains(n.part)}
+        joints = [(a.node.name, _side(a), b.node.name, _side(b)) for _link, a, b in _wires(tree)
+                  if a.bl_idname == b.bl_idname == SOCKETS['ELECTRIC']
+                  and a.node.name in parts and b.node.name in parts]
+        _power.update(tree=tree.name, time=now, kinds=power.Kinds(parts, joints))
+    return _power['kinds']
+
+
+def _side(socket):
+    return power.SIDES.get(socket.identifier, 0) \
+        if socket.node.role in model.TWO_SIDED and socket.identifier != 'POWER' else 0
+
+
+def power_kind(node, socket):
+    """'AC', 'DC' or None for an electric socket."""
+    if not getattr(node, 'part', None):
+        return None
+    return _power_of(node.id_data).kind(node.name, _side(socket))
+
+
+def power_notes(node):
+    """What is wrong with the kind of current that reaches a node."""
+    return [text for name, text in _power_of(node.id_data).notes if name == node.name]
+
+
 # ---- wires
 
 def _source(socket, seen=0):
@@ -218,7 +264,7 @@ def _fits(start, end):
 def _end(socket):
     """Which side of a two-sided part a wire is on."""
     return socket.identifier if socket.node.role in model.TWO_SIDED \
-        and socket.identifier in {'IN', 'OUT'} else 'AUTO'
+        and socket.identifier in power.SIDES else 'AUTO'
 
 
 def find_link(a, b):
@@ -312,12 +358,13 @@ def survey(scene):
     want = {frozenset((a, b)): {a: i, b: j} for a, b, i, j in rows}
     head = _heads(tree, want)
     for node in tree.nodes:
-        if getattr(node, 'part', None) and node.role in {'VALVE', 'SWITCH'}:
+        if getattr(node, 'part', None) and node.role in EITHER:
             sides = {'IN': [], 'OUT': []}
             for pair, ends in want.items():
                 if node.name in pair:
                     other = next(n for n in pair if n != node.name)
-                    sides[ends[node.name]].append(head[other])
+                    if ends[node.name] in sides:        # AUTO where only power joins
+                        sides[ends[node.name]].append(head[other])
             if all(sides.values()) and sum(sides['IN']) / len(sides['IN']) \
                     < sum(sides['OUT']) / len(sides['OUT']):
                 for pair, ends in want.items():
@@ -395,18 +442,19 @@ def _rewire(tree, want):
         if pair in done:
             continue
         ends, one, two = want[pair], tree.nodes[one], tree.nodes[two]
-        if ends[one.name] == 'IN' or ends[two.name] == 'OUT' or \
+        if ends[one.name] in {'IN', 'COIL'} or ends[two.name] == 'OUT' or \
                 (one.role == 'DRAIN' and two.role != 'DRAIN') or \
-                (two.role in {'GENERATOR', 'SUPPLY'} and one.role not in {'GENERATOR', 'SUPPLY'}):
+                (two.role in SOURCES and one.role not in SOURCES):
             one, two = two, one
         shared = set(model.domains(one.part)) & set(model.domains(two.part))
         domain = 'FLUID' if 'FLUID' in shared else 'ELECTRIC'
-        power = domain == 'ELECTRIC'
-        if power and one.role == 'PUMP':
+        electric = domain == 'ELECTRIC'
+        if electric and one.role == 'PUMP':
             one, two = two, one
         leave = one.outputs['Out'] if 'Out' in one.outputs else one.outputs[0]
         entry = next(s for s in two.inputs
-                     if s.identifier == ('POWER' if power and two.role == 'PUMP' else 'IN'))
+                     if s.identifier == ('POWER' if electric and two.role == 'PUMP' else 'COIL'
+                                         if ends[two.name] == 'COIL' else 'IN'))
         leave.hide = entry.hide = False
         tree.links.new(entry, leave)
 
@@ -435,7 +483,7 @@ def _heads(tree, want):
     fixed = {}
     for name, node in held.items():
         fixed[name] = {'SUPPLY': 1000.0, 'DRAIN': -1000.0, 'GENERATOR': 1000.0, 'BATTERY': 100.0,
-                       'LOAD': -1000.0, 'PUMP': 0.0}.get(node.role)
+                       'LOAD': -1000.0, 'PUMP': 0.0, 'SOLAR': 1000.0, 'MOTOR': -1000.0}.get(node.role)
         if node.role == 'TANK':
             fixed[name] = node.part.matrix_world.translation.z
     head = {n: v or 0.0 for n, v in fixed.items()}
@@ -443,8 +491,8 @@ def _heads(tree, want):
         gather = {}
         for pair, ends in want.items():
             for one, two in (tuple(pair), tuple(pair)[::-1]):
-                push_ = {'OUT': 500.0, 'IN': -500.0}.get(ends[two]) \
-                    if held[two].role == 'PUMP' else None
+                push_ = {'OUT': 500.0, 'IN': -500.0, 'COIL': -500.0}.get(ends[two]) \
+                    if held[two].role in DIRECTED else None
                 gather.setdefault(one, []).append(head[two] if push_ is None else push_)
         for name, values in gather.items():
             if fixed[name] is None:
@@ -459,7 +507,7 @@ def _flows(tree, want):
         one, two = sorted(pair, key=lambda n: (-head[n], n))
         for name in pair:
             other = next(n for n in pair if n != name)
-            if tree.nodes[name].role == 'PUMP' and ends[name] != 'AUTO':
+            if tree.nodes[name].role in DIRECTED and ends[name] != 'AUTO':
                 one, two = (name, other) if ends[name] == 'OUT' else (other, name)
                 break
         out.append((one, two))
@@ -544,7 +592,8 @@ def place(tree, nodes, everything=False):
 
 
 def _height(node):
-    return {'BATTERY': 260, 'TANK': 270, 'PUMP': 290, 'CABLE': 230}.get(node.role, 220)
+    return {'BATTERY': 260, 'TANK': 270, 'PUMP': 290, 'CABLE': 230, 'GENERATOR': 260, 'RELAY': 270,
+            'INVERTER': 280, 'MOTOR': 260}.get(node.role, 220)
 
 
 # ---- keeping both sides equal
@@ -1015,11 +1064,28 @@ def show_all(context, made=(), tree=True):
                 with bpy.context.temp_override(window=window, area=area, region=region):
                     if area.type == 'NODE_EDITOR' and space.tree_type == TREE and tree:
                         bpy.ops.node.view_all()
+                        _above_scope(region, space.edit_tree)
                     elif area.type == 'VIEW_3D' and names:
                         _look_at(space.region_3d, region,
                                  [bpy.data.objects[n] for n in names if n in bpy.data.objects])
     if context.window and not bpy.app.background:
         bpy.app.timers.register(fit, first_interval=0.1)
+
+
+def _above_scope(region, tree):
+    """The oscilloscope covers the lower part, so move the nodes up, and out until they fit."""
+    scope, scale = bpy.context.scene.flow_net.scope, bpy.context.preferences.system.ui_scale
+    if not scope.show or not tree or not tree.nodes:
+        return
+    rects = [_rect(n, scale) for n in tree.nodes]
+    top, low = max(r[3] for r in rects), min(r[2] for r in rects)
+    room = region.height * (1 - scope.height) - 45 * scale
+    for _ in range(12):
+        high, deep = (region.view2d.view_to_region(0, y, clip=False)[1] for y in (top, low))
+        if high - deep <= room:
+            break
+        bpy.ops.view2d.zoom_out()
+    bpy.ops.view2d.pan(deltay=int(high - region.height + 25 * scale))
 
 
 def _look_at(view, region, objs):

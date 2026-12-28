@@ -179,4 +179,90 @@ def chemicals(context):
     ]
 
 
-BUILD = {'ELECTRICITY': electricity, 'WATER': water, 'CHEMICALS': chemicals}
+def _size(key, size):
+    return [size * k for k in models.MODELS[key][2]]
+
+
+def _row(c, z, y, x, steps):
+    """Parts in a line along X, each joined to the next by a cable.
+
+    steps: (name, model, size, settings) for a part, (name, length, settings) for a cable.
+    """
+    made = []
+    for step in steps:
+        if len(step) == 3:
+            name, length, settings = step
+            made.append(tube(c, name, 'CABLE', [(x - 0.015, y, z), (x + length + 0.015, y, z)], 0.035,
+                             **settings))
+            x += length
+        else:
+            name, key, size, settings = step
+            wide = size * models.MODELS[key][2][0]
+            made.append(model(c, name, key, (x + wide / 2, y, z), _size(key, size), **settings))
+            x += wide
+    return made
+
+
+def solar(context):
+    """A solar panel charges a battery that runs a motor and a light. A cloud passes, and at
+    frame 120 the motor gets stuck and blows its fuse."""
+    net, start = context.scene.flow_net, context.scene.flow_net.frame_start
+    net.time_scale = 1
+    c, wire = context, dict(diameter=4)
+    made = [
+        model(c, "Solar Panel", 'SOLAR', (-0.4, 0, 1.6), (1.7, 1.0, 0.07), (0.6, 0, 0), panel_volts=36),
+        tube(c, "Panel Cable", 'CABLE', [(-0.4, 0, 1.6), (-0.4, 0, 0.4), (0.62, 0, 0.4)], 0.035, **wire)]
+    made += _row(c, 0.4, 0, 0.6, [
+        ("Converter", 'CONVERTER', 0.7, dict(out_volts=14, max_watts=400)), ("Main Cable", 2.6, wire),
+        ("Fuse", 'FUSE', 0.45, dict(fuse_amps=12, fuse_speed='SLOW')), ("Motor Cable", 1.0, wire),
+        ("Motor", 'MOTOR', 0.7, dict(volts=12, watts=100, spin_up=0.2))])
+    made += [
+        model(c, "Battery", 'BATTERY', (1.9, -1.2, 0.4), (0.45, 0.35, 0.5), volts=12, technology='LEAD', fill=60),
+        tube(c, "Battery Cable", 'CABLE', [(1.9, -1.05, 0.4), (1.9, 0, 0.4)], 0.035, **wire),
+        tube(c, "Light Cable", 'CABLE', [(3.2, 0, 0.4), (3.2, 1.3, 0.4), (3.75, 1.3, 0.4)], 0.035, diameter=1)]
+    made += _row(c, 0.4, 1.3, 3.73, [
+        ("Resistor", 'RESISTOR', 0.45, dict(resistance=140)), ("LED Cable", 0.6, dict(diameter=1)),
+        ("LED", 'LED', 0.5, dict(led_color='WHITE', led_count=3))])
+    panel, motor = made[0], next(o for o in made if o.name.startswith("Motor") and o.flow_part.role == 'MOTOR')
+    for frame, sun in ((start, 100), (start + 50, 100), (start + 65, 25), (start + 95, 25), (start + 110, 100)):
+        panel.flow_part.sunlight = sun
+        panel.keyframe_insert("flow_part.sunlight", frame=frame)
+    for frame, load in ((start, 80), (start + 118, 80), (start + 122, 1500)):
+        motor.flow_part.motor_load = load
+        motor.keyframe_insert("flow_part.motor_load", frame=frame)
+    return made
+
+
+def backup(context):
+    """Alternating current charges a battery, and an inverter makes it alternating again.
+    The generator stops at frame 80, and the lamp stays on."""
+    net, start = context.scene.flow_net, context.scene.flow_net.frame_start
+    net.time_scale = 60
+    c, wire = context, dict(diameter=4)
+    made = _row(c, 0.45, 0, 0, [
+        ("AC Generator", 'GENERATOR', 0.8, dict(power_type='AC', volts=120, max_amps=100)),
+        ("AC Cable", 0.8, wire), ("Rectifier", 'RECTIFIER', 0.6, dict(smoothing=2000)),
+        ("DC Cable", 0.8, wire), ("Charger", 'CONVERTER', 0.7, dict(out_volts=54, max_watts=1500)),
+        ("Battery Cable", 1.8, dict(diameter=6)),
+        ("Inverter", 'INVERTER', 0.7, dict(ac_volts=120, max_watts=1500)), ("Lamp Cable", 2.0, wire),
+        ("Lamp", 'LAMP', 0.6, dict(volts=120, watts=300))])
+    x = sum(v.co.x for v in made[5].data.vertices) / len(made[5].data.vertices)
+    made += [
+        model(c, "Battery", 'BATTERY', (x, -1.3, 0.45), (0.6, 0.45, 0.6), volts=48, fill=40),
+        tube(c, "Battery Link", 'CABLE', [(x, -1.1, 0.45), (x, 0, 0.45)], 0.035, diameter=6)]
+    y = sum(v.co.x for v in made[7].data.vertices) / len(made[7].data.vertices)
+    made += [tube(c, "Fan Cable", 'CABLE', [(y, 0, 0.45), (y, 1.2, 0.45), (y + 0.8, 1.2, 0.45)], 0.035, **wire)]
+    made += _row(c, 0.45, 1.2, y + 0.79, [("Fan Motor", 'MOTOR', 0.6, dict(
+        motor_type='AC', volts=120, watts=100, efficiency=80, spin_up=60))])
+    for frame, on in ((start, True), (start + 80, False)):
+        made[0].flow_part.running = on
+        made[0].keyframe_insert("flow_part.running", frame=frame)
+    net.scope.show = True
+    net.scope.traces.clear()
+    for obj, what in ((made[0], 'AMPS'), (made[2], 'VOLTS'), (made[6], 'VOLTS')):
+        row = net.scope.traces.add()
+        row.part, row.show = obj, what
+    return made
+
+
+BUILD = {'ELECTRICITY': electricity, 'SOLAR POWER': solar, 'AC BACKUP': backup, 'WATER': water, 'CHEMICALS': chemicals}

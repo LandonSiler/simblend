@@ -21,6 +21,11 @@ MATERIALS = {
     'Blue': ((0.03, 0.2, 0.5), 0.45, 0.0, 0.0, True),
     'Copper': ((0.75, 0.3, 0.12), 0.35, 0.8, 0.0, True),
     'Bulb': ((1.0, 0.68, 0.2), 0.3, 0.0, 0.8, True),
+    'White': ((0.8, 0.8, 0.78), 0.5, 0.0, 0.0, True),
+    'Tan': ((0.62, 0.42, 0.22), 0.5, 0.0, 0.0, True),
+    'Green': ((0.03, 0.3, 0.1), 0.5, 0.0, 0.0, True),
+    'Panel': ((0.015, 0.04, 0.16), 0.2, 0.0, 0.0, True),
+    'Glass': ((0.55, 0.7, 0.75), 0.15, 0.0, 0.0, False),
     'Case': ((0.12, 0.42, 0.3), 0.5, 0.0, 0.0, False),
     'Tank': ((0.45, 0.6, 0.7), 0.4, 0.0, 0.0, False),
     'Pipe': ((0.35, 0.5, 0.6), 0.4, 0.0, 0.0, False),
@@ -236,6 +241,116 @@ def _drain(m):
     return (0, 0, 0)
 
 
+def _leads(m, z, inner=0.3, paint='Steel'):
+    """The wires that stick out of both ends."""
+    m.rod(-0.5, -inner, 0.07, paint, at=(0, 0, z), sides=8)
+    m.rod(inner, 0.5, 0.07, paint, at=(0, 0, z), sides=8)
+
+
+def _resistor(m):
+    m.loft(_ngon(10), [(-0.36, 0.17, 'Tan'), (-0.33, 0.24, 'Tan'), (-0.23, 0.24, 'Tan'), (-0.18, 0.19, 'Red'),
+                       (-0.1, 0.19, 'Tan'), (-0.05, 0.19, 'Dark'), (0.03, 0.19, 'Tan'), (0.08, 0.19, 'Yellow'),
+                       (0.16, 0.19, 'Tan'), (0.23, 0.24, 'Tan'), (0.33, 0.24, 'Tan'), (0.36, 0.17, 'Tan')],
+           axis='X')
+    _leads(m, 0)
+    return (0, 0, 0)
+
+
+def _capacitor(m):
+    m.loft(_ngon(12), [(0.0, 0.4, 'Dark'), (0.08, 0.4, 'Blue'), (0.12, 0.38, 'Blue'), (0.92, 0.38, 'Steel'),
+                       (1, 0.33, 'Steel')])
+    m.box((-0.12, -0.41, 0.14), (0.12, -0.34, 0.9), 'White')
+    m.box((-0.5, -0.12, 0.14), (-0.3, 0.12, 0.34), 'Copper')
+    m.box((0.3, -0.12, 0.14), (0.5, 0.12, 0.34), 'Copper')
+    return (0, 0, 0.24)
+
+
+def _inductor(m):
+    m.rod(-0.42, 0.42, 0.16, 'Dark')
+    for k in range(7):
+        x = (k - 3) * 0.105
+        m.loft(_ngon(10), [(x - 0.045, 0.2), (x - 0.02, 0.27), (x + 0.02, 0.27), (x + 0.045, 0.2)],
+               axis='X', paint='Copper')
+    _leads(m, 0, 0.38, 'Copper')
+    return (0, 0, 0)
+
+
+def _diode(m):
+    m.loft(_ngon(10), [(-0.32, 0.2, 'Dark'), (0.14, 0.2, 'White'), (0.23, 0.2, 'Dark'), (0.32, 0.2, 'Dark')],
+           axis='X')
+    _leads(m, 0)
+    return (0, 0, 0)
+
+
+def _led(m):
+    m.loft(_ngon(12), [(0, 0.42, 'Dark'), (0.22, 0.42, 'Dark'), (0.26, 0.34, 'Dark')])
+    m.loft(_ngon(10), [(0.24, 0.3), (0.66, 0.3), (0.86, 0.22), (0.97, 0.08)], paint='Bulb')
+    m.box((-0.5, -0.1, 0.03), (-0.36, 0.1, 0.19), 'Copper')
+    m.box((0.36, -0.1, 0.03), (0.5, 0.1, 0.19), 'Steel')
+    return (0, 0, 0.11)
+
+
+def _fuse(m):
+    m.rod(-0.32, 0.32, 0.19, 'Glass')
+    m.rod(-0.36, 0.36, 0.03, 'Copper', sides=6)
+    for side in (-1, 1):
+        m.rod(min(side * 0.3, side * 0.5), max(side * 0.3, side * 0.5), 0.23, 'Steel')
+    return (0, 0, 0)
+
+
+def _relay(m):
+    m.box((-0.42, -0.42, 0), (0.42, 0.42, 0.1), 'Dark')
+    m.box((-0.38, -0.38, 0.08), (0.38, 0.38, 0.95), 'Blue', 0.05)
+    m.box((-0.2, -0.2, 0.93), (0.2, 0.2, 1.0), 'White')
+    for side in (-1, 1):
+        m.box((min(side * 0.36, side * 0.5), -0.14, 0.2), (max(side * 0.36, side * 0.5), 0.14, 0.44), 'Copper')
+        m.box((-0.12, min(side * 0.36, side * 0.5), 0.2), (0.12, max(side * 0.36, side * 0.5), 0.44), 'Yellow')
+    return (0, 0, 0.32)
+
+
+def _motor(m):
+    m.box((-0.3, -0.36, 0), (0.24, 0.36, 0.1), 'Dark')
+    m.box((-0.2, -0.16, 0.08), (0.14, 0.16, 0.3), 'Dark')
+    m.loft(_ngon(12), [(-0.5, 0.26, 'Dark'), (-0.42, 0.34, 'Dark'), (-0.34, 0.34, 'Blue'), (0.2, 0.34, 'Dark'),
+                       (0.28, 0.3, 'Dark')], (0, 0, 0.46), 'X')
+    m.rod(0.26, 0.5, 0.07, 'Steel', at=(0, 0, 0.46), sides=8)
+    m.box((-0.24, -0.14, 0.76), (0.06, 0.14, 0.9), 'Yellow')
+    return (0, 0, 0.46)
+
+
+def _solar(m):
+    # The whole outline is the panel, so its measured area is what the sun hits.
+    m.box((-0.5, -0.5, 0), (0.5, 0.5, 0.7), 'Steel')
+    for x in range(3):
+        for y in range(4):
+            m.box((-0.47 + x * 0.32, -0.475 + y * 0.24, 0.6), (-0.47 + x * 0.32 + 0.3, -0.475 + y * 0.24 + 0.22, 1),
+                  'Panel')
+    return (0, 0, 0.35)
+
+
+def _module(m, first, second):
+    """A finned case with a colored terminal for each kind of power."""
+    m.box((-0.42, -0.5, 0), (0.42, 0.5, 0.62), 'Dark', 0.05)
+    for k in range(6):
+        y = (k - 2.5) * 0.16
+        m.box((-0.36, y - 0.035, 0.6), (0.36, y + 0.035, 1), 'Steel')
+    m.box((-0.5, -0.24, 0.12), (-0.4, 0.24, 0.44), first)
+    m.box((0.4, -0.24, 0.12), (0.5, 0.24, 0.44), second)
+    return (0, 0, 0.28)
+
+
+def _converter(m):
+    return _module(m, 'Yellow', 'Yellow')
+
+
+def _inverter(m):
+    return _module(m, 'Yellow', 'Green')
+
+
+def _rectifier(m):
+    return _module(m, 'Green', 'Yellow')
+
+
 # key: (builder, role, proportions, may lie on its side to follow a pipe)
 MODELS = {
     'GENERATOR': (_generator, 'GENERATOR', (1, 0.8, 0.9), False),
@@ -249,6 +364,18 @@ MODELS = {
     'PUMP': (_pump, 'PUMP', (1, 1, 0.9), True),
     'VALVE': (_valve, 'VALVE', (1, 0.6, 1), True),
     'DRAIN': (_drain, 'DRAIN', (0.9, 0.8, 0.8), True),
+    'RESISTOR': (_resistor, 'RESISTOR', (1, 0.42, 0.42), True),
+    'CAPACITOR': (_capacitor, 'CAPACITOR', (0.8, 0.66, 1), False),
+    'INDUCTOR': (_inductor, 'INDUCTOR', (1, 0.5, 0.5), True),
+    'DIODE': (_diode, 'DIODE', (1, 0.4, 0.4), True),
+    'LED': (_led, 'LED', (0.7, 0.6, 0.8), False),
+    'FUSE': (_fuse, 'FUSE', (1, 0.42, 0.42), True),
+    'RELAY': (_relay, 'RELAY', (0.8, 0.8, 0.8), False),
+    'MOTOR': (_motor, 'MOTOR', (1.1, 0.75, 0.9), False),
+    'SOLAR': (_solar, 'SOLAR', (4, 2.4, 0.16), False),
+    'CONVERTER': (_converter, 'CONVERTER', (0.9, 0.7, 0.5), False),
+    'INVERTER': (_inverter, 'INVERTER', (1.1, 0.9, 0.6), False),
+    'RECTIFIER': (_rectifier, 'RECTIFIER', (0.9, 0.7, 0.5), False),
 }
 NAMES = {'LAMP': "Lamp", 'HEATER': "Heater", 'TANK': "Round Tank", 'CRATE': "Square Tank"}
 

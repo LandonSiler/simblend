@@ -6,7 +6,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from . import batteries, chemistry, geometry, packs
+from . import batteries, chemistry, components, geometry, packs, power
 from .solver import GRAVITY, Network, mix_step
 
 PSI = 6894.757
@@ -14,10 +14,16 @@ GPM = 6.30902e-5
 SAFE_SPEED = 3.05     # m/s, 10 ft/s, a common upper design limit for water pipes
 GALLON = 3.785411784e-3
 
-ELECTRIC = {'GENERATOR', 'BATTERY', 'CABLE', 'SWITCH', 'LOAD'}
+ELECTRIC = {'GENERATOR', 'BATTERY', 'CABLE', 'SWITCH', 'LOAD', 'RESISTOR', 'CAPACITOR', 'INDUCTOR',
+            'DIODE', 'LED', 'FUSE', 'RELAY', 'MOTOR', 'SOLAR', 'CONVERTER', 'INVERTER', 'RECTIFIER'}
 FLUID = {'SUPPLY', 'TANK', 'PIPE', 'PUMP', 'VALVE', 'DRAIN'}
 TUBES = {'CABLE', 'PIPE'}
-TWO_SIDED = {'PUMP', 'VALVE', 'SWITCH'}
+AXIAL = {'PUMP', 'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'LED', 'FUSE', 'RELAY', 'CONVERTER',
+         'INVERTER', 'RECTIFIER'}      # their In and Out follow the Direction setting
+TWO_SIDED = AXIAL | {'VALVE', 'SWITCH'}
+RETURNS = {'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'LED'}     # with a free Out side, they lead back
+LINKED = {'CONVERTER', 'INVERTER', 'RECTIFIER'}      # take power on one side, give it on the other
+RATED = {'RESISTOR', 'CAPACITOR', 'SOLAR', 'CONVERTER', 'INVERTER', 'MOTOR'}
 AXES = {'+X': (1, 0, 0), '-X': (-1, 0, 0), '+Y': (0, 1, 0),
         '-Y': (0, -1, 0), '+Z': (0, 0, 1), '-Z': (0, 0, -1)}
 RESISTIVITY = {'COPPER': 1.68e-8, 'ALUMINIUM': 2.65e-8, 'GOLD': 2.44e-8, 'SILVER': 1.59e-8,
@@ -26,7 +32,8 @@ ROUGHNESS = {'PLASTIC': 1.5e-6, 'COPPER': 1.5e-6, 'STEEL': 4.5e-5, 'IRON': 2.6e-
              'CONCRETE': 1e-3}
 LIQUIDS = {'WATER': (998.0, 1.0e-3), 'SEAWATER': (1025.0, 1.07e-3), 'GLYCOL': (1070.0, 5.0e-3),
            'OIL': (870.0, 0.05), 'HONEY': (1420.0, 10.0)}
-COLUMNS = ('pot', 'flow', 'watts', 'loss', 'fill', 'store', 'speed')
+COLUMNS = ('pot', 'flow', 'watts', 'loss', 'fill', 'store', 'speed', 'across', 'hertz', 'state')
+STATE = ('charge', 'amps', 'turn', 'heat', 'blown', 'pulled', 'want', 'limit', 'load')
 
 
 class Part:
@@ -38,6 +45,14 @@ class Part:
         self.spots = []         # places where other parts connect
         self.nodes = []
         self.segments = []      # tubes: (branch, node a, node b, start, end)
+        self.through, self.splits, self.search = False, False, None
+        self.supply, self.sign, self.smooth = 0.0, 1.0, 0.0
+        self.kinds = [None]     # 'AC', 'DC' or None for each electric side
+        self.hertz, self.off = 0.0, False
+        # What a component remembers from one step to the next
+        self.charge = self.amps = self.turn = self.heat = 0.0
+        self.blown = self.pulled = False
+        self.want, self.limit, self.load = 0.0, math.inf, 1e9
         self.main = None        # branch that carries what the part makes or uses
 
     def spot(self, point, end='AUTO'):
@@ -108,18 +123,29 @@ def find_joints(objs, shapes, net):
     return joints
 
 
-def sides_of(role, points, centre, turn, axis):
-    """0 or 1 for every contact of a two-sided part, by where it is."""
+def sides_of(role, points, centre, turn, axis, half=0.0):
+    """0 (In), 1 (Out) or 2 (a relay's coil) for every contact of a two-sided part, by where it is."""
     points = np.array(points).reshape(-1, 3)
-    if role == 'PUMP':
+    if role in AXIAL:
         way = np.array((turn @ Vector(AXES[axis])).normalized())
     elif len(points) > 1:
         way = np.linalg.svd(points - points.mean(axis=0))[2][0]
         way = way * np.sign(way[np.argmax(np.abs(way))])
     else:
         way = np.array((1.0, 0, 0))
-    middle = centre if role == 'PUMP' or len(points) < 2 else points.mean(axis=0)
-    return ((points - middle) @ way > 0).astype(int)
+    middle = centre if role in AXIAL or len(points) < 2 else points.mean(axis=0)
+    along = (points - middle) @ way
+    sides = (along > 0).astype(int)
+    if role == 'RELAY' and len(along):      # its coil is in the middle
+        sides[np.abs(along) < 0.3 * half] = power.COIL
+    if role in RETURNS and len(sides) and sides.all():
+        sides[:] = 0                        # with one side in use, that is the In side
+    return sides
+
+
+def half_length(shape, turn, axis):
+    way = np.array((turn @ Vector(AXES[axis])).normalized())
+    return float(np.abs((shape.verts - shape.centre) @ way).max())
 
 
 def touching(scene):
@@ -140,9 +166,10 @@ def touching(scene):
         role = obj.flow_part.role
         ends[obj] = ['AUTO'] * len(points[obj])
         if role in TWO_SIDED and points[obj]:
-            ends[obj] = [('IN', 'OUT')[k] for k in sides_of(
-                role, points[obj], shapes[obj].centre, obj.matrix_world.to_3x3(),
-                obj.flow_part.axis)]
+            turn, axis = obj.matrix_world.to_3x3(), obj.flow_part.axis
+            ends[obj] = [('IN', 'OUT', 'COIL')[k] for k in sides_of(
+                role, points[obj], shapes[obj].centre, turn, axis,
+                half_length(shapes[obj], turn, axis))]
         if role == 'PUMP':      # its power can come in anywhere
             for a, b, i, j in pairs:
                 if obj in (a, b) and (b if obj == a else a).flow_part.role in ELECTRIC:
@@ -155,6 +182,8 @@ class Simulation:
         self.scene = scene = context.scene
         self.net = net = scene.flow_net
         self.notes = []
+        self.instant = None     # seconds into a cycle, while the oscilloscope traces waves
+        self.hard = False       # whether rectifiers needed the slower, surer search
         self.unit = scene.unit_settings.scale_length or 1.0
         if net.liquid == 'CUSTOM':
             self.rho, self.mu = net.density, net.viscosity
@@ -180,7 +209,65 @@ class Simulation:
                 if not part.spots:
                     self.notes.append(f"{part.obj.name} is not connected to anything")
                 self._measure(part)
+        self._kinds()
         self._chemistry()
+
+    def _kinds(self):
+        """Tell direct from alternating current, and note the parts that get the wrong one."""
+        electric = self.parts['ELECTRIC']
+        self.kinds = found = power.Kinds(
+            {n: (p.role, p.obj.flow_part) for n, p in electric.items()},
+            [(a.obj.name, a.spots[i].get('side', 0), b.obj.name, b.spots[j].get('side', 0))
+             for a, i, b, j in self.joints['ELECTRIC']])
+        self.notes += [f"{name} {text}" for name, text in found.notes]
+        for name, part in electric.items():
+            part.kinds = [found.kind(name, side) for side in range(3)]
+            part.hertz = found.hertz(name) or found.hertz(name, power.OUT)
+            part.off = name in found.off
+            part.splits = name in found.splits
+        # Whatever holds up the output of a rectifier between two peaks
+        for name, part in electric.items():
+            if part.splits:
+                s, group = part.obj.flow_part, found.group(name, power.OUT)
+                part.smooth = s.smoothing * 1e-6 if part.role == 'RECTIFIER' else 0.0
+                for other, p in electric.items():
+                    if found.group(other) == group and not p.off:
+                        if p.role == 'BATTERY':
+                            part.smooth = math.inf
+                        elif p.role == 'CAPACITOR' and not p.through:
+                            part.smooth += p.rating.farads
+            if part.role in {'CONVERTER', 'INVERTER'}:
+                part.floor = self._floor(part, found, electric)
+                # A battery takes whatever comes, so then a shortage is nothing special.
+                group = found.group(name, power.OUT)
+                part.charging = any(p.role == 'BATTERY' and found.group(n) == group
+                                    for n, p in electric.items())
+
+    @staticmethod
+    def _floor(part, found, electric):
+        """Input volts that a converter won't pull its source below."""
+        s = part.obj.flow_part
+        if s.min_volts:
+            return s.min_volts
+        near, panels = [0.0], []
+        group = found.group(part.obj.name)
+        for name, p in electric.items():
+            t = p.obj.flow_part
+            if p.role == 'SOLAR' and found.group(name) == group:
+                panels.append(t.panel_volts)
+            elif p.role in {'GENERATOR', 'BATTERY'} and found.group(name) == group:
+                near.append(t.volts)
+            elif p.role == 'CONVERTER' and found.group(name, power.OUT) == group:
+                near.append(t.out_volts)
+            elif p.splits and found.group(name, power.OUT) == group:
+                full = p.role == 'RECTIFIER' and t.rectifier_type == 'FULL'
+                near += [(1.0 if full else 0.5) * (o.obj.flow_part.volts if o.role == 'GENERATOR'
+                                                   else o.obj.flow_part.ac_volts)
+                         for n, o in electric.items()
+                         if o.role == 'GENERATOR' and found.group(n) == found.group(name)
+                         or o.role == 'INVERTER' and found.group(n, power.OUT) == found.group(name)]
+        # A panel gives the most just at its best voltage, so stay there.
+        return 0.8 * max(near) if max(near) else 0.98 * min(panels, default=0.0)
 
     # ---- fixed facts about each part
 
@@ -218,13 +305,21 @@ class Simulation:
                 spot['stop'] = rank[spot['stop']]
         elif part.role in TWO_SIDED:
             sides = sides_of(part.role, [p['point'] for p in part.spots], shape.centre,
-                             part.obj.matrix_world.to_3x3(), s.axis)
+                             part.obj.matrix_world.to_3x3(), s.axis,
+                             half_length(shape, part.obj.matrix_world.to_3x3(), s.axis))
             for spot, side in zip(part.spots, sides):
-                spot['side'] = int(side) if spot['end'] == 'AUTO' else int(spot['end'] == 'OUT')
-            if part.domain == 'FLUID' or part.role == 'SWITCH':
-                if {p['side'] for p in part.spots} != {0, 1}:
+                spot['side'] = int(side) if spot['end'] == 'AUTO' else power.SIDES[spot['end']]
+            sides = {p['side'] for p in part.spots}
+            if part.role in RETURNS and sides == {1}:     # one side in use is the In side
+                for spot in part.spots:
+                    spot['side'] = 0
+            part.through = sides >= {0, 1}
+            if (part.domain == 'FLUID' or part.role != 'PUMP') and part.role not in RETURNS:
+                if not part.through:
                     self.notes.append(f"{part.obj.name} needs a connection on both sides"
                                       + (" of its flow direction" if part.role == 'PUMP' else ""))
+            if part.role == 'RELAY' and 2 not in sides:
+                self.notes.append(f"{part.obj.name} has nothing on its coil, so it never switches")
         elif part.role == 'TANK':
             volume, low, high = shape.room()
             part.capacity = self._tank_size(s, volume * u ** 3)
@@ -246,6 +341,10 @@ class Simulation:
             part.limits = batteries.Limits(s, shape.bulk() * u ** 3 * 1000)
             self.notes += part.limits.notes
             part.energy = part.limits.wh * 3600 * s.fill / 100
+        if part.role in RATED:
+            part.rating = components.Rating(s, part.role, shape, u)
+            self.notes += part.rating.notes
+            part.charge = s.start_volts if part.role == 'CAPACITOR' else 0.0
         if part.role == 'VALVE':
             part.dia = s.diameter / 1000
 
@@ -408,17 +507,20 @@ class Simulation:
                 for spot in part.spots:
                     spot['node'] = part.nodes[spot['stop']]
                 continue
-            sides = 2 if role in TWO_SIDED and domain == ('ELECTRIC' if role == 'SWITCH'
-                                                          else 'FLUID') else 1
+            two = role in TWO_SIDED and (domain == 'FLUID' or role != 'PUMP')
+            sides = 3 if role == 'RELAY' else 2 if two and (part.through or role not in RETURNS) \
+                else 1
             part.nodes = [network.node() for _ in range(sides)]
             for spot in part.spots:
-                spot['node'] = part.nodes[spot['side'] if sides == 2 else 0]
+                spot['node'] = part.nodes[spot['side'] if sides > 1 else 0]
             here = part.nodes[0]
             z = float(part.shape.centre[2]) * self.unit * self.weight
             if domain == 'ELECTRIC':
-                if role == 'GENERATOR':
-                    part.main = network.branch(ground, here, a=s.inner_ohms, offset=-s.volts,
-                                               most=s.max_amps if s.running else 0.0, least=0)
+                if part.off:
+                    part.main = [network.branch(n, ground, a=1e9) for n in part.nodes][0]
+                elif role == 'GENERATOR':
+                    self._source(network, part, here, s.volts, s.max_amps if s.running else 0.0,
+                                 s.inner_ohms, s.power_type == 'AC', s.wave_shape)
                 elif role == 'BATTERY':
                     lim = part.limits
                     room = (lim.wh * 3600 - part.energy) / lim.efficiency
@@ -430,6 +532,8 @@ class Simulation:
                 elif role == 'SWITCH':
                     part.main = network.branch(here, part.nodes[1],
                                                a=1e-4 if s.closed else 1e9)
+                elif role in COMPONENTS:
+                    COMPONENTS[role](self, network, part, s, ground, dt)
                 else:           # a load, or the motor of a pump
                     on = s.running
                     watts = self.pump_watts(part) if role == 'PUMP' else s.watts
@@ -464,7 +568,229 @@ class Simulation:
                 part.spill = network.branch(here, rim, a=1e3, least=0)
         for one, i, two, j in self.joints[domain]:
             self._joint_branch(network, one, i, two, j, dt)
+        if domain == 'ELECTRIC' and self.instant is None:
+            for part in self.parts[domain].values():
+                for k, node in enumerate(part.nodes):
+                    if part.kinds[0 if part.role in TUBES else k] == 'AC':
+                        network.alternating.add(node)
         return network
+
+    # ---- electric components
+
+    def _source(self, network, part, here, volts, most, ohms, swings, shape='SINE'):
+        """A voltage behind a resistance. Alternating ones are given as RMS values."""
+        ground, least = 0, 0.0
+        if swings and self.instant is not None:
+            volts *= components.wave(shape, self.instant * part.hertz)
+            most *= math.sqrt(2)
+            least = -most
+        part.main = network.branch(ground, here, a=ohms, offset=-volts, most=most, least=least)
+
+    def _swings(self, part, side=0):
+        """Whether a side is worked out as a complex RMS value, not step by step."""
+        return part.kinds[side] == 'AC' and self.instant is None
+
+    def _resistor(self, network, part, s, ground, _dt):
+        part.main = network.branch(part.nodes[0], part.nodes[1] if part.through else ground,
+                                   a=s.resistance)
+
+    def _capacitor(self, network, part, s, ground, dt):
+        ends, c = (part.nodes[0], part.nodes[1] if part.through else ground), part.rating.farads
+        if self._swings(part):
+            part.main = network.branch(*ends, a=ESR, z=1 / (2j * math.pi * part.hertz * c))
+        else:       # implicit, so any step length stays stable
+            part.main = network.branch(*ends, a=ESR + dt / c, offset=part.charge)
+
+    def _inductor(self, network, part, s, ground, dt):
+        ends, h = (part.nodes[0], part.nodes[1] if part.through else ground), s.millihenries / 1000
+        if self._swings(part):
+            part.main = network.branch(*ends, a=s.coil_ohms, z=2j * math.pi * part.hertz * h)
+        else:
+            part.main = network.branch(*ends, a=s.coil_ohms + h / dt, offset=-h / dt * part.amps)
+
+    def _diode(self, network, part, s, ground, dt):
+        if part.splits:
+            self._rectifier(network, part, s, ground, dt)
+        else:
+            part.main = network.branch(part.nodes[0], part.nodes[1], a=DIODE_OHMS, least=0,
+                                       offset=components.diode_drop(s))
+
+    def _led(self, network, part, s, ground, _dt):
+        volts = components.LEDS[s.led_color][1] * s.led_count
+        part.main = network.branch(part.nodes[0], part.nodes[1] if part.through else ground,
+                                   a=0.1 * volts / s.led_amps, offset=0.9 * volts, least=0)
+
+    def _fuse(self, network, part, s, _ground, _dt):
+        part.main = network.branch(part.nodes[0], part.nodes[1],
+                                   a=1e9 if part.blown else 0.1 / s.fuse_amps)
+
+    def _relay(self, network, part, s, ground, _dt):
+        closed = part.pulled != (s.relay_rest == 'CLOSED')
+        part.main = network.branch(part.nodes[0], part.nodes[1], a=1e-3 if closed else 1e9)
+        part.coil = network.branch(part.nodes[2], ground, a=s.coil_volts ** 2 / s.coil_watts)
+
+    def _motor(self, network, part, s, ground, dt):
+        """Copper resistance plus a voltage that grows with speed. turn is 1 at full load."""
+        here, share = part.nodes[0], s.efficiency / 100
+        full = part.rating.watts / share / s.volts      # amps at full load
+        part.ohms, part.full = (1 - share) * s.volts / full, full
+        if not s.running:
+            part.main = network.branch(here, ground, a=1e9)
+        elif self.instant is not None:      # the speed hardly changes within a few cycles
+            back = share * s.volts * part.turn
+            if s.motor_type == 'AC':        # its own voltage swings along with the supply
+                part.main = network.branch(here, ground, a=part.load)
+            else:
+                part.main = network.branch(here, ground, a=part.ohms, offset=back)
+        else:
+            step = dt / s.spin_up
+            slow = 1 + step * s.motor_load / 100
+            part.main = network.branch(here, ground, offset=share * s.volts * part.turn / slow,
+                                       a=part.ohms + share * s.volts * step / full / slow)
+
+    def _solar(self, network, part, s, ground, _dt):
+        full, sun = part.rating.watts / s.panel_volts, s.sunlight / 100
+        part.main = network.branch(ground, part.nodes[0], offset=-components.OPEN * s.panel_volts,
+                                   a=(components.OPEN - 1) * s.panel_volts / full,
+                                   most=full * sun, least=0)
+
+    def _converter(self, network, part, s, ground, _dt):
+        part.intake = network.branch(part.nodes[0], ground, a=1e-6, offset=part.floor,
+                                     most=part.want if s.running else 0.0, least=0)
+        network.branch(part.nodes[0], ground, a=BLEED)
+        swings = part.role == 'INVERTER'
+        volts = s.ac_volts if swings else s.out_volts
+        most = min(part.rating.watts / volts, part.limit) if s.running else 0.0
+        self._source(network, part, part.nodes[1], volts, most, 1e-3 * volts ** 2 / part.rating.watts,
+                     swings, s.wave_shape)
+
+    @staticmethod
+    def _bridge(part, s):
+        """(voltage lost in the diodes, whether both halves of each cycle are used)."""
+        both = part.role == 'RECTIFIER' and s.rectifier_type == 'FULL'
+        return components.diode_drop(s) * (2 if both else 1), both
+
+    def _rectifier(self, network, part, s, ground, dt):
+        here, there = part.nodes[:2]
+        drop, both = self._bridge(part, s)
+        part.second = part.intake = None
+        if not part.splits:         # direct current just passes through
+            part.main = network.branch(here, there, a=DIODE_OHMS, offset=drop, least=0)
+            return
+        network.branch(there, ground, a=BLEED)
+        if self.instant is None:
+            # Averages: the peak voltage sags until the next peak comes, but not below the
+            # average of the bare humps.
+            part.intake = network.branch(here, ground, a=part.load)
+            peak, humps = math.sqrt(2) * part.supply, 2 if both else 1
+            mean = max(peak * humps / math.pi - drop * humps / 2, 0)
+            part.main = network.branch(ground, there, a=DIODE_OHMS, offset=-mean, least=0)
+            if part.smooth:
+                part.second = network.branch(
+                    ground, there, a=DIODE_OHMS + 1 / (2 * humps * part.hertz * part.smooth),
+                    offset=-max(peak - drop, 0), least=0)
+        else:
+            part.main = network.branch(here, there, a=DIODE_OHMS, offset=drop, least=0,
+                                       gain=part.sign if both else 1.0)
+            if part.role == 'RECTIFIER' and s.smoothing:
+                part.second = network.branch(there, ground, a=ESR + dt / (s.smoothing * 1e-6),
+                                             offset=part.charge)
+
+    def _power(self, network, head, q, node, branch):
+        """Real power that a branch carries at a node, positive along the branch."""
+        if node in network.alternating:
+            return float((network.wave_head[node] * np.conj(network.wave_q[branch])).real)
+        return float(head[node] * q[branch])
+
+    def _given(self, network, part, head, q):
+        """Watts and amps on the Out side of a converter, inverter or rectifier."""
+        node = part.nodes[1]
+        amps = q[part.main] + (q[part.second] if part.role not in {'CONVERTER', 'INVERTER'}
+                               and part.second is not None else 0.0)
+        if part.role == 'INVERTER':
+            return abs(self._power(network, head, q, node, part.main)), abs(amps)
+        return float(head[node] * amps), float(amps)
+
+    def _relink(self, network, part, head, q, hold):
+        """Match what a converting part takes in to what it gives. Returns the relative change."""
+        s, volts = part.obj.flow_part, float(head[part.nodes[0]])
+        watts, amps = self._given(network, part, head, q)
+        watts = max(watts, 0.0)
+        if part.role in {'CONVERTER', 'INVERTER'}:
+            taken = watts / (s.efficiency / 100)
+            if not hold:
+                old, part.want = part.want, taken / max(volts, part.floor, 1e-3)
+                return abs(part.want - old) / max(part.want, old, 1e-6)
+            short_ = q[part.intake] < part.want * (1 - 1e-4)
+            if not short_ and part.limit == math.inf:
+                return 0.0
+            there = max(volts * q[part.intake], 0.0)
+            now = max(amps, 1e-9)
+            if short_ or taken < there:
+                old = min(part.limit, now)
+                part.limit = max(now * math.sqrt(there / max(taken, 1e-9)), 1e-9)
+                return abs(part.limit - old) / max(part.limit, old, 1e-6)
+            return 0.0
+        taken = watts + self._bridge(part, s)[0] * max(amps, 0)
+        old, supply = part.load, part.supply
+        if part.search is None:
+            part.supply = volts
+            part.load = 1e9 if volts < 0.01 else min(volts ** 2 / max(taken, 1e-9), 1e9)
+            return abs(1 / part.load - 1 / old) / max(1 / part.load, 1 / old, 1e-6) \
+                + abs(volts - supply) / max(volts, supply, 0.1)
+        # Close in on the input volts at which the source gives just what the output takes.
+        find = part.search
+        find['draw'] = not find['draw']
+        if find['draw']:        # first see what the output takes at these volts
+            part.load = min(max(supply, 1e-3) ** 2 / max(taken, 1e-9), 1e9)
+            return 1.0
+        off = volts - supply
+        find['low' if off > 0 else 'high'] = supply
+        low, high = find['low'], find['high']
+        if abs(off) < 1e-3 * max(volts, 0.1) or high is not None and high - low < 1e-6 * high:
+            return 0.0
+        find['step'] *= 4
+        part.supply = supply + find['step'] if high is None else \
+            max(supply - find['step'], low) if low == 0.0 and supply - find['step'] > 0 \
+            else (low + high) / 2
+        return 1.0
+
+    def _links(self):
+        return [p for p in self.parts['ELECTRIC'].values() if not p.off and
+                (p.role in {'CONVERTER', 'INVERTER'} or getattr(p, 'splits', False))]
+
+    def _settle_links(self, q, dt):
+        """Solve the electric network until every converting part takes what it gives."""
+        links, ok = self._links(), True
+        for part in links:
+            part.limit = math.inf
+        for part in links:
+            part.search = None
+        for hold in (False, True):
+            for turn in range(100):
+                if turn == (4 if self.hard else 15):    # plain steps may swing around the answer
+                    for part in links:
+                        if part.splits:
+                            part.search = dict(low=0.0, high=None, draw=False,
+                                               step=1e-4 * max(part.supply, 0.1))
+                    self.hard = any(p.splits for p in links)
+                network = self._build('ELECTRIC', dt)
+                network.q = q
+                head, q = network.solve()
+                change = max((self._relink(network, p, head, q, hold and not p.splits)
+                              for p in links), default=0)
+                if change < 1e-4:
+                    break
+            else:
+                ok = change < 0.02
+            if not any(q[p.intake] < p.want * (1 - 2e-3) for p in links
+                       if p.role in {'CONVERTER', 'INVERTER'}):
+                break
+        for part in links:
+            if part.limit < math.inf and part.obj.name not in self.starved and not part.charging:
+                self.starved[part.obj.name] = self.clock
+        network.ok = network.ok and ok
+        return head, q, network
 
     @staticmethod
     def pump_watts(part):
@@ -585,7 +911,9 @@ class Simulation:
                     for o in parts_in(scene))
         home = scene.frame_current
         flows = {'ELECTRIC': None, 'FLUID': None}
-        self.record = {d: dict(head=[], q=[], table=[], level=[], conc=[], life=[]) for d in self.parts}
+        self.record = {d: dict(head=[], q=[], table=[], level=[], conc=[], life=[], state=[])
+                       for d in self.parts}
+        self.energy, self.starved = [], {}
         unsettled = 0
         self.clock = 0.0
         for part in self.parts['FLUID'].values():
@@ -607,7 +935,7 @@ class Simulation:
                         flows[d] = q
                         if step == 0:
                             self._save(d, network, head, q, dt)
-                        self._advance(d, head, q, dt)
+                        self._advance(d, network, head, q, dt)
                 progress((f + 1) / frames)
         finally:
             if keyed:
@@ -620,18 +948,22 @@ class Simulation:
                               "so treat those numbers with care")
         if self.engine:
             self.notes += self.engine.alerts()
+        for name, when in self.starved.items():
+            self.clock = when
+            self.notes.append(f"{name} gets too little power from its In side from frame "
+                              f"{self._frame()}, so its output sags")
         self._check_ratings()
 
     def _settle(self, domain, q, dt):
         """Solve one network, repeating while the vessels' outflow limits shift."""
-        fluid = domain == 'FLUID'
-        if fluid:
-            self._set_limits(q, dt, 1.0)
-        for turn in range(30 if fluid else 1):
+        if domain == 'ELECTRIC':
+            return self._settle_links(q, dt)
+        self._set_limits(q, dt, 1.0)
+        for turn in range(30):
             network = self._build(domain, dt)
             network.q = q
             head, q = network.solve()
-            if not fluid or self._set_limits(q, dt, 0.6 if turn else 0.9) < 2e-3:
+            if self._set_limits(q, dt, 0.6 if turn else 0.9) < 2e-3:
                 break
         else:
             network.ok = False
@@ -646,7 +978,7 @@ class Simulation:
             return watts, -watts * (1 - lim.efficiency)
         return watts, watts * (lim.drain(amps) - 1)
 
-    def _advance(self, domain, head, q, dt):
+    def _advance(self, domain, network, head, q, dt):
         if domain == 'ELECTRIC':
             for part in self.parts[domain].values():
                 s = part.obj.flow_part
@@ -660,6 +992,8 @@ class Simulation:
                     pump.speed = float(np.clip(share, 0, 1))
                     if pump.speed < 0.02:
                         pump.speed = 0.0
+                elif part.role in COMPONENTS and not part.off:
+                    self._remember(part, s, network, head, q, dt)
             return
         before = {}
         for name, part in self.parts[domain].items():
@@ -667,6 +1001,63 @@ class Simulation:
                 before[name] = part.volume
                 part.volume = float(np.clip(part.volume + q[part.main] * dt, 0, part.capacity))
         self._carry(q, before, dt)
+
+    def _remember(self, part, s, network, head, q, dt):
+        """Carry a component's own state on to the next step."""
+        role, amps = part.role, float(q[part.main])
+        if role == 'CAPACITOR' and not self._swings(part):
+            part.charge += amps * dt / part.rating.farads
+        elif role == 'INDUCTOR' and not self._swings(part):
+            part.amps = amps
+        elif self.instant is not None:
+            if part.splits and role == 'RECTIFIER' and s.smoothing:
+                part.charge += float(q[part.second]) * dt / (s.smoothing * 1e-6)
+        elif role == 'FUSE' and not part.blown:
+            goal = (amps / s.fuse_amps) ** 2
+            part.heat = goal + (part.heat - goal) * math.exp(
+                -dt / components.FUSES[s.fuse_speed][1])
+            if part.heat >= components.MELT:
+                part.blown = True
+                self.notes.append(f"{part.obj.name} blew at frame {self._frame()}, "
+                                  f"with {batteries.short(abs(amps))} A through it")
+        elif role == 'RELAY':
+            volts = head[part.nodes[2]] / s.coil_volts
+            part.pulled = bool(volts > (components.DROP if part.pulled else components.PULL))
+        elif role == 'MOTOR':
+            step = dt / s.spin_up
+            push = amps / part.full if s.running else 0.0
+            part.turn = max((part.turn + step * push) / (1 + step * s.motor_load / 100), 0.0)
+
+    def _frame(self):
+        return self.net.frame_start + int(self.clock / self.step_seconds)
+
+    def _component_row(self, part, network, head, q):
+        """(volts, amps, watts, watts lost, share, store) of a component."""
+        s, role, b = part.obj.flow_part, part.role, part.main
+        volts, amps = head[part.nodes[0]], abs(q[b])
+        if part.through:
+            if part.nodes[0] in network.alternating and part.nodes[1] in network.alternating:
+                volts = abs(network.wave_head[part.nodes[0]] - network.wave_head[part.nodes[1]])
+            else:
+                volts = head[part.nodes[0]] - head[part.nodes[1]]
+        watts = self._power(network, head, q, part.nodes[0], b)
+        if role == 'CAPACITOR':
+            store = part.rating.farads * volts ** 2 / 2
+            return volts, amps, 0.0, amps ** 2 * ESR, min(abs(volts) / s.rated_volts, 1.0), store
+        if role == 'INDUCTOR':
+            return volts, amps, 0.0, amps ** 2 * s.coil_ohms, 0.0, \
+                s.millihenries / 1000 * amps ** 2 / 2
+        if role == 'MOTOR':
+            return volts, amps, watts, amps ** 2 * part.ohms, part.turn, 0.0
+        if role == 'SOLAR':
+            return volts, amps, watts * (-1 if watts < 0 else 1), 0.0, s.sunlight / 100, 0.0
+        if role in LINKED and (role != 'RECTIFIER' or part.splits) or part.splits:
+            volts = head[part.nodes[0]]
+            watts, amps = self._given(network, part, head, q)
+            taken = self._power(network, head, q, part.nodes[0], part.intake)
+            return volts, abs(amps), max(watts, 0.0), max(taken - watts, 0.0), 0.0, 0.0
+        lost = volts * amps
+        return volts, amps, lost, lost, 0.0, 0.0
 
     def _save(self, domain, network, head, q, dt):
         rec = self.record[domain]
@@ -676,24 +1067,37 @@ class Simulation:
             s, role = part.obj.flow_part, part.role
             joined = sum(abs(q[p['branch']]) for p in part.spots)
             amount = abs(q[part.main]) if part.main is not None else 0.0
+            across = state = 0.0
             through = max((abs(q[x[0]]) for x in part.segments), default=0.0) \
-                if role in TUBES else amount if len(part.nodes) == 2 else (joined + amount) / 2
+                if role in TUBES else amount if len(part.nodes) > 1 else (joined + amount) / 2
             pot = max(head[n] for n in part.nodes)
             fill = store = speed = watts = level = 0.0
             lost = sum(loss[x[0]] for x in part.segments)
             if domain == 'ELECTRIC':
-                if role in {'GENERATOR', 'BATTERY'}:
+                across = pot
+                if part.off:
+                    pass
+                elif role in COMPONENTS:
+                    across, through, watts, lost, fill, store = \
+                        self._component_row(part, network, head, q)
+                    speed = part.turn
+                    state = float({'FUSE': part.blown, 'RELAY': part.pulled}.get(role, 0))
+                    if role in LINKED or part.splits:
+                        pot = head[part.nodes[1]]
+                elif role in {'GENERATOR', 'BATTERY'}:
                     watts = pot * q[part.main]
                     lost = q[part.main] ** 2 * s.inner_ohms
                 elif role in {'LOAD', 'PUMP'}:
                     watts = pot * q[part.main]
                 elif role == 'SWITCH':
                     lost = loss[part.main]
+                if part.kinds[0] == 'AC' and role in {'GENERATOR', 'LOAD', 'PUMP'} and not part.off:
+                    watts = self._power(network, head, q, part.nodes[0], part.main)
                 if role == 'BATTERY':
                     store = part.energy / 3600
                     fill = level = store / part.limits.wh
                     # Includes the voltage that collapses at the current limit.
-                    lost = q[part.main] * (s.volts - pot) + self._battery_flow(part, q[part.main])[1]
+                    lost = 0.0 if part.off else q[part.main] * (s.volts - pot) + self._battery_flow(part, q[part.main])[1]
             else:
                 z = float(part.shape.centre[2]) * self.unit
                 if role == 'PIPE':
@@ -711,12 +1115,17 @@ class Simulation:
                 elif role in {'VALVE', 'DRAIN'}:
                     lost = loss[part.main]
                 pot -= self.weight * z
-            rows.append((pot, through, watts, lost, fill, store, speed))
+            rows.append((pot, through, watts, lost, fill, store, speed, across,
+                         part.hertz, state))
             levels.append(level)
         rec['head'].append(head.copy())
         rec['q'].append(q.copy())
         rec['table'].append(rows)
         rec['level'].append(levels)
+        if domain == 'ELECTRIC':
+            rec['state'].append([[float(min(getattr(p, key), 1e30)) for key in STATE]
+                                 for p in self.parts[domain].values()])
+            self.energy.append([getattr(p, 'energy', 0.0) for p in self.parts[domain].values()])
         if domain == 'FLUID' and self.engine:
             rec['life'].append(self.engine.report(self.parts[domain].values()))
         if domain == 'FLUID':
@@ -742,8 +1151,47 @@ class Simulation:
                     if top > part.safe_amps:
                         self.notes.append(f"{part.obj.name} reaches {top:.3g} A. A cable this thin "
                                           f"is safe to about {part.safe_amps:.3g} A")
+                elif d == 'ELECTRIC':
+                    self._check_component(part, table[:, k])
                 if part.role == 'PIPE' and not part.obj.flow_part.unrealistic:
                     top = float(table[:, k, 6].max())
                     if top > SAFE_SPEED:
                         self.notes.append(f"{part.obj.name} reaches {top / 0.3048:.3g} ft/s. Pipes "
                                           f"usually stay under {SAFE_SPEED / 0.3048:.0f} ft/s")
+
+    def _check_component(self, part, rows):
+        """Warn where a component gets more than it can take."""
+        s, role, say = part.obj.flow_part, part.role, batteries.short
+        top = {key: float(np.abs(rows[:, COLUMNS.index(key)]).max())
+               for key in ('flow', 'watts', 'across')}
+        name, most = part.obj.name, None
+        if role == 'RESISTOR' and not s.unrealistic and top['watts'] > part.rating.watts:
+            most = f"turns {say(top['watts'])} W into heat. One this size stands about " \
+                   f"{say(part.rating.watts)} W"
+        elif role == 'LED' and top['flow'] > 1.05 * s.led_amps:
+            most = f"gets {say(top['flow'])} A but is made for {say(s.led_amps)} A. A larger " \
+                   "resistor in front protects it"
+        elif role == 'CAPACITOR' and top['across'] * (
+                math.sqrt(2) if part.kinds[0] == 'AC' else 1) > s.rated_volts * 1.001:
+            most = f"gets {say(top['across'])} V, above its {say(s.rated_volts)} V rating"
+        elif role == 'MOTOR' and top['across'] > 1.15 * s.volts:
+            most = f"gets {say(top['across'])} V but is made for {say(s.volts)} V"
+        elif role in {'DIODE', 'RECTIFIER', 'INDUCTOR', 'RELAY'} and s.rating \
+                and top['flow'] > s.rating:
+            most = f"reaches {say(top['flow'])} A, above its {say(s.rating)} A rating"
+        elif role == 'CAPACITOR' and part.through and part.kinds[0] != 'AC':
+            most = "sits in line, where it blocks direct current once it is full. Leave its Out " \
+                   "side free to smooth the voltage instead"
+        if most:
+            self.notes.append(f"{name} {most}")
+
+
+ESR = 1e-3              # ohms inside a capacitor
+BLEED = 1e6             # ohms that empty a side that nothing feeds, as in real converters
+DIODE_OHMS = 0.01       # on top of the fixed drop
+COMPONENTS = {
+    'RESISTOR': Simulation._resistor, 'CAPACITOR': Simulation._capacitor,
+    'INDUCTOR': Simulation._inductor, 'DIODE': Simulation._diode, 'LED': Simulation._led,
+    'FUSE': Simulation._fuse, 'RELAY': Simulation._relay, 'MOTOR': Simulation._motor,
+    'SOLAR': Simulation._solar, 'CONVERTER': Simulation._converter,
+    'INVERTER': Simulation._converter, 'RECTIFIER': Simulation._rectifier}

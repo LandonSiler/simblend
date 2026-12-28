@@ -14,21 +14,27 @@ SIZE = 0.4
 LENGTH = 1.0
 ICONS = {'GENERATOR': 'LIGHT_SUN', 'BATTERY': 'SHADERFX', 'CABLE': 'CURVE_PATH',
          'SWITCH': 'CHECKBOX_HLT', 'LOAD': 'LIGHT', 'SUPPLY': 'MOD_OCEAN', 'TANK': 'MESH_CYLINDER', 'PIPE': 'CURVE_PATH',
-         'PUMP': 'FORCE_FORCE', 'VALVE': 'DRIVER_TRANSFORM', 'DRAIN': 'SORT_ASC'}
+         'PUMP': 'FORCE_FORCE', 'VALVE': 'DRIVER_TRANSFORM', 'DRAIN': 'SORT_ASC',
+         'RESISTOR': 'RNDCURVE', 'CAPACITOR': 'PAUSE', 'INDUCTOR': 'FORCE_MAGNETIC', 'DIODE': 'PLAY',
+         'LED': 'OUTLINER_OB_LIGHT', 'FUSE': 'UNLINKED', 'RELAY': 'DECORATE_KEYFRAME', 'MOTOR': 'FORCE_VORTEX',
+         'SOLAR': 'LIGHT_AREA', 'CONVERTER': 'ARROW_LEFTRIGHT', 'INVERTER': 'FORCE_HARMONIC',
+         'RECTIFIER': 'IPO_LINEAR'}
 TURNS = {'OUT': ((1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, 1), (-1, 0, 0)),
          'IN': ((-1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 0)),
          'POWER': ((0, -1, 0), (0, 1, 0), (0, 0, 1), (-1, 0, 0), (1, 0, 0))}
+TURNS['COIL'] = TURNS['POWER']
+INLINE = ('SWITCH', 'FUSE', 'RELAY', 'RESISTOR', 'INDUCTOR', 'DIODE', 'CONVERTER', 'INVERTER', 'RECTIFIER')
 
 
 def choices(role, side):
     """Parts that can follow a wire dragged off this side of a part, most likely first."""
     if role == 'CABLE':
-        return ('LOAD', 'BATTERY', 'SWITCH', 'PUMP', 'CABLE') if side == 'OUT' \
-            else ('GENERATOR', 'BATTERY', 'SWITCH', 'CABLE')
+        return ('LOAD', 'MOTOR', 'LED', 'PUMP', 'BATTERY', 'CAPACITOR') + INLINE + ('CABLE',) \
+            if side == 'OUT' else ('GENERATOR', 'BATTERY', 'SOLAR') + INLINE + ('CABLE',)
     if role == 'PIPE':
         return ('TANK', 'PUMP', 'VALVE', 'DRAIN', 'PIPE') if side == 'OUT' \
             else ('SUPPLY', 'TANK', 'PUMP', 'VALVE', 'PIPE')
-    return ('CABLE',) if side == 'POWER' or role in model.ELECTRIC else ('PIPE',)
+    return ('CABLE',) if side in {'POWER', 'COIL'} or role in model.ELECTRIC else ('PIPE',)
 
 
 def _domain(role):

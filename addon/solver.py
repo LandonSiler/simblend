@@ -13,6 +13,7 @@ import numpy as np
 
 GRAVITY = 9.80665
 WALL = {'ELECTRIC': 1e9, 'FLUID': 1e13}     # resistance of a blocked branch
+TINY = {'ELECTRIC': 2e-6, 'FLUID': 1e-12}     # flow that is as good as none, once settled
 FLOOR = {'ELECTRIC': 1e-9, 'FLUID': 1e3}    # smallest slope used in a step
 
 
@@ -38,25 +39,29 @@ class Network:
         self.rows = []
         self.q = None
         self.ok = True
+        self.alternating = set()    # nodes whose potential is a sine, solved as complex RMS
 
     def node(self, fixed=None):
         self.fixed.append(fixed)
         return len(self.fixed) - 1
 
-    def branch(self, i, j, a=0.0, b=0.0, offset=0.0, pipe=None, most=np.inf, least=-np.inf):
+    def branch(self, i, j, a=0.0, b=0.0, offset=0.0, pipe=None, most=np.inf, least=-np.inf,
+               z=0j, gain=1.0):
         """drop = offset + a q + b q|q| + pipe friction, for flow from i to j.
 
-        Flow outside least..most meets a very high resistance.
+        Flow outside least..most meets a very high resistance. z adds a complex impedance
+        between alternating nodes. With a gain the branch acts like a transformer: it takes
+        gain times the flow from i, and feels gain times the potential there.
         """
         self.rows.append(dict(i=i, j=j, a=a, b=b, offset=offset, pipe=pipe,
-                              most=most, least=least))
+                              most=most, least=least, z=z, gain=gain))
         return len(self.rows) - 1
 
     def _compile(self):
         r = self.rows
         self.i = np.array([x['i'] for x in r], int)
         self.j = np.array([x['j'] for x in r], int)
-        for key in ('a', 'b', 'offset', 'most', 'least'):
+        for key in ('a', 'b', 'offset', 'most', 'least', 'gain'):
             setattr(self, key, np.array([x[key] for x in r], float))
         self.pipes = np.array([k for k, x in enumerate(r) if x['pipe']], int)
         if len(self.pipes):
@@ -76,8 +81,75 @@ class Network:
                 + wall * (np.maximum(q - self.most, 0) + np.minimum(q - self.least, 0)))
 
     def solve(self):
-        """Return potentials and flows. self.ok says whether it settled."""
+        """Return potentials and flows. self.ok says whether it settled.
+
+        Alternating nodes and branches come out as RMS values. A flow's sign is then the way
+        that its power goes, and self.wave_head and self.wave_q hold the complex values.
+        """
         self._compile()
+        if self.alternating:
+            return self._solve_both()
+        return self._newton()
+
+    def _solve_both(self):
+        """Steady and alternating parts of the network never share a node, so solve each alone."""
+        swing = np.array([r['i'] in self.alternating or r['j'] in self.alternating
+                          for r in self.rows], bool)
+        steady = Network(self.domain, self.density, self.viscosity)
+        steady.fixed = self.fixed
+        steady.rows = [r for r, s in zip(self.rows, swing) if not s]
+        q = np.zeros(len(self.rows))
+        if self.q is not None and len(self.q) == len(q):
+            steady.q = np.asarray(self.q)[~swing]
+        head, q[~swing] = steady.solve()
+        volts, amps = self._phasors(np.nonzero(swing)[0])
+        self.wave_head, self.wave_q = head.astype(complex), q.astype(complex)
+        nodes = sorted(self.alternating)
+        self.wave_head[nodes], self.wave_q[swing] = volts[nodes], amps
+        head = head.copy()
+        head[nodes] = np.abs(volts[nodes])
+        i, j = self.i[swing], self.j[swing]
+        way = ((volts[i] + volts[j]) * np.conj(amps)).real
+        q[swing] = np.abs(amps) * np.where(way < -1e-9, -1, 1)
+        self.ok = steady.ok and self.ok
+        self.q = q
+        return head, q
+
+    def _phasors(self, rows):
+        n = len(self.fixed)
+        i, j, most, offset = self.i[rows], self.j[rows], self.most[rows], self.offset[rows]
+        own = self.a[rows] + np.array([self.rows[k]['z'] for k in rows], complex)
+        own = np.where(np.abs(own) < 1e-9, 1e-9, own)
+        offset = np.where(most <= 0, 0.0, offset)   # a source that is off
+        more = np.where(most <= 0, 1e9, 0.0)        # resistance that holds a source to its limit
+        self.ok = False
+        for _ in range(60):
+            y = 1 / (own + more)
+            mat = np.zeros((n, n), complex)
+            np.add.at(mat, (i, i), y)
+            np.add.at(mat, (j, j), y)
+            np.add.at(mat, (i, j), -y)
+            np.add.at(mat, (j, i), -y)
+            mat[np.arange(n), np.arange(n)] += 1e-9
+            rhs = np.zeros(n, complex)
+            np.add.at(rhs, i, y * offset)
+            np.add.at(rhs, j, -y * offset)
+            mat[0], rhs[0] = 0, 0       # node 0 is the return path
+            mat[0, 0] = 1
+            volts = np.linalg.solve(mat, rhs)
+            amps = y * (volts[i] - volts[j] - offset)
+            held = np.isfinite(most) & (most > 0)
+            size = np.abs(amps)
+            over = held & ((size > most * (1 + 1e-6)) | (more > 0) & (size < most * (1 - 1e-6)))
+            if not over.any():
+                self.ok = True
+                break
+            # Reckon the resistance that would bring the flow to its limit.
+            total = np.abs(offset[over]) / np.maximum(size[over], 1e-12)
+            more[over] = np.maximum(more[over] + total * (size[over] / most[over] - 1), 0)
+        return volts, amps
+
+    def _newton(self):
         n, m = len(self.fixed), len(self.rows)
         head = np.array([0.0 if f is None else f for f in self.fixed])
         known = np.array([f is not None for f in self.fixed], bool)
@@ -109,24 +181,31 @@ class Network:
         for step in range(300):
             h = self._drop(q)
             d = np.abs(q) * 1e-4 + scale * 1e-7
-            slope = np.maximum((self._drop(q + d) - self._drop(q - d)) / (2 * d), floor)
+            if self.domain == 'ELECTRIC':
+                # Diodes and limits have sharp corners. Take the slope on the side that the
+                # last potentials push toward, or a step can get stuck in the corner.
+                d = np.where(self.gain * head[self.i] - head[self.j] >= h, d, -d)
+                slope = np.maximum((self._drop(q + d) - h) / d, floor)
+            else:
+                slope = np.maximum((self._drop(q + d) - self._drop(q - d)) / (2 * d), floor)
             w = 1 / slope
             rest = q - w * h
             mat = np.zeros((n, n))
-            np.add.at(mat, (self.i, self.i), w)
+            np.add.at(mat, (self.i, self.i), w * self.gain ** 2)
             np.add.at(mat, (self.j, self.j), w)
-            np.add.at(mat, (self.i, self.j), -w)
-            np.add.at(mat, (self.j, self.i), -w)
+            np.add.at(mat, (self.i, self.j), -w * self.gain)
+            np.add.at(mat, (self.j, self.i), -w * self.gain)
             rhs = np.zeros(n)
-            np.add.at(rhs, self.i, -rest)
+            np.add.at(rhs, self.i, -rest * self.gain)
             np.add.at(rhs, self.j, rest)
             if len(free):
                 rhs = rhs[free] - mat[np.ix_(free, np.nonzero(known)[0])] @ head[known]
                 head[free] = np.linalg.solve(mat[np.ix_(free, free)], rhs)
-            target = rest + w * (head[self.i] - head[self.j])
+            target = rest + w * (self.gain * head[self.i] - head[self.j])
             change = np.abs(target - q).sum()
             total = np.abs(target).sum()
-            if change <= 1e-7 * total + scale * 1e-9:
+            if change <= 1e-7 * total + scale * 1e-9 and (step > 1 or self.domain == 'FLUID') \
+                    or step > 11 and change <= TINY[self.domain]:
                 q = target
                 self.ok = True
                 break
