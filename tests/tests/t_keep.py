@@ -1,0 +1,10 @@
+exec(open('/tmp/t/t_bench.py').read().split('# every kind makes a mesh')[0])
+for o in list(bpy.data.objects): bpy.data.objects.remove(o)
+M.bench_plans.build(S,'KEEPER'); C.view_layer.update()
+sim=run(480); print(sim.notes,sim.took,sim.unsettled)
+for d in sim.joints: print(d,sorted((a.obj.name,a.spots[i]['side'] if 'side' in a.spots[i] else '-',b.obj.name,b.spots[j].get('side')) for a,i,b,j in sim.joints[d] if not(a.bench and b.bench)))
+F=lambda n,k,f=-1: float(sim.record['FLUID']['table'][f][list(sim.parts['FLUID']).index(n)][M.model.COLUMNS.index(k)])
+print([round(F('High Tank','fill',f),3) for f in range(0,480,40)],[val(sim,'Pump Relay','state',f) for f in range(0,480,40)],[round(F('Pump','flow',f)/M.model.GPM,2) for f in range(0,480,40)])
+ck('fills to 60',abs(F('High Tank','fill')-.6)<.02); print(sim.late_notes())
+net.live=True; sc=S
+print('BAD',bad)

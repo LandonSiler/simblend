@@ -1,14 +1,15 @@
-# Flow Network 0.19.0
+# Flow Network 0.20.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
 chemicals moving between the parts in real units. It runs live: connect some parts, press Space,
 and change things while it plays.
 
-Two more add-ons work on top of this one, and each has a README of its own:
+Three [extensions](#extensions) come with it, and each has a README of its own in the `extensions` folder of the zip:
 
 - **Flow Controller** runs Arduino C++ and MicroPython programs on the boards.
-- **Flow Assistant** is an AI helper that builds, tests and repairs circuits, in a chat bubble or from an app outside of Blender.
+- **Flow Assistant** is an AI helper that builds, tests and repairs circuits, in a chat bubble or from an app outside of Blender. It is off until you turn it on.
+- **Aquaponics** adds fish, biofilters and plants to tanks.
 
 Scenes from earlier versions open, and their nodes are made for you. Batteries saved with 0.2.0 need their largest amps and inner
 resistance set again, because those now come from the technology.
@@ -17,7 +18,10 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.19.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.20.0.zip`. It replaces an older version if you have one.
+
+Did you install Flow Controller, Flow Assistant or the Aquaponics Pack before as separate add-ons? They keep working. To let Flow Network
+manage them, open the **Extensions** tab and press **Move Over** on each. Settings, allowed programs and the compiler come along.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -97,7 +101,7 @@ along the edge. Parts connect when their legs share a column. The ditch in the m
 | NodeMCU ESP8266, Wemos D1 Mini | 3.3 V | 12 mA | Plugged in |
 
 A pin can listen, listen with a pull-up, be on or off, blink, give PWM, fade, follow a rule ("on while pin A0 is below 2.5 V") or
-follow another pin, as with a potentiometer. With the **Flow Controller** add-on a board can also run
+follow another pin, as with a potentiometer. With the **Flow Controller** extension a board can also run
 a real Arduino or MicroPython program.
 
 The circuit check knows the boards. It warns about too many amps from a pin or from all pins, 5 V on a 3.3 V pin, a VIN outside its
@@ -284,6 +288,18 @@ synced or shared. Changes over time, such as keyframes, are not saved with a mod
 19 modules are ready-made: blinking light, button and light, LED dimmer, night light, motor driver with a MOSFET, fading light on an ESP32, tank keeper, voltage
 divider, RC low-pass filter, temperature alarm, solar charging station, battery backup, step down from 120 V to 50 V, motion light, pump and high tank, pump with
 bypass, manifold with three outlets, grow bed loop and neutralizer.
+
+### Extensions
+
+Press **Extensions** at the top of the node editor. Each extension has a switch, and a click on its card opens its page with settings.
+
+- **Install from a File** takes the zip of an extension that somebody made for Flow Network. It stays off until you press **Allow and Turn On**, because its
+  code can do anything on your computer that you can. If its files change later, it asks again.
+- An extension that fails does not stop the others. Its page shows what went wrong, and you can copy the error for whoever made it.
+- Installed extensions and their files are in a folder of their own, so an update of Flow Network leaves them alone.
+- Turning Flow Network itself off in Blender's preferences forgets the settings of extensions, as Blender does with those of every add-on.
+
+`API.md` in the zip tells how to write one.
 
 ### Parts Guide
 
@@ -684,8 +700,8 @@ The core only moves things and lets chemicals react. You add what makes or uses 
 
 - **Sources and uses:** give any tank rows such as `NH3`, 2 g/h, or `O2`, -5 %/h. Save writes the
   tank's rows and the scene's reactions to a small file, and Load adds them to another tank.
-- **Extension packs:** separate add-ons that give tanks more to do. The first one is the
-  Aquaponics pack, with fish, biofilters and plants. The core works without any pack.
+- **Extension packs:** extensions that give tanks more to do, such as Aquaponics with fish, biofilters
+  and plants. The core works without any of them.
 
 `PACKS.md` inside the zip explains both, including how to write a pack.
 

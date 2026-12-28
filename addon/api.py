@@ -423,7 +423,7 @@ class _Plan:
             return self.say(where, "needs a language and the code")
         if row.get('language') not in languages:
             return self.say(f"{where}.language", (_unlike(row.get('language'), list(languages), "Choose one of") if languages
-                            else "no add-on that runs programs is on, so use \"pins\" for simple rules, or turn on Flow Controller"))
+                            else "nothing that runs programs is on, so use \"pins\" for simple rules, or turn on Flow Controller in the Extensions tab"))
         key, maker = languages[row['language']]
         for text in maker.problems(row, board):
             self.say(where, text)
@@ -1334,6 +1334,30 @@ def save_module(name, line="", about="", notes="", author="", names=None, scene=
         return library.save({'name': name, 'line': line, 'about': about, 'notes': notes, 'author': author}, scene, objs)
     except library.ModuleError as err:
         raise SpecError([str(err)]) from err
+
+
+def settings(key):
+    """The settings of an extension, or None while it is off or has none."""
+    from . import extend
+    return extend.settings(key)
+
+
+def folder(key, name=""):
+    """A folder in which an extension can keep files. Updates leave it alone."""
+    from . import extend
+    return extend.folder(key, name)
+
+
+def extensions():
+    """The extensions: name, version and whether each is on. Turning one on is up to the user."""
+    from . import extend
+    return [{'id': r['id'], 'name': r['name'], 'version': r['version'], 'line': r['line'], 'on': extend.state(r) in {'ON', 'SEPARATE'}} for r in extend.rows()]
+
+
+def show_extension(key):
+    """Open the page of an extension in a node editor."""
+    from . import extend_view
+    return extend_view.show(bpy.context, key)
 
 
 def start():

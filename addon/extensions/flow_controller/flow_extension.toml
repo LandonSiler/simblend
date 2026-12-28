@@ -1,0 +1,12 @@
+id = "flow_controller"
+name = "Flow Controller"
+version = "0.2.0"
+api = 1
+start = true
+icon = "MCU"
+author = "Flow Network"
+line = "Runs Arduino C++ and MicroPython programs on the boards"
+about = """
+Write a program for an Arduino or ESP board and see it work in the simulation. It reads the real voltages of the circuit and drives the pins.
+In the Breadboard, click a board and press Code. A program from someone else waits until you have looked at it and pressed Allow and Run.
+"""

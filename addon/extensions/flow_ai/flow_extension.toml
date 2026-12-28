@@ -1,0 +1,13 @@
+id = "flow_ai"
+name = "Flow Assistant"
+version = "0.3.0"
+api = 1
+start = false
+icon = "CHAT"
+author = "Flow Network"
+line = "An AI helper that builds, checks and explains circuits"
+about = """
+Ask for a circuit in the chat bubble of the 3D view, or let an app such as Claude Desktop work in this scene.
+The chat needs an API key of your own Anthropic account, and use is billed there. Outside apps use their own account.
+Nothing is sent before you use it. Everything that it builds can be undone.
+"""

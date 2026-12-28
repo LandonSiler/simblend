@@ -12,7 +12,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chemistry, components, display, examples, field, fix, geometry, grow, leads, live, look, mend, \
+from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chemistry, components, display, examples, extend, extend_view, field, fix, geometry, grow, leads, live, look, mend, \
     model, models, modules_view, nodes, packs, pin_label, scenery, scope, scope_view, hover, slow, stepdown, styles, tags, guide, \
     workspace
 
@@ -2094,6 +2094,7 @@ def _twin(panel):
 
 class FlowPreferences(bpy.types.AddonPreferences):
     bl_idname = __package__
+    extensions: PointerProperty(type=extend.FlowExtensionSettings)
     add_tab: BoolProperty(name="Add the Sim Tab", default=True,
                           description="Put the Sim workspace in new files and in files with parts")
 
@@ -2118,6 +2119,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
     pin_digits: IntProperty(name="Voltage Digits", default=3, min=2, max=6, update=scenery.redraw, description="How many digits a voltage shows")
 
     def draw(self, _context):
+        self.layout.operator("flow_sim.extensions", icon='PLUGIN')
         self.layout.prop(self, "add_tab")
         self.layout.prop(self, "auto_mesh")
         self.layout.row().prop(self, "parts_view", expand=True)
@@ -2130,7 +2132,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
 
 
 CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
-           *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, *modules_view.CLASSES, FlowNet,
+           *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, *modules_view.CLASSES, *extend_view.CLASSES, FlowNet,
            FLOW_OT_run, FLOW_OT_restart,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
@@ -2142,7 +2144,7 @@ CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSE
            FLOW_PT_chemistry, FLOW_PT_examples,
            FLOW_PT_look, FLOW_PT_color, FLOW_PT_tags, FLOW_PT_display,
            FLOW_MT_selected, FLOW_MT_examples, FLOW_MT_models, FLOW_MT_add_model,
-           FlowPreferences, workspace.FLOW_OT_workspace)
+           extend.FlowExtensionSettings, FlowPreferences, workspace.FLOW_OT_workspace)
 CLASSES += tuple(_twin(c) for c in CLASSES if issubclass(c, FlowPanel))
 CLASSES += (nodes.FlowSocketElectric, nodes.FlowSocketFluid) \
     + nodes.make_nodes(ROLES) + bench_nodes.CLASSES + nodes.OPERATORS
@@ -2181,12 +2183,16 @@ def register():
     tags.start()
     guide.start()
     modules_view.start()
+    extend_view.start()
     bench_view.start()
+    extend.start()
 
 
 def unregister():
     global _handle
+    extend.stop()
     bench_view.stop()
+    extend_view.stop()
     modules_view.stop()
     guide.stop()
     tags.stop()

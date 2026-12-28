@@ -25,8 +25,8 @@ remove. Load adds the file's sources to the selected tank and its reactions to t
 
 ## 2. Packs, written in Python
 
-A pack is a normal Blender add-on that puts one object in a shared dict when it registers, and
-removes it when it unregisters. Load order does not matter. The Aquaponics pack is a full example.
+A pack is an extension for Flow Network (see Extensions in `API.md`) or a normal Blender add-on. It puts one object in a shared dict when it registers, and
+removes it when it unregisters. Load order does not matter. `extensions/flow_aquaponics` is a full example.
 
 ```python
 packs = getattr(bpy.types.WindowManager, 'flow_packs', None)

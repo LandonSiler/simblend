@@ -60,14 +60,14 @@ def api():
 
 
 def prefs():
-    entry = bpy.context.preferences.addons.get(__package__)
-    return entry.preferences if entry else None
+    core = api()
+    return core.settings(KEY) if core else None
 
 
 def folder(name=""):
-    """A folder of our own that stays when the add-on is updated."""
+    """A folder of our own that stays when Flow Network is updated."""
     if not _state['folder']:
-        _state['folder'] = bpy.utils.extension_path_user(__package__, path="", create=True)
+        _state['folder'] = api().folder(KEY)
     path = os.path.join(_state['folder'], name) if name else _state['folder']
     os.makedirs(path, exist_ok=True)
     return path
@@ -543,7 +543,7 @@ class FLOWC_OT_external(OnBoard, bpy.types.Operator):
 class FLOWC_OT_compiler(bpy.types.Operator):
     bl_idname = "flow_controller.compiler"
     bl_label = "Get a Compiler"
-    bl_description = "Download Zig, a free C++ compiler, from the Python package index. About 100 MB, kept in the folder of this add-on"
+    bl_description = "Download Zig, a free C++ compiler, from the Python package index. About 100 MB, kept in a folder of this extension"
     bl_options = {'INTERNAL'}
 
     @classmethod
@@ -597,27 +597,23 @@ def owner(context):
     return None
 
 
-class FlowControllerPreferences(bpy.types.AddonPreferences):
-    bl_idname = __package__
+class Settings(bpy.types.PropertyGroup):
     editor: StringProperty(name="Editor", subtype='FILE_PATH', description="The program to write code in. Empty looks for VS Code, then takes what opens such files")
     compiler: StringProperty(name="C++ Compiler", subtype='FILE_PATH', description="A g++, clang++ or zig. Empty looks for one")
     autorun: BoolProperty(name="Run When Saved Elsewhere", default=True, description="What you save in your own editor goes on the board at once")
 
-    def draw(self, _context):
-        layout, how = self.layout, command()
-        layout.use_property_split = True
-        layout.prop(self, "editor")
-        layout.label(text=f"Uses {editor.find(self.editor) or 'what your computer opens such files with'}", icon='TEXT')
-        layout.prop(self, "autorun")
-        layout.prop(self, "compiler")
-        layout.label(text=f"Uses {how[0]}" if how else "No C++ compiler found, so Arduino sketches can't run yet", icon='CHECKMARK' if how else 'ERROR')
-        if how is None or compiler.now['busy']:
-            layout.operator("flow_controller.compiler", icon='IMPORT')
-        if compiler.now['busy'] or compiler.now['text']:
-            layout.label(text=compiler.now['text'] + (f" {100 * compiler.now['share']:.0f}%" if compiler.now['busy'] else ""))
-        row = layout.row()
-        row.label(text=f"{len(_trusted)} programs are allowed to run on this computer")
-        row.operator("flow_controller.distrust", icon='X')
+    def page(self):
+        """What the Extensions tab shows."""
+        how, busy = command(), compiler.now['busy']
+        out = [('TITLE', "Editor"), ('SET', "editor"), ('TEXT', f"Uses {editor.find(self.editor) or 'what your computer opens such files with'}"), ('SET', "autorun"),
+               ('TITLE', "Compiler for Arduino Sketches"), ('SET', "compiler"),
+               ('GOOD', f"Uses {how[0]}") if how else ('WARN', "No C++ compiler found, so Arduino sketches can't run yet. MicroPython works without one.")]
+        if compiler.now['text']:
+            out.append(('TEXT', compiler.now['text'] + (f" {100 * compiler.now['share']:.0f}%" if busy else "")))
+        if how is None and not busy:
+            out.append(('BUTTON', "Get a Compiler", "flow_controller.compiler", {}))
+        return out + [('TITLE', "Allowed Programs"), ('TEXT', f"{len(_trusted)} programs are allowed to run on this computer."),
+                      ('BUTTON', "Forget Them", "flow_controller.distrust", {}, "Every program needs a click on Run again")]
 
 
 class FLOWC_OT_distrust(bpy.types.Operator):
@@ -689,7 +685,7 @@ def _on_load(*_):
     runner.close_all()
 
 
-CLASSES = (FlowTyped, FlowProgram, FLOWC_OT_run, FLOWC_OT_typed, FLOWC_OT_edit, FLOWC_OT_external, FLOWC_OT_compiler, FLOWC_OT_distrust, FLOWC_PT_text, FlowControllerPreferences)
+CLASSES = (FlowTyped, FlowProgram, FLOWC_OT_run, FLOWC_OT_typed, FLOWC_OT_edit, FLOWC_OT_external, FLOWC_OT_compiler, FLOWC_OT_distrust, FLOWC_PT_text)
 
 
 def register():

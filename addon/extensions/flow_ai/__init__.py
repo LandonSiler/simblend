@@ -19,12 +19,12 @@ _state = {'core': None, 'mark': None, 'fault': "", 'made': ""}
 
 
 def prefs():
-    entry = bpy.context.preferences.addons.get(__package__)
-    return entry.preferences if entry else None
+    core = tools.api()
+    return core.settings(bubble.KEY) if core else None
 
 
 def folder():
-    """Where outside apps look for Blender. It stays the same when Blender or this add-on is updated or moves."""
+    """Where outside apps look for Blender. It stays the same when Blender or Flow Network is updated or moves."""
     path = os.environ.get("FLOW_NETWORK_HOME") or os.path.join(os.path.expanduser("~"), ".flow_network")
     os.makedirs(path, mode=0o700, exist_ok=True)
     return path
@@ -35,7 +35,7 @@ def _beside(name):
 
 
 def _about():
-    with open(_beside("blender_manifest.toml"), "rb") as file:
+    with open(_beside("flow_extension.toml"), "rb") as file:
         return tomllib.load(file)
 
 
@@ -58,8 +58,8 @@ def extension(path):
     manifest = {
         'manifest_version': "0.3", 'name': "flow-network", 'display_name': "Flow Network in Blender", 'version': row['version'],
         'description': "Build, simulate and check circuits, breadboards and fluid networks in the Blender that is open.",
-        'long_description': "Works with the Flow Network and Flow Assistant add-ons for Blender. Blender has to be open, with Allow AI Apps on This Computer "
-                            "turned on in the preferences of Flow Assistant. Board programs run only after you allow them in Blender.",
+        'long_description': "Works with the Flow Network add-on for Blender and its Flow Assistant extension. Blender has to be open, with Allow AI Apps on This Computer "
+                            "turned on in the Extensions tab, under Flow Assistant. Board programs run only after you allow them in Blender.",
         'author': {'name': "Flow Network"}, 'icon': "icon.png",
         'server': {'type': "node", 'entry_point': "server/index.js",
                    'mcp_config': {'command': "node", 'args': ["${__dirname}/server/index.js"], 'env': {}}},
@@ -122,8 +122,7 @@ def _switch(self=None, _context=None):
 
 # ---- settings
 
-class FlowAIPreferences(bpy.types.AddonPreferences):
-    bl_idname = __package__
+class Settings(bpy.types.PropertyGroup):
     key: StringProperty(name="API Key", subtype='PASSWORD', update=lambda self, _c: bubble.redraw(),
                         description="Of your own Anthropic account. It is saved with Blender's preferences on this computer, never in a .blend file")
     model: EnumProperty(name="Model", items=claude.MODELS, default='claude-opus-5-6')
@@ -141,45 +140,32 @@ class FlowAIPreferences(bpy.types.AddonPreferences):
     def usable(self):
         return bool(self.secret()) and bpy.app.online_access
 
-    def draw(self, _context):
-        layout = self.layout
-        if tools.api() is None:
-            layout.label(text="Turn on the Flow Network add-on too. This one works on top of it", icon='ERROR')
-        box = layout.box()
-        box.label(text="Chat in Blender", icon='OUTLINER_OB_FONT')
+    def page(self):
+        """What the Extensions tab shows."""
+        out = [('TITLE', "Chat in Blender")]
         if not bpy.app.online_access:
-            box.label(text="Allow Online Access is off in the System tab, so the chat can't work", icon='ERROR')
-        row = box.row(align=True)
-        row.prop(self, "key")
-        row.operator("wm.url_open", text="", icon='URL').url = "https://platform.claude.com/settings/keys"
-        if not self.key.strip() and os.environ.get("ANTHROPIC_API_KEY"):
-            box.label(text="Uses the key from ANTHROPIC_API_KEY", icon='CHECKMARK')
-        box.prop(self, "model")
-        box.row().prop(self, "effort", expand=True)
-        row = box.row()
-        row.prop(self, "bubble")
-        row.prop(self, "where", text="")
-        col = box.column(align=True)
-        col.scale_y = 0.85
-        col.label(text="Your messages and a description of the parts in the scene go to Anthropic, and use is billed to your account there.")
+            out.append(('WARN', "Allow Online Access is off in the System tab of Blender's preferences, so the chat can't work."))
+        out.append(('SET', "key"))
+        if self.key.strip():
+            out.append(('GOOD', "A key is set."))
+        elif os.environ.get("ANTHROPIC_API_KEY"):
+            out.append(('GOOD', "Uses the key from ANTHROPIC_API_KEY."))
+        else:
+            out.append(('BUTTON', "Get an API Key", "wm.url_open", {'url': "https://platform.claude.com/settings/keys"}))
+        out += [('SET', "model"), ('SET', "effort"), ('SET', "bubble"), ('SET', "where"),
+                ('TEXT', "Your messages and a description of the parts in the scene go to Anthropic, and use is billed to your account there.")]
         if self.model in {'claude-opus-5-6', 'claude-fable-5-2'}:
-            col.label(text="Anthropic keeps what is sent to this model for 30 days.")
-        box = layout.box()
-        box.label(text="AI Apps Outside of Blender", icon='LINKED')
-        box.prop(self, "outside")
+            out.append(('TEXT', "Anthropic keeps what is sent to this model for 30 days."))
+        out += [('TITLE', "AI Apps Outside of Blender"), ('SET', "outside")]
         if _state['fault']:
-            box.label(text=_state['fault'], icon='ERROR')
-        col = box.column(align=True)
-        col.scale_y = 0.85
-        col.label(text="Claude Desktop: press the button, then Install in the window that Claude Desktop opens. Do it once.")
+            out.append(('WARN', _state['fault']))
+        out += [('TEXT', "Claude Desktop: press the button, then Install in the window that Claude Desktop opens. Do it once."),
+                ('BUTTON', "Connect Claude Desktop", "flow_ai.desktop", {}, "Now press Install in Claude Desktop")]
         if _state['made']:
-            col.label(text="Did nothing open? In Claude Desktop, go to Settings, Extensions, Advanced settings, Install Extension, and choose")
-            col.label(text=_state['made'], icon='FILE')
-        col.label(text="Claude Code: paste the command into a terminal.")
-        box.operator("flow_ai.desktop", icon='IMPORT')
-        row = box.row()
-        row.operator("flow_ai.setup", text="Copy Command for Claude Code", icon='COPYDOWN').app = 'CODE'
-        row.operator("flow_ai.setup", text="Copy Setup for Other Apps", icon='COPYDOWN').app = 'JSON'
+            out.append(('TEXT', f"Did nothing open? In Claude Desktop, go to Settings, Extensions, Advanced settings, Install Extension, and choose {_state['made']}"))
+        return out + [('TEXT', "Claude Code: paste the command into a terminal."),
+                      ('BUTTON', "Copy Command for Claude Code", "flow_ai.setup", {'app': 'CODE'}, "Copied"),
+                      ('BUTTON', "Copy Setup for Other Apps", "flow_ai.setup", {'app': 'JSON'}, "Copied")]
 
 
 class FLOWA_OT_desktop(bpy.types.Operator):
@@ -253,7 +239,7 @@ def _on_load(*_):
             card['state'] = 'OLD'
 
 
-CLASSES = (FlowAIPreferences, FLOWA_OT_desktop, FLOWA_OT_setup, *bubble.CLASSES)
+CLASSES = (FLOWA_OT_desktop, FLOWA_OT_setup, *bubble.CLASSES)
 
 
 def register():

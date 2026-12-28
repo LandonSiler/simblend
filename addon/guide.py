@@ -603,7 +603,8 @@ def columns(body, front, blocks, left, wide, gap, count, low, high, age, move, u
             if y_low < high + 8 * ui and y > low:
                 body.fade = front.fade = k
                 ring = _panel(sx, y_low, sx + wide, y, 12 * ui)
-                body.fan(ring, (1, 1, 1, 0.88), low=(*_mix(ICE, tone, 0.1), 0.8))
+                base = ICE if tone[2] >= tone[0] else _mix(WHITE, ICE, 0.25)        # warm and ice blue would make a dull grey
+                body.fan(ring, (1, 1, 1, 0.88), low=(*_mix(base, tone, 0.1), 0.8))
                 body.line(ring, (*_mix(_mix(ICE, CYAN, 0.4), tone, 0.35), 0.8), True)
                 at = y - 25 * ui
                 front.icon(icon, sx + 16 * ui, at - 1 * ui, 11 * ui, (*tone, 1))
@@ -848,8 +849,8 @@ _bars = {}      # {area: whether its sidebar and toolbar were open in the networ
 
 def own():
     """The sub tabs beside the network. An oscilloscope counts only where it was opened as a tab."""
-    from . import bench_view, modules_view
-    return {EDITOR, bench_view.EDITOR, modules_view.EDITOR}
+    from . import bench_view, extend_view, modules_view
+    return {EDITOR, bench_view.EDITOR, modules_view.EDITOR, extend_view.EDITOR}
 
 
 def tabbed(area):
@@ -1020,9 +1021,10 @@ def add(context, role):
 
 def tabs():
     """(operator, icon, editor) of every sub tab, the most important ones first."""
-    from . import bench_view, modules_view
+    from . import bench_view, extend_view, modules_view
     return (("flow_sim.network", 'NODETREE', nodes.TREE), ("flow_sim.bench", 'MESH_GRID', bench_view.EDITOR), ("flow_sim.guide", 'HELP', EDITOR),
-            ("flow_sim.scope_tab", 'FORCE_HARMONIC', SCOPE), ("flow_sim.modules", 'ASSET_MANAGER', modules_view.EDITOR))
+            ("flow_sim.scope_tab", 'FORCE_HARMONIC', SCOPE), ("flow_sim.modules", 'ASSET_MANAGER', modules_view.EDITOR),
+            ("flow_sim.extensions", 'PLUGIN', extend_view.EDITOR))
 
 
 def split(width, kind):
@@ -1047,7 +1049,7 @@ class FLOW_MT_tabs(bpy.types.Menu):
 
 def draw_tabs(self, context):
     """The sub tabs, at the left of the header."""
-    from . import bench_view, modules_view
+    from . import bench_view, extend_view, modules_view
     kind = context.space_data.tree_type
     if kind not in own() | {nodes.TREE} and not (kind == SCOPE and tabbed(context.area)):
         return
@@ -1064,6 +1066,8 @@ def draw_tabs(self, context):
         bench_view.draw_header(self.layout, context)
     if kind == modules_view.EDITOR:
         modules_view.draw_header(self.layout, context)
+    if kind == extend_view.EDITOR:
+        extend_view.draw_header(self.layout, context)
     if kind == EDITOR:
         window = context.window_manager
         self.layout.prop(window, "flow_guide_search", text="", icon='VIEWZOOM')

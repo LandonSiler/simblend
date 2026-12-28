@@ -134,7 +134,61 @@ Import takes this, and a plain description too.
 
 `seconds` counts simulated time. One run takes at most 20,000 steps, so a long run takes longer steps.
 
-## Add-ons that run a board
+## Extensions
+
+An extension adds to Flow Network and is managed in its Extensions tab. It is a folder, or a zip of it, with two files or more:
+
+`flow_extension.toml` says what it is:
+
+```toml
+id = "rain_meter"               # also the name of its folder: small letters, digits and _
+name = "Rain Meter"
+version = "1.0.0"
+api = 1                         # what it needs. This version of Flow Network offers 1
+line = "Fills tanks when it rains"
+about = """
+More about it, for its page. Each line is a paragraph.
+"""
+author = "Your name"
+icon = "TANK"                   # a symbol of the Parts Guide, such as TANK, PUMP, MCU or SENSOR
+```
+
+`__init__.py` has `register()` and `unregister()`, as an add-on does, and works on `bpy.types.WindowManager.flow_api`:
+
+```python
+import bpy
+
+KEY = "rain_meter"
+
+
+class Settings(bpy.types.PropertyGroup):        # optional. Flow Network registers it, saves it and shows it on the page
+    speed: bpy.props.FloatProperty(name="Speed", default=1.0, description="Liters per minute")
+
+    def page(self):                             # optional. Without it the page lists all settings
+        return [('TITLE', "Rain"), ('SET', "speed"), ('TEXT', "It rains in all tanks."),
+                ('BUTTON', "Read the Manual", "wm.url_open", {'url': "https://example.org"})]
+
+
+def register():
+    api = bpy.types.WindowManager.flow_api
+    print(api.settings(KEY).speed)              # the settings, or None while it is off
+    print(api.folder(KEY))                      # a folder for its files, which updates leave alone
+
+
+def unregister():
+    pass
+```
+
+- A page has rows of `('TITLE', text)`, `('SET', name of a setting)`, `('TEXT', text)`, `('GOOD', text)`, `('WARN', text)` and
+  `('BUTTON', text, operator, properties, what to say afterwards)`. Each title begins a panel. `page` runs often, so it has to be quick.
+- `unregister()` has to undo everything that `register()` did. Import your own files with `from . import other`. Python packages from elsewhere are not
+  installed for you.
+- While you write it, press **Load Again** on its page. New files wait for your yes each time, and the files are in the folder that **Look at Its Files** opens.
+- `api.extensions()` lists the extensions, and `api.show_extension(id)` opens the page of one. Only the user can turn one on.
+
+`extensions/flow_controller` and `extensions/flow_aquaponics` in the zip are full examples.
+
+## Extensions and add-ons that run a board
 
 Flow Controller, which runs Arduino and MicroPython programs, uses only what is described here. Another add-on can do the same for
 another language. It adds a **maker** under a key of its own, in any order of loading:

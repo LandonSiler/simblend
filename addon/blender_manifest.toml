@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "flow_sim"
-version = "0.19.0"
+version = "0.20.0"
 name = "Flow Network"
 tagline = "Simulate electricity, fluids and chemicals moving between meshes"
 maintainer = "Blender System Entropy project"
@@ -8,3 +8,8 @@ type = "add-on"
 tags = ["Animation", "Physics", "Geometry Nodes"]
 blender_version_min = "4.5.0"
 license = ["SPDX:GPL-3.0-or-later"]
+wheels = ["./wheels/pyflakes-4.1.0-py2.py3-none-any.whl"]
+
+[permissions]
+files = "Keep extensions, modules and programs that you allow in folders of their own"
+network = "Only for extensions that you use: the assistant talks to Claude, and the controller downloads a compiler"

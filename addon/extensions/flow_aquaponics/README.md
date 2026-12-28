@@ -1,11 +1,9 @@
-# Aquaponics Pack for Flow Network 0.1.1
+# Aquaponics 0.2.0
 
-Adds fish, biofilters and plants to the tanks of the Flow Network add-on (0.3.0 or newer).
+Adds fish, biofilters and plants to the tanks of Flow Network.
 
-## Install
-
-Install the newest Flow Network zip first, then this zip the same way: Edit > Preferences > Add-ons,
-arrow menu at the top right, Install from Disk. The controls appear in the Sim tab.
+It comes with Flow Network 0.20.0 and is on from the start. You can turn it off in the **Extensions** tab. If you have the older separate add-on, press
+**Move Over** there.
 
 ## Use
 

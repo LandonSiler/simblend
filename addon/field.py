@@ -5,16 +5,16 @@ import time
 import bpy
 
 INK, SOFT, WHITE, CYAN = (0.13, 0.2, 0.3), (0.42, 0.52, 0.62), (1.0, 1.0, 1.0), (0.2, 0.67, 0.93)
-now = {'key': None, 'text': "", 'at': 0, 'done': None, 'many': False, 'run': 0, 'closed': None, 'beat': 0.0, 'box': None}
+now = {'key': None, 'text': "", 'at': 0, 'done': None, 'many': False, 'run': 0, 'closed': None, 'beat': 0.0, 'box': None, 'blank': False, 'secret': False}
 kept = {}               # {key: text} that was typed and not sent
 MOST = 20000
 
 
-def begin(key, done, many=False, closed=None):
+def begin(key, done, many=False, closed=None, blank=False, secret=False):
     """Start typing. done(text) gets what was typed when Enter is pressed, closed() is called when the user stops.
-    many: Shift and Enter make a new line."""
+    many: Shift and Enter make a new line. blank: Enter counts without a text too. secret: the text can't be copied."""
     text = kept.get(key, "")
-    now.update(key=key, text=text, at=len(text), done=done, many=many, closed=closed, run=now['run'] + 1, beat=time.monotonic(), box=None)
+    now.update(key=key, text=text, at=len(text), done=done, many=many, closed=closed, run=now['run'] + 1, beat=time.monotonic(), box=None, blank=blank, secret=secret)
     if not bpy.app.background:
         bpy.ops.flow_sim.field('INVOKE_DEFAULT')
 
@@ -29,10 +29,11 @@ def text_of(key):
     return now['text'] if now['key'] == key else kept.get(key, "")
 
 
-def draw(pen, box, ui, key, hint, size=11):
+def draw(pen, box, ui, key, hint, size=11, secret=False):
     """The box with its text. Returns nothing. The caller adds the spot that calls begin()."""
     x0, y0, x1, y1 = box
     on, text = now['key'] == key, text_of(key)
+    text = "\u2022" * len(text) if secret else text
     pen.box(x0, y0, x1, y1, (1, 1, 1, 1), min(13 * ui, (y1 - y0) / 2), (*CYAN, 1.0 if on else 0.6))
     size, room = size * ui, x1 - x0 - 26 * ui
     step, most = size * 1.45, max(int((y1 - y0 - 8 * ui) / (size * 1.45)), 1)
@@ -132,7 +133,7 @@ class FLOW_OT_field(bpy.types.Operator):
                 now.update(text="", at=0)
                 kept.pop(now['key'], None)
                 done = now['done']
-                if done and text.strip():
+                if done and (text.strip() or now['blank']):
                     done(text)
                 _redraw()
                 return {'RUNNING_MODAL'}
@@ -153,6 +154,8 @@ class FLOW_OT_field(bpy.types.Operator):
             more = context.window_manager.clipboard.replace("\r\n", "\n")
             more = more if now['many'] else more.replace("\n", " ")
             text, at = text[:at] + more + text[at:], at + len(more)
+        elif command and event.type in {'C', 'X'} and now['secret']:
+            pass
         elif command and event.type == 'C':
             context.window_manager.clipboard = text
         elif command and event.type == 'X':

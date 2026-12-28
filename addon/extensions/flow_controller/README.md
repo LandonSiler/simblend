@@ -1,13 +1,12 @@
-# Flow Controller 0.1.0
+# Flow Controller 0.2.0
 
 Runs Arduino C++ and MicroPython programs on the simulated boards of Flow Network. The program reads the real voltages of the
 simulation and drives the pins, so it can blink an LED, read a sensor or switch a pump of the 3D scene through a relay.
 
 ## Install
 
-1. Install Flow Network 0.18.0 or newer first.
-2. In Blender, open Edit > Preferences > Add-ons, open the arrow menu at the top right, choose Install from Disk and pick `flow_controller-0.1.0.zip`.
-3. For Arduino sketches you need a C++ compiler. If you have none, press **Get a Compiler** in the add-on's preferences or beside the
+1. It comes with Flow Network 0.20.0 and is on from the start. Its settings are in the **Extensions** tab. If you have the older separate add-on, press **Move Over** there.
+2. For Arduino sketches you need a C++ compiler. If you have none, press **Get a Compiler** on its page in the Extensions tab or beside the
    program. It downloads Zig, a free compiler of about 100 MB, from the Python package index. MicroPython works without it.
 
 ## Write a program
@@ -36,7 +35,7 @@ AI wrote, does not run until you have looked at it and pressed **Allow and Run**
 
 - A sketch is compiled for your computer and not for the chip, so it runs fast, but the chip itself is not emulated. Registers are only there in part, and
   an `int` has 32 bits, not 16 as on an Uno.
-- Arduino: pins, analog reading, PWM, `tone`, interrupts, Serial, `String`, timing, `Servo` and `EEPROM`. Other libraries are not included, and the add-on tells
+- Arduino: pins, analog reading, PWM, `tone`, interrupts, Serial, `String`, timing, `Servo` and `EEPROM`. Other libraries are not included, and the extension tells
   you which one is missing.
 - MicroPython: it runs on Blender's Python with the modules of a board: `machine` (Pin, ADC, PWM, Timer), `time`, `asyncio`, `neopixel`, `dht`, `ds18x20` and
   others. There is no radio, so Wi-Fi and Bluetooth do not connect.

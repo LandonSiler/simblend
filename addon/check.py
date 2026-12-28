@@ -399,7 +399,7 @@ def _rules(look, wired):
     pins = {p.label: p for p in board.pins}
     if look.part.obj.flow_bench.brain:
         if brain.maker_of(look.part.obj) is None:
-            look.add(False, "has a program, but the add-on that runs it is off. The rules of its pins count until then")
+            look.add(False, "has a program, but the extension that runs it is off. The rules of its pins count until then")
         else:
             for serious, text in getattr(look.part.brain, 'findings', list)():
                 look.add(serious, text)

@@ -79,7 +79,7 @@ def _runs(self, _context):
     _runs.held = [('RULES', "Pin Rules", "One simple rule for each pin", 'SETTINGS', 0)] + [
         (key, maker.label, maker.text, 'TEXT', 1 + k) for k, (key, maker) in enumerate(brain.makers().items())]
     if self.brain and self.brain not in brain.makers():
-        _runs.held.append((self.brain, "Program (add-on is off)", "The add-on that runs this program is not on", 'ERROR', 99))
+        _runs.held.append((self.brain, "Program (extension is off)", "The extension that runs this program is not on", 'ERROR', 99))
     return _runs.held
 
 

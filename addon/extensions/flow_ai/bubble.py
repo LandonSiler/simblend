@@ -24,8 +24,8 @@ def _core():
 
 
 def _prefs():
-    entry = bpy.context.preferences.addons.get(__package__)
-    return entry.preferences if entry else None
+    core = _core()
+    return core.settings(KEY) if core else None
 
 
 def place(window):
@@ -283,7 +283,7 @@ def _talk(core, pen, view, ui, own):
                     pen.box(x0 + pad, top - high, x1 - pad, top, (1.0, 0.94, 0.92, 1), 9 * ui, (*WARM, 0.8))
                 end = _write(pen, x0 + pad + inset, top - (6 * ui if bad else 0), rows, size, INK)
                 if keyed:
-                    _button(pen, x0 + pad + inset, end - 32 * ui, 130 * ui, "Open Preferences", 'PREFS', None, ui, WARM, tall=24)
+                    _button(pen, x0 + pad + inset, end - 32 * ui, 130 * ui, "Open Settings", 'PREFS', None, ui, WARM, tall=24)
                 elif again:
                     _button(pen, x0 + pad + inset, end - 32 * ui, 92 * ui, "Try Again", 'AGAIN', None, ui, WARM, tall=24)
             blocks.append((high + 13 * ui, said))
@@ -361,11 +361,11 @@ def _no_key(pen, view, ui, own):
         title, text = "Blender may not go online", "Turn on Allow Online Access in the System tab of Blender's preferences to use the assistant."
     else:
         title, text = "One thing is needed first", ("The assistant runs on Claude, through your own Anthropic account. Create an API key at "
-                                                    "platform.claude.com and paste it into the preferences. It is kept there and never in your .blend file.")
+                                                    "platform.claude.com and paste it into the settings. It is kept with Blender's preferences and never in your .blend file.")
     top = y1 - 30 * ui
     pen.text(x0 + 18 * ui, top, title, 13.5 * ui, (*INK, 1), True)
     top = pen.paragraph(x0 + 18 * ui, top - 4 * ui, room, text, 12 * ui, (*SOFT, 1)) - 12 * ui
-    _button(pen, x0 + 18 * ui, top - 27 * ui, 140 * ui, "Open Preferences", 'PREFS', None, ui, full=True)
+    _button(pen, x0 + 18 * ui, top - 27 * ui, 140 * ui, "Open Settings", 'PREFS', None, ui, full=True)
     if bpy.app.online_access and room > 290 * ui:
         _button(pen, x0 + 168 * ui, top - 27 * ui, 122 * ui, "Get an API Key", 'SITE', None, ui)
 
@@ -432,7 +432,7 @@ def act(context, action, what):
     elif action == 'UNFOLD':
         now['unfold'] ^= {what}
     elif action == 'PREFS':
-        bpy.ops.preferences.addon_show('INVOKE_DEFAULT', module=__package__)
+        _core().show_extension(KEY)
     elif action == 'SITE':
         bpy.ops.wm.url_open(url="https://platform.claude.com/settings/keys")
 
