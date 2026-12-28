@@ -313,12 +313,12 @@ def _why(trace):
     """A line that explains what surprises people."""
     if trace.low < -0.02 * max(trace.high, 1e-9) and trace.across:
         if trace.role == 'INDUCTOR':
-            return "Below zero is right: while the switch is off the coil pushes the current on, so its Out side is higher than its In side."
-        return "Below zero means that its Out side is higher than its In side at that moment."
+            return "A negative voltage is correct: while the switch is off, the inductor keeps the current flowing, so its Out side is above its In side."
+        return "A negative voltage means that its Out side is above its In side at that moment."
     if trace.what == 'RIPPLE':
-        return "How far the volts move around their average. Less is smoother."
+        return "Ripple, the variation of the voltage around its average."
     if trace.across:
-        return "Measured between its two sides. It says how much this part takes, not how many volts the cable has."
+        return "The voltage drop across this part, and not the voltage of the cable to ground."
     return ""
 
 

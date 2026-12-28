@@ -6,7 +6,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from . import batteries, bench, check, chemistry, components, geometry, packs, power, sun
+from . import batteries, bench, check, chemistry, components, geometry, leads, packs, power, sun
 from .solver import GRAVITY, Network, mix_step
 
 PSI = 6894.757
@@ -55,6 +55,7 @@ class Part:
         self.returns = False    # whether it has a leg for that
         self.chop = None        # ohms that stand for a transistor that pulses, or None
         self.spots = []         # places where other parts connect
+        self.carried = False    # a motor behind a PWM switch
         self.nodes = []
         self.segments = []      # tubes: (branch, node a, node b, start, end)
         self.through, self.splits, self.search = False, False, None
@@ -236,7 +237,7 @@ class Simulation:
             self.rho, self.mu = LIQUIDS[net.liquid]
         self.weight = self.rho * GRAVITY
         objs = parts_in(scene)
-        if len(objs) < 2:
+        if len(objs) < 2 and not any(o.flow_bench.kind == 'CONTROLLER' for o in objs):      # a board runs by itself too
             raise ValueError("Give at least two meshes a part type first")
         depsgraph = context.evaluated_depsgraph_get()
         shapes = {o.name: geometry.shape_of(o, depsgraph) for o in objs}
@@ -251,17 +252,25 @@ class Simulation:
         found = bench.items(scene)
         if found:
             bench.wire_up(self, found)
-        if not any(self.joints.values()):
+        alone = any(p.role == 'MCU' for p in self.parts['ELECTRIC'].values())
+        if not any(self.joints.values()) and not alone:
             raise ValueError("No parts connect. Move them until they touch, or link them")
         if draft:
             draft.change(self)
+        self.watchers = [o for o in objs if o.flow_part.role == 'SENSOR' and o.flow_part.sensor_type in components.WATCHERS]
+        self.sees = {}          # what each of those sees: {name: (share of its range, value)}
         for d in self.parts:
             for part in self.parts[d].values():
-                if not part.spots:
+                if not part.spots and part.role != 'MCU':
                     self.notes.append(f"{part.obj.name} is not connected to anything")
                 self._measure(part)
         if draft:
             draft.rewire(self)
+        self._look()
+        for obj in self.watchers:
+            if leads.watched(self, obj) is None:
+                self.notes.append(f"{obj.name} has nothing to watch. " + ("Choose a tank" if obj.flow_part.sensor_type == 'LEVEL'
+                                                                         else "Choose a pipe") + " in its settings")
         self._kinds()
         self._chemistry()
 
@@ -282,6 +291,8 @@ class Simulation:
         for part in electric.values():
             if part.role == 'PWM':
                 part.coil = self._coil(part)
+            elif part.role == 'MOTOR':      # whether a diode keeps its current going between pulses
+                part.carried = not part.bench and any(p.role == 'PWM' for p in self.reach(part.obj.name, power.IN, PASSING))
         # Whatever holds up the output of a rectifier between two peaks
         for name, part in electric.items():
             if part.splits:
@@ -299,6 +310,18 @@ class Simulation:
                 group = found.group(name, power.OUT)
                 part.charging = any(p.role == 'BATTERY' and found.group(n) == group
                                     for n, p in electric.items())
+
+    def _look(self, head=None, q=None):
+        if self.watchers:
+            leads.look(self, head, q)
+
+    @property
+    def pulsed(self):
+        """Whether a board gives pulses now, which any transistor may follow."""
+        return any(p.role == 'MCU' and bench.pulses(p) for p in self.parts['ELECTRIC'].values())
+
+    def _sensed(self, s):
+        return self.sees.get(s.id_data.name, (0.0,))[0]
 
     @property
     def passing(self):
@@ -758,7 +781,7 @@ class Simulation:
         part.ohms, part.full = (1 - share) * s.volts / full, full
         if not s.running:
             part.main = network.branch(here, ground, a=1e9)
-        elif self.phase is not None and not part.bench:        # the winding keeps the current going
+        elif self.phase is not None and part.carried:        # the winding keeps the current going
             part.main = network.branch(here, ground, a=1e6, offset=-1e6 * part.held)
         elif self.instant is not None or self.phase is not None:      # the speed hardly changes within a few cycles
             back = share * s.volts * part.turn
@@ -876,7 +899,7 @@ class Simulation:
         """Draws a little power and holds its Out side at the volts that stand for its reading."""
         here, there = part.nodes[0], part.nodes[1] if len(part.nodes) > 1 else ground
         kind = components.SENSORS[s.sensor_type]
-        volts = components.signal(s) if part.supply >= kind.low else 0.0
+        volts = components.signal(s, self._sensed(s), part.supply) if part.supply >= kind.low else 0.0
         part.intake = network.branch(here, ground, a=(kind.low + kind.high) / 2 / kind.amps)
         network.branch(there, ground, a=1e5 if len(part.nodes) > 1 else 1e9)
         part.main = network.branch(here, there, a=components.SIGNAL_OHMS if volts and there != ground else 1e9,
@@ -930,7 +953,7 @@ class Simulation:
         pins = {p: bench.pulses(p) for p in minds}
         if not chops and not any(pins.values()):
             return []
-        steered = [p for p in parts if p.bench and p.role == 'TRANSISTOR'] if any(pins.values()) else []
+        steered = [p for p in parts if p.role == 'TRANSISTOR'] if any(pins.values()) else []
         wants = [(p, p.want) for p in steered] + [(p, p.want, p.supply) for p in minds]
         keep = [(p, p.charge, p.amps, p.share) for p in parts]
         for p in parts:
@@ -1122,7 +1145,7 @@ class Simulation:
         for part in minds:
             change = max(change, bench.seek(part, head, q, self.pulses))
         for part in parts:
-            if part.bench and part.role == 'TRANSISTOR':
+            if part.role == 'TRANSISTOR' and not part.off:
                 change = max(change, self._chop(part, abs(float(q[part.main]))))
         return change if change > 2e-3 else 0.0
 
@@ -1264,6 +1287,7 @@ class Simulation:
         self.lit = self.next = net.frame_start      # the frame whose sunlight counts
         self.first = net.frame_start        # the frame that the records begin with
         self.unsettled, self.clock = 0, 0.0
+        self.past = 0       # frames of earlier rounds, when playback loops and the simulation goes on
         for part in self.parts['FLUID'].values():
             part.speed = 0.0
 
@@ -1275,7 +1299,7 @@ class Simulation:
         self.next = self.lit + 1
         self.minds = self.minds or {}
         for step in range(self.steps):
-            self.clock = (f * self.steps + step) * self.dt
+            self.clock = ((self.past + f) * self.steps + step) * self.dt
             for d in ('ELECTRIC', 'FLUID'):
                 if not self.parts[d]:
                     continue
@@ -1300,6 +1324,8 @@ class Simulation:
                 if step == 0:
                     self._save(d, network, head, q, self.dt)
                 self._advance(d, network, head, q, self.dt)
+                if d == 'FLUID':
+                    self._look(head, q)
 
     def run(self, progress=lambda f: None):
         net, scene = self.net, self.scene
@@ -1349,9 +1375,11 @@ class Simulation:
                 if d == 'FLUID' and self.conc is not None and part.role != 'SUPPLY':
                     keep['conc'] = self.conc[self.cells_of(part)]
                     keep['still'] = dict(getattr(part, 'still', None) or {})
+                if hasattr(getattr(part, 'brain', None), 'state'):
+                    keep['brain'] = part.brain.state()
                 out[d, name] = part.role, keep
         return dict(parts=out, sim=self.serial, flows=dict(self.flows), chemicals=list(self.mix.names),
-                    starved=dict(self.starved), hard=self.hard, lit=self.next,
+                    starved=dict(self.starved), hard=self.hard, lit=self.next, sees=dict(self.sees),
                     seen=dict(getattr(self.engine, 'seen', None) or {}))
 
     def adopt(self, state, fresh=()):
@@ -1368,12 +1396,16 @@ class Simulation:
             for key in KEPT:
                 if key in keep and hasattr(part, key):
                     setattr(part, key, keep[key])
+            if keep.get('brain') is not None and hasattr(part.brain, 'adopt'):
+                part.brain.adopt(keep['brain'])
             if role == 'TANK':
                 part.volume = min(part.volume, part.capacity)
             elif role == 'BATTERY':
                 part.energy = min(part.energy, part.limits.wh * 3600)
         if state['sim'] == self.serial:     # otherwise the wiring may differ
             self.flows = dict(state['flows'])
+        self.sees.update({name: row for name, row in state['sees'].items() if name in self.sees})
+        self._look()
         if self.conc is not None:
             self._refill(self.kept)
 
@@ -1452,7 +1484,7 @@ class Simulation:
         elif role == 'INDUCTOR' and not self._swings(part):
             part.amps = amps
         elif role in {'SENSOR', 'TRANSISTOR'}:
-            if self.instant is not None or self.phase is not None and part.bench:       # else they were matched while solving
+            if self.instant is not None or self.phase is not None and (part.bench or self.pulsed):       # else they were matched while solving
                 self._relink(network, part, head, q, False)
         elif self.instant is not None or self.phase is not None:
             if self.phase is None and part.splits and role == 'RECTIFIER' and s.smoothing:
@@ -1493,7 +1525,7 @@ class Simulation:
 
     def _frame(self, clock=None):
         clock = self.clock if clock is None else clock
-        return self.net.frame_start + int(clock / self.step_seconds + 1e-6)
+        return self.net.frame_start + int(clock / self.step_seconds + 1e-6) - self.past
 
     def _component_row(self, part, network, head, q):
         """(volts, amps, watts, watts lost, share, store) of a component."""
@@ -1515,7 +1547,7 @@ class Simulation:
             return volts, amps, watts, amps ** 2 * part.ohms, part.turn, 0.0
         if role == 'SENSOR':
             volts, amps = head[part.nodes[0]], abs(q[part.intake]) + amps
-            return volts, amps, volts * amps, volts * amps, components.reading(s), 0.0
+            return volts, amps, volts * amps, volts * amps, components.reading(s, self._sensed(s)), 0.0
         if role == 'POTENTIOMETER':
             volts, below = head[part.nodes[0]], abs(q[part.second])
             there = head[part.nodes[1]] if len(part.nodes) > 1 else 0.0
@@ -1695,7 +1727,7 @@ class Simulation:
                 self.phase = None
                 if any(p.role == 'MCU' for p in parts):         # the flow that shows follows them too
                     head, q = (sum(row[0] * row[k] for row in self.pulses) for k in (2, 3))
-            rec['pins'].append(self._pins(head, q))
+            rec['pins'].append(self._pins(head, q, network))
             ripples = self._ripples(head, q)
             if ripples:
                 rows = np.array(rows)
@@ -1714,20 +1746,23 @@ class Simulation:
         if domain == 'FLUID':
             rec['conc'].append(self.conc.copy())
 
-    def _pins(self, head, q):
-        """(volts to ground, amps into the part, the most amps within a pulse) of every leg on the breadboard."""
+    def _pins(self, head, q, network):
+        """(volts to ground, amps into the part, the most amps within a pulse, source resistance) of every leg on the breadboard."""
         rows = []
+        if self.legs():
+            ohms = network.facing(head, q, [p.main for p in self.parts['ELECTRIC'].values() if p.role == 'CAPACITOR' and p.main is not None])
         for part, leg, spots in self.legs():
             spots = [k for k in spots if part.spots[k].get('branch') is not None] or spots[:1]
             if part.spots[spots[0]].get('branch') is None:
-                rows.append((0.0, 0.0, 0.0))
+                rows.append((0.0, 0.0, 0.0, np.inf))
                 continue
 
             def into(flow, part=part, spots=spots):
                 return -sum(part.spots[k]['sign'] * float(flow[part.spots[k]['branch']]) for k in spots)
             most = max((abs(into(row[3])) for row in self.pulses), default=abs(into(q)))
-            rows.append((float(head[part.spots[spots[0]]['node']]), into(q), most))
-        return np.array(rows).reshape(-1, 3)
+            node = part.spots[spots[0]]['node']
+            rows.append((float(head[node]), into(q), most, ohms[node]))
+        return np.array(rows).reshape(-1, 4)
 
     def legs(self):
         """[(part, number of the leg, its spots)] of what is plugged in on the breadboard and connected."""
@@ -1736,7 +1771,8 @@ class Simulation:
             if part.bench:
                 found = {}
                 for k, spot in enumerate(part.spots):
-                    found.setdefault(spot['leg'], []).append(k)
+                    if 'leg' in spot:
+                        found.setdefault(spot['leg'], []).append(k)
                 out += [(part, leg, spots) for leg, spots in sorted(found.items())]
         return out
 

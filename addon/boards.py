@@ -121,6 +121,18 @@ def pin_of(board, label):
     return next((p for p in BOARDS[board].pins if p.label == label), None)
 
 
+def find(board, name):
+    """The number of a pin by any usual name, such as 13, D13 or GPIO13, or None."""
+    pins, want = BOARDS[board].pins, str(name).strip().upper()
+    for k, p in enumerate(pins):
+        if p.label.upper() == want:
+            return k
+    number = want.removeprefix("GPIO").removeprefix("IO").removeprefix("D")
+    if number.isdigit():
+        return next((k for k, p in enumerate(pins) if p.gpio == int(number)), None)
+    return None
+
+
 def can(pin, cap):
     return pin is not None and cap in pin.caps
 

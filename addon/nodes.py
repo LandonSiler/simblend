@@ -259,6 +259,9 @@ def mark(scene):
     tree = scene.flow_net.tree
     if tree is None:
         return
+    from . import bench_nodes
+    with quiet():
+        bench_nodes.mark(scene, tree)
     rows = check.rows(scene.flow_net)
     ours = [tuple(round(x, 3) for x in c) for c in (*TINTS.values(), *MARKS.values())]
     with quiet():
@@ -465,6 +468,8 @@ def pull(scene, measure=False):
         _rewire(tree, want)
         if new:
             place(tree, new, everything=len(new) == len(have))
+        from . import bench_nodes
+        bench_nodes.sync(scene, tree)
 
 
 def _rewire(tree, want):
@@ -638,7 +643,7 @@ def _domain(node):
 def place(tree, nodes, everything=False):
     """Give nodes a spot: all of them in columns, or new ones next to their neighbours."""
     if not everything:
-        old, todo = [n for n in tree.nodes if n not in nodes], list(nodes)
+        old, todo = [n for n in tree.nodes if n not in nodes and getattr(n, 'part', None)], list(nodes)
         while todo:
             feeds = {n.name: [link.from_node for link in tree.links if link.to_node == n] for n in todo}
             near = {n.name: feeds[n.name] or [link.to_node for link in tree.links if link.from_node == n]
@@ -730,6 +735,9 @@ def refresh(scene, measure=False):
     from . import mend
     if mend.mend(scene):
         measure = True
+    from . import bench_nodes
+    with quiet():
+        bench_nodes.apply(scene, tree)
     pull(scene, measure)
     mend.remember(scene)
     mark(scene)
@@ -745,19 +753,23 @@ def redraw():
                 area.tag_redraw()
 
 
+def _object(node):
+    return getattr(node, 'part', None) or getattr(node, 'thing', None)
+
+
 def _follow(scene):
     """Select the node of the active mesh, or the mesh of the active node."""
     tree, layer = scene.flow_net.tree, bpy.context.view_layer
     obj, node = layer.objects.active, tree.nodes.active
-    if node and node.name != _state['node'] and getattr(node, 'part', None):
-        part = node.part
+    if node and node.name != _state['node'] and _object(node):
+        part = _object(node)
         if part != obj and part.name in layer.objects and part.visible_get():
             for other in bpy.context.selected_objects:
                 other.select_set(False)
             part.select_set(True)
             layer.objects.active = obj = part
     elif obj and obj.name != _state['object']:
-        mine = part_nodes(tree).get(obj)
+        mine = next((n for n in tree.nodes if _object(n) == obj), None) if obj else None
         if mine and mine != node:
             for other in tree.nodes:
                 other.select = other == mine
@@ -766,17 +778,25 @@ def _follow(scene):
     _state['object'] = obj.name if obj else None
 
 
+def _things(scene):
+    """Whether something came to the breadboard or left it."""
+    from . import bench_nodes
+    return set(bench_nodes.bench_nodes(scene.flow_net.tree)) != set(bench_nodes.shown(scene))
+
+
 @persistent
 def _on_change(scene, depsgraph):
     if _state['busy'] or _state['timer'] or scene.flow_net.tree is None:
         return
     moved = not _state['slow'] and any(
         (u.is_updated_transform or u.is_updated_geometry) and isinstance(u.id, bpy.types.Object)
-        and u.id.original.type == 'MESH' and u.id.original.flow_part.role != 'NONE'
+        and u.id.original.type == 'MESH' and u.id.original.flow_part.role != 'NONE' and not u.id.original.flow_bench.kind
         for u in depsgraph.updates)
+    bench_moved = any(isinstance(u.id, bpy.types.Object) and u.id.original.type == 'MESH' and u.id.original.flow_bench.kind
+                      for u in depsgraph.updates)
     active = bpy.context.view_layer.objects.active
     shown = {n.part for n in scene.flow_net.tree.nodes if getattr(n, 'part', None)}
-    if moved or shown != set(model.network_parts(scene)) \
+    if moved or bench_moved or _things(scene) or shown != set(model.network_parts(scene)) \
             or (active.name if active else None) != _state['object']:
         schedule(survey=moved)
 
@@ -1023,7 +1043,7 @@ def _socket_at(tree, spot, scale):
     """The socket that a drag began on. Blender does not tell, so it follows from the place."""
     best, best_away = None, 40 * scale
     for node in tree.nodes:
-        if not hasattr(node, 'part'):
+        if not hasattr(node, 'part') and not hasattr(node, 'thing'):
             continue
         left, right, low, high = _rect(node, scale)
         if not low - 10 * scale < spot[1] < high + 10 * scale:
@@ -1034,7 +1054,11 @@ def _socket_at(tree, spot, scale):
             if not shown or away >= best_away:
                 continue
             pick = shown[0]
-            if len(shown) > 1:      # In, with Power in the row below it
+            if hasattr(node, 'thing'):      # one row for each leg: outputs at the top, inputs at the bottom
+                row = (high - 32 * scale - spot[1]) / (22 * scale) if sockets == node.outputs else \
+                    len(shown) - 1 - (spot[1] - low - 8 * scale) / (22 * scale)
+                pick = shown[int(np.clip(round(row), 0, len(shown) - 1))]
+            elif len(shown) > 1:      # In, with Power in the row below it
                 line = (low + high) / 2 if node.hide else low + 26 * scale
                 pick = shown[0] if spot[1] > line else shown[1]
             best, best_away = pick, away
@@ -1094,7 +1118,11 @@ class FLOW_OT_drag(bpy.types.Macro):
 def offer(context, socket, drop):
     """Add the part that fits, or ask when several do."""
     node, side = socket.node, socket.identifier
-    roles = grow.choices(node.role, side)
+    from . import bench_nodes
+    bench = hasattr(node, 'thing')
+    roles = bench_nodes.GOES if bench else grow.choices(node.role, side)
+    if bench:
+        side = f"{'OUT' if socket.is_output else 'IN'} {side}"
     settings = {'node': node.name, 'side': side, 'location': drop}
     if len(roles) == 1:
         bpy.ops.flow_sim.extend('EXEC_DEFAULT', role=roles[0], **settings)
@@ -1108,7 +1136,7 @@ def offer(context, socket, drop):
             op.role = role
             for key, value in settings.items():
                 setattr(op, key, value)
-    title = f"{node.bl_label} Goes To" if side == 'OUT' else f"{node.bl_label} Comes From"
+    title = f"{node.draw_label()} {socket.name} Goes To" if bench else f"{node.bl_label} Goes To" if side == 'OUT' else f"{node.bl_label} Comes From"
     context.window_manager.popup_menu(draw, title=title)
 
 
@@ -1127,7 +1155,8 @@ class FLOW_OT_extend(InTree, bpy.types.Operator):
     def execute(self, context):
         tree = context.scene.flow_net.tree
         source = tree.nodes.get(self.node) if tree else None
-        if source is None or self.role not in NODES or not hasattr(source, 'part'):
+        bench = getattr(source, 'thing', None)
+        if source is None or self.role not in NODES or not hasattr(source, 'part') and not bench:
             return {'CANCELLED'}
         for node in tree.nodes:
             node.select = False
@@ -1135,7 +1164,16 @@ class FLOW_OT_extend(InTree, bpy.types.Operator):
         node.select = True
         tree.nodes.active = node
         x, y = self.location
-        if self.side == 'OUT':
+        if bench:       # from a pin on the breadboard to a new part in 3D
+            way, _space, leg = self.side.partition(" ")
+            if way == 'OUT':
+                start, node.location = source.outputs[int(leg)], (x, y + 90)
+                want = 'COIL' if self.role in model.COILED else 'POWER' if self.role == 'PUMP' else 'IN'
+                end = next(s for s in node.inputs if s.identifier == want)
+            else:
+                start, end = next(s for s in node.outputs if s.identifier == 'OUT'), source.inputs[int(leg)]
+                node.location = x - WIDTH, y + 35
+        elif self.side == 'OUT':
             start = next(s for s in source.outputs if s.identifier == 'OUT')
             end = next(s for s in node.inputs
                        if s.bl_idname == start.bl_idname and s.identifier in {'IN', 'POWER'})
@@ -1147,7 +1185,7 @@ class FLOW_OT_extend(InTree, bpy.types.Operator):
         tree.links.new(start, end)
         if auto_mesh(context):
             try:
-                if source.part is None:
+                if not bench and source.part is None:
                     give_mesh(context, source)
                     context.view_layer.update()
                 give_mesh(context, node)

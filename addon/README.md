@@ -1,9 +1,14 @@
-# Flow Network 0.17.0
+# Flow Network 0.18.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
 chemicals moving between the parts in real units. It runs live: connect some parts, press Space,
 and change things while it plays.
+
+Two more add-ons work on top of this one, and each has a README of its own:
+
+- **Flow Controller** runs Arduino C++ and MicroPython programs on the boards.
+- **Flow Assistant** is an AI helper that builds, tests and repairs circuits, in a chat bubble or from an app outside of Blender.
 
 Scenes from earlier versions open, and their nodes are made for you. Batteries saved with 0.2.0 need their largest amps and inner
 resistance set again, because those now come from the technology.
@@ -12,7 +17,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.17.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.18.0.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -34,23 +39,45 @@ Click **Breadboard** in the bar of the node editor. It is the electrical enginee
 build a circuit seen from above, and the same circuit is built in 3D at once. It uses the same simulation as the rest,
 so Live, the circuit check, suggested fixes, labels, the oscilloscope and slow motion all work on it.
 
-An empty bench offers six ready-made circuits: Blinking Light, Button and Light, Knob Dims a Light, Night Light,
-Motor with a MOSFET, and Fading Light with an ESP32.
+An empty bench offers seven ready-made circuits: Blinking Light, Button and Light, LED Dimmer, Night Light,
+Motor with a MOSFET, Tank Keeper with 3D Parts, and Fading Light with an ESP32. Or drag any part onto it to start your own.
 
 | To do this | Do that |
 |---|---|
 | Add a part | Open a group on the left and drag a part out of it, or click it and click a place. Shift keeps it for more |
 | Grid of 3D models, or a list | The two buttons at the top of the open group. The add-on remembers your choice |
-| Read about a part | Right click, on a part in the group or on the board. **Back to the Breadboard** or Escape returns to the same view |
+| Read about a part, a board or a wire | Right click, on a part in the group or on the board. **Back to the Breadboard** or Escape returns to the same view |
 | Add a wire | Drag from a hole or pin to another one |
 | Move something | Drag it. A breadboard takes its parts along, and an Uno its wires |
 | Turn or delete | R, or X. Resistors, LEDs and wires turn by dragging an end |
 | Press a button | Click it. Click again to let go |
-| Give a pin a job | Click the pin |
+| Add parts to a pin | Click a pin, a hole or the end of a wire or leg, and pick from the menu. **Add and Wire Up** also adds what the part needs, such as the resistor of an LED |
+| Give a pin a job | Click the pin, then **Set Pin Rule** |
+| Drive a part of the 3D scene | Click the pin, then **Wire to a 3D Part** |
 | Settings | Click the part, then Settings on its card |
 | Look around | Scroll to zoom (over the groups it scrolls them), middle mouse to move, Home to see everything |
 
-Point at a hole, pin or part to see its volts and amps, and which holes are joined to it.
+Point at a hole, pin or part to see its label, and which holes are joined to it.
+
+### The label of a pin
+
+The **i** button in the bar sets what the label shows. Simple, Standard, Measurements and Everything are ready-made choices.
+
+| Value | What it tells |
+|---|---|
+| Voltage | Measured against ground (GND) |
+| Current | Through this leg, in or out. At a bare hole, through the whole strip |
+| Power | Volts times amps, which is what passes this point |
+| Source resistance | How much the voltage drops when you draw current here. 25 ohm means that 10 mA costs 0.25 V. A low number is a strong source, and a high one a weak signal that only an input should read |
+| Signal | How a changing voltage moves, such as pulses with their duty cycle |
+| Load | The current as a share of what the pin, wire or strip can take |
+| Function | What the pin does now, and what it can do |
+| Connected parts | What else is on the same strip |
+
+### Backgrounds
+
+The button next to it changes what is behind the bench: White, Clear Sky, Aurora, Sakura, Dusk or Citrus, with a grid that fades out
+toward the edges. The colors move slowly, and that can be turned off. They stand still when the mouse has not moved for half a minute.
 
 **Which leg is which:** point at a part in the group, or select one on the board, to see its pinout. The legs on the board get the same
 numbers and signs as the diagram, also when the part is turned.
@@ -68,7 +95,8 @@ along the edge. Parts connect when their legs share a column. The ditch in the m
 | NodeMCU ESP8266, Wemos D1 Mini | 3.3 V | 12 mA | Plugged in |
 
 A pin can listen, listen with a pull-up, be on or off, blink, give PWM, fade, follow a rule ("on while pin A0 is below 2.5 V") or
-follow another pin, as with a knob. **The boards do not run Arduino code yet.**
+follow another pin, as with a potentiometer. With the **Flow Controller** add-on a board can also run
+a real Arduino or MicroPython program.
 
 The circuit check knows the boards. It warns about too many amps from a pin or from all pins, 5 V on a 3.3 V pin, a VIN outside its
 range, more than USB or the regulator can give, a supply too low to run, and pins that decide how an ESP starts.
@@ -161,6 +189,20 @@ Type a wire diameter for cables, because a thick-looking cable mesh has almost n
   The Sim page shows how far it is. You can play before it is done.
 - Animated settings work. With drivers on settings, frames are only worked out as they are played.
 
+**Run Length** in the Sim page sets what the end of the timeline means:
+
+| Choice | What it does |
+|---|---|
+| Endless | The usual one. The simulation goes on for as long as it plays, also past frame 250. **Restart** in the bar starts it over |
+| Timeline | Starts over whenever playback loops, so each round is the same |
+| Fit Program | Runs the programs of the boards ahead, and sets the end of the timeline to where they end, or to **At Most** for those that never do |
+
+When you press a button or type to a program, everything after that frame is worked out again from there, and playback goes straight on.
+Outside of Endless, a press becomes a keyframe, so the next round and a render do the same.
+
+**Memory** limits how much the frames of Live may take, 500 MB at first. When it is full the oldest frames go, and are worked out again if you go
+back to them. None of it is saved in the .blend file. Only the result of Calculate is.
+
 **Accuracy and Detail** in the Sim page trades speed for quality. Fast, Balanced and Precise take 1, 2 or 8
 steps per frame, and set how finely the oscilloscope draws. Low, Medium and High detail set the number
 of dots and moving pieces.
@@ -216,8 +258,8 @@ Sim page, turns this off. After a delete, look at the circuit check: a lamp that
 - A converter or inverter takes less power rather than pull its source too low. That keeps a solar panel at
   its best volts, and you get a note when the output sags for it.
 - A **PWM Switch** turns DC on and off thousands of times a second. **On Time** sets the average voltage. After
-  it, use a coil or a resistor with a capacitor on the cable behind it, or connect a motor or lamp directly. It
-  has a diode inside that keeps the current of a coil going.
+  it, use an inductor or a resistor with a capacitor on the cable behind it, or connect a motor or lamp directly. It
+  has a diode inside that keeps the current of an inductor going.
 
 ### Parts Guide
 
@@ -621,6 +663,11 @@ The core only moves things and lets chemicals react. You add what makes or uses 
 
 `PACKS.md` inside the zip explains both, including how to write a pack.
 
+### Scripts, JSON and other add-ons
+
+**Save as JSON** and **Load JSON** in the Sim page write and build a whole network and breadboard as text. If something in a file is wrong, nothing
+changes and you see what it is. Scripts and add-ons can also build, change, simulate, check and repair. `API.md` explains it.
+
 ## How it calculates
 
 - Electricity uses Ohm's law and conservation of current. The return path is assumed, so one cable per
@@ -653,7 +700,7 @@ The core only moves things and lets chemicals react. You add what makes or uses 
 - In the Whole Run, the current into a rectifier is given as if it were a clean sine. Its real pulses, which are
   taller, show in Waves. Motor speed, fuses and relays do not change within Waves.
 - LEDs, motors and capacitors never break. No pressure waves or bursting pipes.
-- The breadboard is a circuit of its own. It does not connect to parts outside of it.
+- A pin that drives a 3D part shares its ground with it, so there is no isolation between the two.
 - Each long line of a breadboard is joined from end to end. On some real ones it is split in the middle.
 - Pulses of several pins of a board start together, and a pin has a fixed inner resistance.
 - Each tank is evenly mixed and treated as straight-sided between its bottom and top.
@@ -680,8 +727,10 @@ really have before you wire it**, because two parts with nearly the same name ca
 | Soil sensor | DFRobot SEN0193: [page](https://wiki.dfrobot.com/sen0193/), [sheet](https://www.brain.rcast.u-tokyo.ac.jp/aad/wp-content/uploads/2024/12/SEN0193_Web.pdf). I could not read the order of its pins there |
 | Relay | [Songle SRD](https://cdn.shopify.com/s/files/1/0695/1347/8453/files/SRDsongle.pdf), and [JLCPCB](https://jlcpcb.com/blog/relay-pinout-guide) for the places of the pins |
 | Diode, rectifier | [onsemi 1N4001](https://www.onsemi.com/pdf/datasheet/1n4001-d.pdf), [bridge](https://www.farnell.com/datasheets/1876698.pdf) |
-| Resistor, knob | [Yageo CFR](https://www.mouser.com/datasheet/2/447/Yageo_LR_CFR_1-1670055.pdf), [Bourns 3386](https://www.farnell.com/datasheets/3360955.pdf) |
-| Capacitor, coil | [Nichicon at RS](https://uk.rs-online.com/web/p/aluminium-capacitors/5200867), [Bourns RLB0914](https://www.farnell.com/datasheets/1647944.pdf) |
+| Resistor, potentiometer | [Yageo CFR](https://www.mouser.com/datasheet/2/447/Yageo_LR_CFR_1-1670055.pdf), [Bourns 3386](https://www.farnell.com/datasheets/3360955.pdf) |
+| Capacitor, inductor | [Nichicon at RS](https://uk.rs-online.com/web/p/aluminium-capacitors/5200867), [Bourns RLB0914](https://www.farnell.com/datasheets/1647944.pdf) |
+| Terminal block | [Phoenix Contact 1935161](https://www.phoenixcontact.com/us/products/1935161/pdf) |
+| Liquid sensors | Level: DFRobot [KIT0139](https://wiki.dfrobot.com/Throw-in_Type_Liquid_Level_Transmitter_SKU_KIT0139) and [SEN0550](https://wiki.dfrobot.com/sen0550/). Flow: [YF-S201](https://cdn.shopify.com/s/files/1/0058/3145/8904/files/yf-s201_sea.pdf). Pressure: [DFRobot SEN0257](https://wiki.dfrobot.com/sen0257/) |
 | Fuse, switch | [Littelfuse 217](https://www.farnell.com/datasheets/3097901.pdf), [E-Switch 100](https://www.digikey.com/en/products/detail/e-switch/100SP1T1B1M1QEH/378819) |
 | Buzzer, bulb, motor | [Same Sky](https://www.sameskydevices.com/product/resource/cmi-1295-0585t.pdf), [bulb](https://www.farnell.com/datasheets/3191329.pdf), Pololu ([motor](https://www.pololu.com/catalog/product/1117), [specs](https://pololu.com/product/77/specs)) |
 | Batteries | [Energizer 9 V](https://www-users.york.ac.uk/~mjf5/zergling/Datasheet/E522.pdf), [AA](https://data.energizer.com/pdfs/E91_Max_NA.pdf), [LiPo](https://www.mouser.com/datasheet/2/737/LiIon2000mAh37V-932768.pdf) |

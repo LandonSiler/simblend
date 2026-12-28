@@ -4,23 +4,85 @@
 A brain gets the seconds since the start and a way to read the volts on a pin, and answers with what
 each pin does: {pin: (how, share)}. how is 'IN' for one that only listens, 'UP' for one with its pull-up
 on and 'OUT' for one that drives, and share is the part of the time that it is high. Rules is the
-simple brain with one rule for each pin. One that runs real code can take its place.
+simple brain with one rule for each pin. Other add-ons bring brains that run code: API.md tells how.
 """
 import math
 
+import bpy
+
 MODES = (
-    ('INPUT', "Input", "Only listens. Takes next to no current"),
-    ('PULLUP', "Input, Pulled Up", "Listens, and rests at high through a weak resistor inside. For a button that leads to GND"),
-    ('HIGH', "On", "Gives the full volts of the board"),
-    ('LOW', "Off", "Connects to GND"),
-    ('BLINK', "Blink", "On and off, again and again"),
-    ('PWM', "PWM", "Fast pulses. The share of the time that it is on sets how bright or how fast"),
-    ('FADE', "Fade", "Swells up and down with PWM"),
-    ('RULE', "Follow a Rule", "On while another pin is above or below some volts"),
-    ('FOLLOW', "Follow a Pin", "PWM that grows with the volts on another pin, as with a knob or a sensor"),
+    ('INPUT', "Input", "High-impedance input. Draws almost no current"),
+    ('PULLUP', "Input, Pulled Up", "Input with the internal pull-up resistor, which holds it high. For a button to GND"),
+    ('HIGH', "On", "Drives the pin to the logic voltage of the board"),
+    ('LOW', "Off", "Drives the pin to GND"),
+    ('BLINK', "Blink", "Toggles at a fixed interval"),
+    ('PWM', "PWM", "Pulse-width modulation. The duty cycle sets brightness or speed"),
+    ('FADE', "Fade", "Ramps the duty cycle up and down"),
+    ('RULE', "Follow a Rule", "On while another pin is above or below a threshold voltage"),
+    ('FOLLOW', "Follow a Pin", "PWM proportional to the voltage on another pin, such as a potentiometer or a sensor"),
 )
 DRIVES = {'HIGH', 'LOW', 'BLINK', 'PWM', 'FADE', 'RULE', 'FOLLOW'}
 PULSES = {'PWM', 'FADE', 'FOLLOW'}
+
+
+def makers():
+    """{key: maker} of the add-ons that can run a board. They add themselves, in any order of loading."""
+    table = getattr(bpy.types.WindowManager, 'flow_brains', None)
+    if table is None:
+        table = bpy.types.WindowManager.flow_brains = {}
+    return table
+
+
+def maker_of(obj):
+    return makers().get(obj.flow_bench.brain) if obj.flow_bench.brain else None
+
+
+def key_of(obj):
+    """Changes whenever the program of a board does, so that live mode takes the new one."""
+    maker = maker_of(obj)
+    return (obj.flow_bench.brain, maker.key(obj)) if maker else None
+
+
+def make(obj, board):
+    """What runs a board now."""
+    maker = maker_of(obj)
+    if maker is None:
+        return Rules(obj.flow_bench.pins, board.logic)
+    try:
+        return maker.make(obj, board)
+    except Exception as err:       # code of another add-on must not stop the simulation
+        return Broken(f"its program can't start: {err}")
+
+
+def prepare(scene):
+    """Let programs get ready, for a run that can't wait and see."""
+    for obj in scene.objects:
+        if obj.type == 'MESH' and obj.flow_bench.brain:
+            maker = maker_of(obj)
+            if hasattr(maker, 'prepare'):
+                maker.prepare(obj)
+
+
+def restart(scene):
+    """Tell the add-ons that everything begins again."""
+    for obj in scene.objects:
+        if obj.type == 'MESH' and obj.flow_bench.brain:
+            maker = maker_of(obj)
+            if hasattr(maker, 'restart'):
+                maker.restart(obj)
+
+
+class Broken:
+    """A board that does nothing, and says why."""
+
+    def __init__(self, text):
+        self.text = text
+
+    def think(self, _clock, _read):
+        return {}
+
+    def findings(self):
+        return [(True, self.text)]
 
 
 class Rules:

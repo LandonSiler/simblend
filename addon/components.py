@@ -39,15 +39,23 @@ SENSORS = {
     'TEMPERATURE': Sensor("Temperature", 2.7, 5.5, 5e-5, "degrees", lambda x: 0.5 + 0.01 * (x - 32) / 1.8,
                           lambda x: (x + 40) / 297, "Like a TMP36: 0.5 V at 32 F and 0.01 V more for each degree C"),
     'LIGHT': Sensor("Light", 3.0, 5.5, 3e-4, "lux", lambda x: 3.0 * _daylight(x),
-                    lambda x: _daylight(x), "A light-dependent resistor on a small board. Brighter gives more volts"),
+                    lambda x: _daylight(x), "A photoresistor (LDR) module. Brighter light gives a higher voltage"),
     'DISTANCE': Sensor("Distance", 4.5, 5.5, 0.03, "inches",
                        lambda x: (27.86 / min(max(x * 2.54, 10.0), 80.0)) ** (1 / 1.15),
-                       lambda x: x / 31.5, "Like a Sharp GP2Y0A21: from 4 to 31 inches, closer gives more volts"),
+                       lambda x: x / 31.5, "Like a Sharp GP2Y0A21: 4 to 31 inches, a closer object gives a higher voltage"),
     'MOTION': Sensor("Motion", 4.5, 20.0, 6.5e-5, "motion", lambda x: 3.3 if x else 0.0,
-                     lambda x: float(x), "Like an HC-SR501: 3.3 V while something moves, otherwise 0 V"),
+                     lambda x: float(x), "Like an HC-SR501: 3.3 V on motion, otherwise 0 V"),
     'MOISTURE': Sensor("Soil Moisture", 3.3, 5.5, 5e-3, "moisture", lambda x: 2.8 - 1.6 * x / 100,
-                       lambda x: x / 100, "A capacitive probe. Wet soil gives fewer volts than dry soil"),
+                       lambda x: x / 100, "A capacitive probe. Wetter soil gives a lower voltage"),
+    # These watch the fluid. Their setting is the share of the range, and at 5 V they give 0.5 to 4.5 V
+    'LEVEL': Sensor("Water Level", 3.0, 5.5, 5e-3, "watch", lambda x: 0.5 + 4 * x, lambda x: x,
+                    "Fluid level of a tank. 0.5 V when empty and 4.5 V when full"),
+    'FLOW': Sensor("Water Flow", 3.0, 5.5, 0.01, "watch", lambda x: 0.5 + 4 * x, lambda x: x,
+                   "Flow rate in a pipe. 0.5 V at zero flow"),
+    'PRESSURE': Sensor("Water Pressure", 3.0, 5.5, 3e-3, "watch", lambda x: 0.5 + 4 * x, lambda x: x,
+                       "Pressure in a pipe or tank. 0.5 V at zero pressure"),
 }
+WATCHERS = {'LEVEL', 'FLOW', 'PRESSURE'}
 TRANSISTORS = {'NPN': ("NPN", 0.6), 'MOSFET': ("MOSFET", 30.0)}      # usual amps: 2N2222 and IRLZ44N
 PULL, DROP = 0.7, 0.3               # share of a relay's coil volts that closes and releases it
 
@@ -98,7 +106,7 @@ class Rating:
             self.text = f"Room for {short(most * 1e6)} uF at {short(s.rated_volts)} V"
         elif role == 'RESISTOR':
             self.watts = s.max_watts or RESISTOR_HEAT * shape.area * unit ** 2
-            self.text = f"Can shed about {short(self.watts)} W of heat"
+            self.text = f"Can dissipate about {short(self.watts)} W"
         elif role == 'SOLAR':
             size = widest(shape)
             self.most = SUN * PANEL * size * unit ** 2
@@ -125,15 +133,17 @@ class Rating:
         return wanted
 
 
-def signal(s):
-    """Volts that a sensor gives for what it reads now."""
+def signal(s, seen=0.0, supply=5.0):
+    """Volts that a sensor gives for what it reads now. seen: the share of its range that one in the fluid sees."""
     kind = SENSORS[s.sensor_type]
+    if s.sensor_type in WATCHERS:       # these follow their supply, so a 3.3 V board can read them too
+        return kind.volts(seen) * supply / 5
     return kind.volts(getattr(s, kind.key))
 
 
-def reading(s):
+def reading(s, seen=0.0):
     kind = SENSORS[s.sensor_type]
-    return min(max(kind.share(getattr(s, kind.key)), 0.0), 1.0)
+    return min(max(kind.share(seen if s.sensor_type in WATCHERS else getattr(s, kind.key)), 0.0), 1.0)
 
 
 def channel_ohms(volts):

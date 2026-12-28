@@ -12,12 +12,14 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from . import bench, build, display, fix, geometry, look, model, nodes, packs, scope, slow, sun, workspace
+from . import bench, brain, build, display, fix, geometry, look, model, nodes, packs, scope, slow, sun, workspace
 
 KEYS = {'ELECTRIC': "electric", 'FLUID': "fluid"}
 # Steps per frame, chemistry steps, steps per wave and settling waves of the oscilloscope
 ACCURACY = {'FAST': (1, 4, 80, 2), 'BALANCED': (2, 10, 160, 3), 'PRECISE': (8, 40, 320, 4)}
 IDLE, LATE = 0.012, 0.04    # seconds of work at a time, while paused and while a frame is late
+BAKED_POINT, BAKED_ROUTE = 40, 60      # bytes per frame in the file
+CHECK = 48                  # frames between two states that are kept
 SHARE = 0.25                # of the time that work ahead may take during playback
 ARRAYS = ('head', 'q', 'table', 'level', 'conc', 'life', 'state', 'energy', 'pins')
 # Settings that say how a part starts. A change starts that part again.
@@ -26,7 +28,8 @@ OURS = {'measured', 'tie_a', 'tie_b', 'panel_most', 'panel_watts'}         # wri
 HOLDING = ("TRANSFORM_OT_", "NODE_OT_", "FLOW_SIM_OT_", "VIEW3D_OT_")
 
 _run = None                 # the Run of the scene in use
-_state = dict(moved=True, busy=False, quiet=False, calm=0.0, at=0.0)
+_state = dict(moved=True, busy=False, quiet=False, calm=0.0, at=0.0,
+              loop=False, least=48)        # least: frames of the shortest timeline that is fitted; loop: treat every jump back as playback that loops, for tests
 
 
 # ---- noticing changes
@@ -100,7 +103,8 @@ class Setup:
             else:
                 own = {path.partition('.')[2] for path in skip if path.startswith("flow_part.")}
                 parts[owner.name] = (_group(owner.flow_part, own | OURS), _extra(owner, skip),
-                                     _group(owner.flow_bench) if owner.flow_bench.kind else None)
+                                     _group(owner.flow_bench) if owner.flow_bench.kind else None,
+                                     brain.key_of(owner) if owner.flow_bench.brain else None)
         self.starts = {}
         for obj in self.objs:
             pack = packs.pack_of(obj)
@@ -141,6 +145,17 @@ def _put_back(old):
             setattr(group, key, value)
 
 
+def _size(thing):
+    """About how many bytes something takes."""
+    if isinstance(thing, np.ndarray):
+        return thing.nbytes + 112
+    if isinstance(thing, dict):
+        return 64 + sum(100 + _size(v) for v in thing.values())
+    if isinstance(thing, (list, tuple)):
+        return 56 + sum(8 + _size(v) for v in thing)
+    return 32
+
+
 # ---- one run
 
 class Run:
@@ -163,6 +178,11 @@ class Run:
         self.held = {}              # attribute arrays of the looks
         self.places = self.told = self.slow = None
         self.first_notes, self.color_note = [], ""
+        self.past = 0               # frames of the rounds before this one, when playback loops
+        self.onward, self.said = {}, []     # where the pieces were at the end of the last round, and its warnings
+        self.saved = {}             # {frame: state} now and then, to get back to frames that were dropped
+        self.redo = None            # the frame from which all has to be worked out again
+        self.weight, self.full = 0.0, False     # bytes of a frame, and whether there is no room to work ahead
 
     # ---- making it ready
 
@@ -188,14 +208,16 @@ class Run:
         steps = ACCURACY[scene.flow_net.live_accuracy][:2]
         sim.begin(*steps)
         self.first_notes, sim.notes = sim.notes, []
+        self.said, self.lasting = [], False
         if before:
+            sim.past = self.past
             sim.adopt(before, fresh)
             self.edited = True
             self.cut(frame)
         else:
             self.edited = False
             self.cut(0)
-            self.base = frame
+            self.base, self.past, self.onward = frame, 0, {}
         self.setup, self.sim, self.error, self.stale = setup, sim, "", False
         self.legs()
         self.start = scene.flow_net.frame_start
@@ -212,7 +234,96 @@ class Run:
                 del rows[keep:]
         for rows in (self.states, self.notes, *self.rides.values()):
             del rows[keep:]
-        self.tops, self.version = {}, self.version + 1
+        self.saved = {f: state for f, state in self.saved.items() if f < frame}
+        self.tops, self.version, self.full = {}, self.version + 1, False
+
+    def _remember(self, f):
+        """Keep the newest state for good, if its turn has come."""
+        if f % CHECK == 0 or not self.saved:
+            self.saved[f] = self.states[-1]
+        if len(self.saved) > 400:       # on a very long run fewer of them do
+            self.saved = {f: state for k, (f, state) in enumerate(sorted(self.saved.items())) if k % 2 == 0}
+        if len(self.states) % 25 == 3 or not self.weight:
+            size = sum(rows[-1].nbytes for rec in self.records.values() for rows in rec.values() if rows)
+            size += sum(rows[-1].nbytes for rows in self.rides.values() if rows)
+            self.weight = size + _size(self.states[-1])
+
+    def used(self):
+        """Bytes that the frames take."""
+        return self.weight * (len(self.states) + len(self.saved))
+
+    def make_room(self, scene):
+        """Drop the oldest frames when all together take more than the user allows. Returns whether there is room for more."""
+        most = max(int(scene.flow_net.memory * 1e6 / max(self.weight, 1.0)), 20)
+        if len(self.states) < most:
+            self.full = False
+            return True
+        behind = min(self.last - self.base - 2, len(self.states) - 2)
+        if behind < max(most // 10, 1):         # what is still to be shown fills it all, so wait for the playhead
+            self.full = len(self.states) >= most + most // 10
+            return not self.full
+        drop = min(behind, max(most // 4, len(self.states) - most))
+        self.said, self.lasting = self.warnings(), True
+        for rec in self.records.values():
+            for rows in rec.values():
+                del rows[:drop]
+        for rows in (self.states, self.notes, *self.rides.values()):
+            del rows[:drop]
+        self.base += drop
+        self.probe, self.full = None, False
+        self.version += 1
+        return True
+
+    def back_to(self, frame):
+        """Work out a frame again that was dropped, from the closest state before it. Returns whether that is possible."""
+        near = max((f for f in self.saved if f <= frame), default=None)
+        if near is None or self.sim is None:
+            return False
+        state, tops, saved = self.saved[near], self.tops, self.saved
+        self.cut(0)
+        self.base, self.tops, self.saved = near, tops, {f: s for f, s in saved.items() if f <= near}
+        self.onward = {}
+        self.sim.adopt(state)
+        self.sim.past = self.past
+        self.compute(frame - near + 1)
+        return True
+
+    def wrap(self, frame):
+        """Playback is back at a frame, but the simulation goes on from the last one that was seen."""
+        seen = self.last + 1 - self.base        # what was worked out beyond that happens again
+        if 0 <= seen < len(self.states):
+            state = self.states[seen]
+        else:
+            seen, state = len(self.states), self.sim.state()
+        self.said, self.lasting = self.warnings(), False
+        for d, rides in self.rides.items():
+            if 0 < seen <= len(rides) and d in self.routes:
+                self.onward[d] = rides[seen - 1] + self.routes[d].follow(
+                    self.records[d]['q'][seen - 1][None], self.tops.get((d, 'push'), 0.0))[1][0]
+        self.past += self.base + seen - frame
+        tops = self.tops
+        self.cut(0)
+        self.base, self.edited, self.tops = frame, True, tops       # the same colors mean the same as before
+        self.sim.adopt(state)
+        self.sim.past = self.past
+
+    def programs(self):
+        """The brains that run a program."""
+        parts = self.sim.parts['ELECTRIC'].values() if self.sim else ()
+        return [p.brain for p in parts if p.role == 'MCU' and getattr(p.brain, 'timed', False)]
+
+    def over(self):
+        """Number of frames after which all programs have ended, with a moment to see how, or None."""
+        ends = [getattr(brain, 'over', None) for brain in self.programs()]
+        if not ends or None in ends:
+            return None
+        fps = self.sim.scene.render.fps / self.sim.scene.render.fps_base
+        return max(math.ceil(max(ends) / self.sim.step_seconds) - self.past + round(fps), _state['least'])
+
+    def seconds(self, frame=None):
+        """Simulated seconds since the start, at a frame of this round."""
+        frame = self.last if frame is None else frame
+        return (self.past + frame) * self.sim.step_seconds if self.sim else 0.0
 
     def legs(self):
         """[(part name, leg)] on the breadboard, in the order of the records."""
@@ -234,6 +345,7 @@ class Run:
             self.notes.append(sim.notes)
             sim.notes, sim.minds = [], None
             self._keep()
+            self._remember(f)
             if time.perf_counter() > end:
                 break
 
@@ -276,7 +388,8 @@ class Run:
             rides = self.rides.setdefault(d, [])
             if not rides or len(rides[-1]) != len(routes.paths):
                 rides[:] = [np.zeros(len(routes.paths))] * i
-            before = i and rides[i - 1] + routes.follow(self.records[d]['q'][i - 1][None], top)[1][0]
+            first = self.onward.get(d, 0)
+            before = (first if np.shape(first) == (len(routes.paths),) else 0) if not i else rides[i - 1] + routes.follow(self.records[d]['q'][i - 1][None], top)[1][0]
             rides.append(np.zeros(len(routes.paths)) + before)
             key = d, display.color_of(self.sim.net, d), self.sim.net.color_chemical
             if key in self.tops:
@@ -420,6 +533,17 @@ class Run:
     def span(self):
         return self.start + self.base, len(self.states)
 
+    def board(self, name, frame):
+        """(what the pins of a board do, its brain, seconds since the start) at a frame."""
+        i = frame - self.start - self.base
+        part = self.sim.parts['ELECTRIC'].get(name) if self.sim else None
+        if part is None or not hasattr(part, 'brain') or not 0 <= i < len(self.states):
+            return {}, None, 0.0
+        # A state holds what was true just before its frame
+        later = self.states[i + 1]['parts'].get(('ELECTRIC', name)) if i + 1 < len(self.states) else None
+        now = later[1].get('now', {}) if later else part.now
+        return now, part.brain, (self.past + i + self.base + 1) * self.sim.step_seconds
+
     def tables(self, d):
         """(table, mixture, life) of all frames so far."""
         if self.cache.get(d, (None,))[0] != self.version:
@@ -446,7 +570,12 @@ class Run:
                 out.append(f"{self.sim.unsettled} steps did not fully settle, so treat those numbers "
                            "with care")
             out.append(self.color_note)
-        return [text for text in dict.fromkeys(out) if text]
+        out = [text for text in dict.fromkeys(out) if text]
+        # What the last round found counts until this one has been as far
+        if self.said and (self.lasting or self.ready() < last_frame(bpy.data.scenes[self.scene_name]) - self.start):
+            known = {_worded(text) for text in out}
+            out += [text for text in self.said if _worded(text) not in known]
+        return out
 
     # ---- the oscilloscope
 
@@ -489,6 +618,32 @@ class Run:
 
 
 # ---- keeping it going
+
+def _worded(text):
+    """A warning without its numbers, which are a little different every time."""
+    return "".join(c for c in text if not c.isdigit() and c not in ".,-")
+
+
+def seconds(scene):
+    """Simulated seconds since the start, at the playhead."""
+    return _run.seconds() if _run and _run.scene_name == scene.name else 0.0
+
+
+def past(scene):
+    """Frames of the earlier rounds of playback."""
+    return _run.past if _run and _run.scene_name == scene.name else 0
+
+
+def last_frame(scene):
+    return scene.frame_preview_end if scene.use_preview_range else scene.frame_end
+
+
+def board(scene, name):
+    """(what the pins of a board do, its brain, seconds since the start) at the playhead."""
+    if _run is None or _run.scene_name != scene.name:
+        return {}, None, 0.0
+    return _run.board(name, scene.frame_current)
+
 
 def wanted(scene):
     return scene is not None and scene.flow_net.live
@@ -581,8 +736,10 @@ def refresh(scene, create=True):
             places = None
         if places == run.places:
             return False
-    first = run.setup is None
-    run.rebuild(scene, _spot(scene), setup, create)
+    first, spot = run.setup is None, _spot(scene)
+    if run.redo is not None:        # an input counts from its own moment, also when the playhead has moved on since
+        spot, run.redo = max(min(spot, run.redo), run.base), None
+    run.rebuild(scene, spot, setup, create)
     _state['moved'] = False
     depsgraph = bpy.context.evaluated_depsgraph_get()
     try:
@@ -634,12 +791,14 @@ def show_colors(screen):
 def _follow(scene, seconds):
     """Show the current frame, working out what is missing."""
     run, f = _run, _spot(scene)
-    end = scene.frame_preview_end if scene.use_preview_range else scene.frame_end
-    if scene.flow_net.live_loop and f < run.last == end - scene.flow_net.frame_start and _playing():
-        state = run.sim.state()         # go on from where it is
-        run.cut(0)
-        run.base, run.edited = f, True
-        run.sim.adopt(state)
+    end = last_frame(scene) - scene.flow_net.frame_start
+    begin = (scene.frame_preview_start if scene.use_preview_range else scene.frame_start) - scene.flow_net.frame_start
+    # Playback may leave out frames, so it need not have been at the very last one
+    looped = f < run.last and run.last > end - 0.2 * (end - begin) and f < begin + 0.2 * (end - begin)
+    if scene.flow_net.run_length == 'ENDLESS' and looped and run.sim and run.states and (_playing() or _state['loop']):
+        run.wrap(f)
+    elif 0 < f < run.base and run.back_to(f):
+        pass
     elif f < run.base or f == 0 and run.last and run.edited:
         _restart(scene)
     run.last = f
@@ -647,6 +806,7 @@ def _follow(scene, seconds):
         return
     if f >= run.ready():
         run.compute(f - run.ready() + 1, seconds)
+        run.make_room(scene)
     if scene.flow_net.slow and seconds is None:
         _slow(scene, None)
     _show(scene)
@@ -656,7 +816,7 @@ def _restart(scene):
     """Start over from the first frame, with the settings as they are now."""
     run = _run
     run.cut(0)
-    run.base = 0
+    run.base = run.past = 0
     run.rebuild(scene, 0, Setup(scene), False)
 
 
@@ -679,7 +839,7 @@ def _tick():
         set_live(net, False)
         return 0.25
     objs = model.parts_in(scene)
-    if len(objs) < 2 and _run is None or bpy.context.mode != 'OBJECT':
+    if len(objs) < 2 and _run is None and not any(o.flow_bench.kind == 'CONTROLLER' for o in objs) or bpy.context.mode != 'OBJECT':
         return 0.25
     if _held() and (_run is None or not _run.points or _missing(net)):
         return 0.1      # making objects now could upset what the user is doing
@@ -694,10 +854,12 @@ def _tick():
             return 0.1
         _follow(scene, spare)
         more = False
-        end = scene.frame_end - net.frame_start + 1
-        if run.ready() < end and not run.setup.driven:
+        end = _goal(scene, run)
+        if run.ready() < end and not run.setup.driven and run.make_room(scene):
             run.compute(end - run.ready(), spare)
             more = run.ready() < end
+            if net.run_length == 'FIT':
+                _fit(scene, run, end)
             if not more and not playing:
                 _show(scene, True)     # with the final range of colours
                 nodes.redraw()
@@ -719,6 +881,29 @@ def _tick():
         return 0.02 if playing else 0.0 if more or closer else 0.1 if calm else 0.05
     finally:
         _state['busy'] = False
+
+
+def _goal(scene, run):
+    """How many frames are worth working out ahead."""
+    net = scene.flow_net
+    if net.run_length != 'FIT' or not run.programs():
+        return last_frame(scene) - net.frame_start + 1
+    over = run.over()
+    most = math.ceil(net.fit_most * scene.render.fps / scene.render.fps_base)
+    return min(most, over) if over else most
+
+
+def _fit(scene, run, end):
+    """Make the timeline as long as the programs run. While they are worked out ahead it grows along."""
+    if not run.programs():
+        return
+    last = scene.flow_net.frame_start + (end if run.ready() >= end or run.full else max(run.ready(), _state['least'])) - 1
+    if run.ready() < end and last <= scene.frame_end:
+        return
+    if scene.frame_end != last:
+        scene.frame_end = last
+        if scene.use_preview_range:
+            scene.use_preview_range = False
 
 
 def _missing(net):
@@ -747,8 +932,65 @@ def progress(scene):
     """What the panel says about the run."""
     if _run is None or _run.sim is None:
         return ""
-    ready, end = _run.ready(), scene.frame_end - scene.flow_net.frame_start + 1
+    ready, end = _run.ready(), last_frame(scene) - scene.flow_net.frame_start + 1
+    use = f"{_run.used() / 1e6:.0f} of {scene.flow_net.memory} MB"
+    if _run.last or _run.past:
+        return f"Has run for {clock(_run.seconds())}, {use}"
     return f"Ready to play up to frame {_run.start + ready - 1}" if ready < end else "Ready to play"
+
+
+def baked_size(scene):
+    """About how many bytes a result of Calculate adds to the file, or 0 while nobody knows."""
+    if _run is None or _run.scene_name != scene.name or not _run.points:
+        return 0
+    points = sum(len(p.place) for p in _run.points.values())
+    routes = sum(len(r.paths) for r in _run.routes.values())
+    return scene.flow_net.frames * (BAKED_POINT * points + BAKED_ROUTE * routes)
+
+
+def clock(seconds):
+    """Such as 1:05, 2:03:10 or 4 d 02:10."""
+    s = int(seconds + 1e-6)
+    if s >= 86400:
+        return f"{s // 86400} d {s % 86400 // 3600:02}:{s % 3600 // 60:02}"
+    return f"{s // 3600}:{s % 3600 // 60:02}:{s % 60:02}" if s >= 3600 else f"{s // 60}:{s % 60:02}"
+
+
+def press(context, obj, key):
+    """Turn a setting of a part on or off. During a run that will be played again it becomes keyframes."""
+    scene, net, part = context.scene, context.scene.flow_net, obj.flow_part
+    path, frame = f"flow_part.{key}", scene.frame_current
+    keyed = any(p == path for p, _curve in _curves(obj)[0])
+    if keyed or net.live and net.record_inputs and net.run_length != 'ENDLESS' and _playing():
+        if not keyed and frame > net.frame_start:
+            obj.keyframe_insert(path, frame=net.frame_start)
+        setattr(part, key, not getattr(part, key))
+        obj.keyframe_insert(path, frame=frame)
+        redo(scene, frame - net.frame_start)
+    else:
+        setattr(part, key, not getattr(part, key))
+
+
+def redo(scene, frame=None):
+    """What a program or a part gets has changed from a frame on, or from the one that shows now."""
+    if _run and _run.scene_name == scene.name and _run.sim:
+        frame = _run.last if frame is None else frame
+        _run.redo = frame if _run.redo is None else min(frame, _run.redo)
+
+
+def restart(scene):
+    """Everything starts from zero: levels, charges and programs. The playhead goes to the start."""
+    if _run is None or _run.scene_name != scene.name:
+        return
+    brain.restart(scene)
+    _state['busy'] = True           # so that the jump does not count as a loop
+    try:
+        scene.frame_set(scene.frame_preview_start if scene.use_preview_range else scene.frame_start)
+    finally:
+        _state['busy'] = False
+    _restart(scene)
+    _run.last = 0
+    _follow(scene, LATE)
 
 
 def set_live(net, on):

@@ -1,0 +1,156 @@
+# The API of Flow Network
+
+Other add-ons, scripts and AI helpers use this to build, run and check circuits and fluid networks. It works on the same scene that
+you see: what a script builds shows up in the Breadboard, the Network and the 3D view, because all three show one simulation.
+
+```python
+import bpy
+api = bpy.types.WindowManager.flow_api      # there while Flow Network is turned on
+```
+
+Everything goes in and out as plain values that fit into JSON. An add-on needs no import, and should use
+`getattr(bpy.types.WindowManager, 'flow_api', None)` when it starts, because Flow Network may be off.
+`api.VERSION` is 1. It goes up only when something that worked before stops working.
+
+## A first circuit
+
+```python
+led = {
+  "breadboard": [
+    {"kind": "UNO", "name": "Uno", "pins": {"13": {"mode": "BLINK", "seconds": 1}}},
+    {"kind": "RESISTOR", "name": "R1", "settings": {"resistance": 220}},
+    {"kind": "LED", "name": "L1"}
+  ],
+  "connections": [["Uno.13", "R1.1"], ["R1.2", "L1.+"], ["L1.-", "Uno.GND"]]
+}
+print(api.validate(led))        # [] means that it can be built
+api.build(led)                  # places the parts, the breadboard and the jumper wires
+result = api.simulate(3, series=["L1"], points=6)
+print(result['parts']['L1']['amps']['max'])     # 0.0125
+print(api.examine())            # the circuit check: [] means that nothing is wrong
+```
+
+The Sim page of the sidebar has **Save as JSON** and **Load JSON**, for the same without a script.
+
+## Functions
+
+| Function | What it does |
+|---|---|
+| `describe(only=None)` | All parts, boards, settings and limits. `'index'` gives one line for each. Or `'network'`, `'breadboard'`, `'boards'`, `'settings'`, `'pin_rules'`, `'programs'`, or the name of a part such as `'LED'` |
+| `validate(spec, clear=False)` | List of what is wrong with a description, with the place of each problem. Changes nothing |
+| `build(spec, clear=False)` | Builds it, and returns `{name: object}`. With `clear` it takes the place of everything there |
+| `read(layout=True)` | The scene as a description that `build` takes. Without layout it leaves out places and jumper wires |
+| `change(name, settings=…, pins=…, program=…, usb=…)` | Changes one part |
+| `remove(names)` | Deletes parts, and jumper wires that then lead nowhere |
+| `connect(a, b)`, `disconnect(a, b)` | Join or part two ends |
+| `simulate(seconds=10, series=(), points=50)` | Runs the scene in memory, apart from the timeline |
+| `examine(seconds=None, fixes=True)` | The circuit check. Its fixes were tried on a copy first |
+| `repair(number)` | Carries out a fix that `examine` offered |
+
+All of them take a `scene`, and those that change something take `undo=False` to leave out the undo step.
+
+**All or nothing:** when a description has a mistake, `build` changes nothing and raises `api.SpecError`. Its `problems` list names
+every mistake at once, such as:
+
+    breadboard[0].kind: 'LEDD' is not known. Did you mean LED?
+    connections[0][0]: Uno has no leg '77'. It has SCL, SDA, AREF, GND, 13, 12, …
+
+Use these functions on Blender's main thread. From another thread, pass the work on with `bpy.app.timers`.
+
+## The JSON format
+
+```json
+{
+  "format": "flow_network", "version": 1,
+  "about": "Any note",
+  "settings": {"time_scale": 5},
+  "parts": [
+    {"name": "Low", "type": "TANK", "size": [1, 1, 0.8], "location": [0, 0, 0.4], "settings": {"fill": 90}},
+    {"name": "Pump", "type": "PUMP", "size": 0.4, "location": [1.5, 0, 0.2], "settings": {"volts": 12}},
+    {"name": "High", "type": "TANK", "size": [0.5, 0.5, 0.5], "location": [3, 0, 1.5], "settings": {"fill": 10}},
+    {"name": "Bat", "type": "BATTERY", "settings": {"volts": 12, "technology": "LFP"}},
+    {"name": "Relay", "type": "RELAY", "settings": {"coil_volts": 5, "coil_watts": 0.1}}
+  ],
+  "breadboard": [
+    {"name": "Uno", "kind": "UNO", "pins": {"7": {"mode": "RULE", "source": "A0", "when": "BELOW", "volts": 2.9}}},
+    {"name": "Lvl", "kind": "LEVEL", "watch": "High"}
+  ],
+  "connections": [
+    ["Low", "Pump.IN"], ["Pump.OUT", "High"], ["Bat", "Relay.IN"], ["Relay.OUT", "Pump.POWER"], ["Uno.7", "Relay.COIL"],
+    ["Uno.5V", "Lvl.+"], ["Uno.GND", "Lvl.-"], ["Uno.A0", "Lvl.Out"]
+  ]
+}
+```
+
+This one keeps a tank full: the board reads the level sensor and switches the pump through a relay.
+
+- **`parts`** are those of the Network, each with a `type`. All but the type is optional. `location` is in meters, `rotation` in
+  degrees, and `size` is three lengths in meters or one factor. `model` picks one of the simple models. Tanks and supplies take
+  `contents`, in grams per litre: `{"NaCl": 5}`. Cables and pipes have `points` and a `radius` instead of a place.
+- **`breadboard`** lists what stands on the bench, each with a `kind`. Boards have a short form: `"UNO"` for a controller with that board.
+  `at` counts steps of 2.54 mm. Leave it out and the add-on finds a place, adds a breadboard and lays the wires.
+  Boards take `pins` (rules), `program` and `usb`. The liquid sensors take `watch`, the tank or pipe that they measure.
+- **`connections`** join two ends. An end is `"name.leg"` on the breadboard and `"name.SIDE"` in the network, with the sides `IN`,
+  `OUT`, `COIL`, `BASE`, `GATE` and `POWER`. The name alone is enough where there is one way to connect. A breadboard leg can go straight to a part
+  of the network. Two network parts that need a cable or pipe between them get one.
+- **`settings`** at the top belong to the whole network.
+
+`describe` tells the names, limits and defaults of everything. It is made from the add-on itself, so it is always up to date.
+
+## What simulate returns
+
+    {"seconds": 3.0, "step": 0.0208,
+     "parts": {"L1": {"amps": {"min": 0.0, "max": 0.0125, "last": 0.0}, "volts": {…}, "watts": {…}}, …},
+     "pins": {"Uno": {"13": {"volts": {…}, "amps_out": 0.0}, …}},
+     "findings": ["…"],
+     "series": {"seconds": [0, 0.58, …], "L1": {"amps": [0.0125, 0, …], …}}}
+
+`seconds` counts simulated time. One run takes at most 20,000 steps, so a long run takes longer steps.
+
+## Add-ons that run a board
+
+Flow Controller, which runs Arduino and MicroPython programs, uses only what is described here. Another add-on can do the same for
+another language. It adds a **maker** under a key of its own, in any order of loading:
+
+```python
+table = getattr(bpy.types.WindowManager, 'flow_brains', None)
+if table is None:
+    table = bpy.types.WindowManager.flow_brains = {}
+table['MY_KEY'] = Maker()           # and table.pop('MY_KEY', None) when it is turned off
+```
+
+A board uses it once `obj.flow_bench.brain` is `'MY_KEY'`.
+
+| A maker has | For |
+|---|---|
+| `label`, `text` | Its name and a short line about it |
+| `key(obj)` | A value that changes whenever the program does, so that Live takes the new one |
+| `make(obj, board)` | Returns the brain that runs the board. `board` has `logic` (volts) and `pins` |
+| `languages` | Optional: the names that `"program": {"language": …, "code": …}` can use |
+| `problems(row, board)`, `write(obj, row)`, `read(obj)` | With languages: check, store and return such a program |
+| `prepare(obj)` | Optional: wait until the program is ready, before a Calculate or `simulate` |
+| `ready(obj)`, `allowed(obj)`, `permit(obj)` | Optional: whether it is ready, whether the user allowed it, and the user allowing it now |
+| `restart(obj)` | Optional: everything begins again |
+| `open(context, obj)`, `draw(layout, context, obj)` | What the Program button does, and the settings in the sidebar |
+| `panel(pen, box, ui, scene, obj, pick)`, `click(context, obj, what)`, `scroll(obj, move, spot, ui)` | Its panel in the Breadboard, drawn with the add-on's own pen |
+
+| A brain has | For |
+|---|---|
+| `think(clock, read)` | Called at every step. `clock` is in seconds, `read('A0')` gives the volts of a pin. Returns `{label: (how, share)}` for the pins it uses. `how` is `'IN'`, `'UP'` (pull-up) or `'OUT'`, and `share` is 0 to 1 of the time on |
+| `findings()` | List of `(serious, text)` for the circuit check |
+| `off(clock)` | Optional: the board lost its power |
+| `state()`, `adopt(state)` | Optional: what it needs to go on from an earlier frame. Without them a brain must not remember anything between steps |
+
+The smallest brain that does something:
+
+```python
+class Thermostat:
+    def think(self, clock, read):
+        volts = read('A0')
+        return {'A0': ('IN', 0.0), '8': ('OUT', float(volts > 0.75))}
+
+    def findings(self):
+        return []
+```
+
+A program can come with a file from someone else. **Do not run code from a .blend file before the user has said yes**, as Flow Controller does.

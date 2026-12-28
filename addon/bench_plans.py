@@ -126,12 +126,56 @@ def fade(scene, x, y):
     return plan
 
 
+def keeper(scene, x, y):
+    """The board fills a tank of the Network and stops by itself."""
+    import bpy
+    import math
+    from . import examples
+    plan = empty(scene, x, y)
+    plan.power()
+    base, cursor = bench_make.root(scene), scene.cursor.location.copy()
+    c, step = bpy.context, bench.STEP
+    scene.cursor.location = base.matrix_world.translation + base.matrix_world.to_3x3() @ cursor.__class__((x * step, (y + 18) * step + 1.9, 0))
+    try:
+        low = examples.box(c, "Low Tank", 'TANK', (0, 0, 0.4), (1, 1, 0.8), fill=90)
+        suction = examples.tube(c, "Suction Pipe", 'PIPE', [(0.48, 0, 0.2), (1.085, 0, 0.2)], 0.035)
+        pump = examples.model(c, "Pump", 'PUMP', (1.25, 0, 0.2), (0.36, 0.3, 0.32), psi=12, max_gpm=30, volts=12, powered=True)
+        riser = examples.tube(c, "Riser Pipe", 'PIPE', [(1.415, 0, 0.2), (2.1, 0, 0.2), (2.1, 0, 1.68), (2.78, 0, 1.68)], 0.035)
+        high = examples.box(c, "High Tank", 'TANK', (3, 0, 1.5), (0.5, 0.5, 0.5), fill=10)
+        down = examples.tube(c, "Down Pipe", 'PIPE', [(3, 0, 1.27), (3, 0, 0.906)], 0.03)
+        valve = examples.model(c, "Valve", 'VALVE', (3, 0, 0.8), (0.25, 0.15, 0.25), (0, math.pi / 2, 0), opened=0)
+        outlet = examples.tube(c, "Outlet Pipe", 'PIPE', [(3, 0, 0.694), (3, 0, 0.396)], 0.03)
+        drain = examples.model(c, "Drain", 'DRAIN', (3, 0, 0.32), (0.19, 0.18, 0.18), (0, math.pi / 2, 0), opening=40)
+        battery = examples.model(c, "Pump Battery", 'BATTERY', (0.0, -1.0, 0.18), (0.36, 0.28, 0.28), volts=12, technology='LFP', fill=90)
+        relay = examples.model(c, "Pump Relay", 'RELAY', (0.75, -1.0, 0.18), (0.26, 0.2, 0.2), coil_volts=5, coil_watts=0.1, rating=30)
+        feed = examples.tube(c, "Battery Cable", 'CABLE', [(0.17, -1.0, 0.18), (0.63, -1.0, 0.18)], 0.022, diameter=4)
+        out = examples.tube(c, "Pump Cable", 'CABLE', [(0.87, -1.0, 0.18), (1.25, -1.0, 0.18), (1.25, -0.14, 0.18)], 0.022, diameter=4)
+    finally:
+        scene.cursor.location = cursor
+    plan.made += [low, suction, pump, riser, high, down, valve, outlet, drain, battery, relay, feed, out]
+    for one, end, two, other in ((feed, 'AUTO', battery, 'AUTO'), (feed, 'AUTO', relay, 'IN'), (out, 'AUTO', relay, 'OUT'), (out, 'AUTO', pump, 'AUTO')):
+        link = one.flow_part.links.add()
+        link.target, link.end, link.target_end = two, end, other
+    lead = plan.add('TERMINAL', 10, 14, tint='ORANGE', name="To Pump Relay")
+    lead.flow_bench.out = relay
+    plan.wire('7', (10, 13), 'ORANGE')
+    plan.add('LEVEL', 20, 4, watch=high)
+    plan.wire((20, 3), (20, 1), 'RED')
+    plan.wire('A0', (21, 3), 'YELLOW')
+    plan.wire((22, 3), (22, 0), 'BLACK')
+    plan.rule('7', 'RULE', source='A0', when='BELOW', volts=2.9)
+    if not scene.flow_net.is_property_set("time_scale"):
+        scene.flow_net.time_scale = 5
+    return plan
+
+
 PLANS = {
     'BLINK': ("Blinking Light", "An Uno turns an LED on and off", blink),
     'BUTTON': ("Button and Light", "Press the button to light the LED", button),
-    'DIMMER': ("Knob Dims a Light", "PWM follows the knob", dimmer),
+    'DIMMER': ("LED Dimmer", "PWM follows a potentiometer", dimmer),
     'NIGHT': ("Night Light", "An LED that turns on in the dark", night),
-    'MOTOR': ("Motor with a MOSFET", "Batteries feed the motor, a pin only steers it", motor),
+    'MOTOR': ("Motor with a MOSFET", "Batteries power the motor, a pin controls it", motor),
+    'KEEPER': ("Tank Keeper, with 3D Parts", "The Uno fills a tank with a pump and stops at 60%", keeper),
     'FADE': ("Fading Light, ESP32", "A small board on the breadboard itself", fade),
 }
 

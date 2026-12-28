@@ -20,7 +20,7 @@ E6 = (1.0, 1.5, 2.2, 3.3, 4.7, 6.8, 10.0)       # the steps that capacitors and 
 RATINGS = (6.3, 10, 16, 25, 35, 50, 63, 100, 160, 200, 250, 400, 450, 630, 1000, 1600, 2500)
 METHODS = (
     ('RC', "PWM + Resistor", "A PWM switch, a resistor and a capacitor. The On Time sets the voltage"),
-    ('LC', "PWM + Coil", "A PWM switch, a coil and a capacitor, as in real step-down converters. Wastes little"),
+    ('LC', "PWM + LC Filter", "A PWM switch with an inductor and a capacitor, as in a real buck converter. High efficiency"),
     ('R', "Resistor", "One resistor. Simple, but right for one current only"))
 
 
@@ -89,7 +89,7 @@ def report(method, source, target, amps, khz, ripple):
     if 'resistor' in plan:
         out.append((f"Resistor, {short(plan['resistor']['resistance'])} ohm", 'DOT'))
     if 'coil' in plan:
-        out.append((f"Coil, {short(plan['coil']['millihenries'])} mH", 'DOT'))
+        out.append((f"Inductor, {short(plan['coil']['millihenries'])} mH", 'DOT'))
     if 'capacitor' in plan:
         out.append((f"Capacitor, {short(plan['capacitor']['microfarads'])} uF, "
                     f"{short(plan['capacitor']['rated_volts'])} V", 'DOT'))
@@ -103,7 +103,7 @@ def report(method, source, target, amps, khz, ripple):
         if share <= 80:
             try:
                 other = design('LC', source, target, amps, khz, ripple)
-                out.append((f"PWM + Coil would waste about {short(other['waste'])} W instead", 'INFO'))
+                out.append((f"PWM + LC Filter would waste about {short(other['waste'])} W instead", 'INFO'))
             except ValueError:
                 pass
     else:
@@ -238,7 +238,7 @@ def build(context, node, plan, volts, amps, add_load):
             last = wire('lead', "Step Down Cable", last)
         steps = [(key, name, role, plan[key]) for key, name, role in (
             ('pwm', "PWM Switch", 'PWM'), ('resistor', "Step Down Resistor", 'RESISTOR'),
-            ('coil', "Filter Coil", 'INDUCTOR')) if key in plan]
+            ('coil', "Filter Inductor", 'INDUCTOR')) if key in plan]
         for k, (key, name, role, settings) in enumerate(steps):
             larger = 1.0
             if role == 'RESISTOR':      # large enough to get rid of its heat, with room to spare
@@ -396,8 +396,8 @@ class FLOW_OT_step_down(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     part: StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
-    source: FloatProperty(name="Volts Coming In", min=0.01, options={'SKIP_SAVE'})
-    target: FloatProperty(name="Volts Wanted", min=0.01, options={'SKIP_SAVE'}, update=_retarget)
+    source: FloatProperty(name="Input Voltage (V)", min=0.01, options={'SKIP_SAVE'})
+    target: FloatProperty(name="Output Voltage (V)", min=0.01, options={'SKIP_SAVE'}, update=_retarget)
     amps: FloatProperty(name="Load (A)", min=0.0001, precision=3, options={'SKIP_SAVE'},
                         description="What the load draws at the wanted voltage. The parts depend on it")
     guess: FloatProperty(options={'HIDDEN', 'SKIP_SAVE'})

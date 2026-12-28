@@ -110,6 +110,29 @@ class Network:
                                        self.density, self.viscosity)
         return h
 
+    def facing(self, head, q, skip=()):
+        """How much the potential of each node gives way for each unit of flow that is drawn there, around a solution.
+
+        This is the Thevenin resistance. skip: branches that only hold back for a moment, such as capacitors.
+        Nodes that alternate get nan, and nodes that nothing holds get inf."""
+        n, out = len(self.fixed), np.zeros(len(self.fixed))
+        d = np.abs(q) * 1e-4 + 1e-7
+        h = self._drop(q)
+        d = np.where(self.gain * head[self.i] - head[self.j] >= h, d, -d)
+        w = 1 / np.maximum((self._drop(q + d) - h) / d, FLOOR[self.domain])
+        w[list(skip)] = 0.0
+        free = np.array([k for k, f in enumerate(self.fixed) if f is None], int)
+        mat = np.zeros((n, n))
+        for at, to, value in ((self.i, self.i, w * self.gain ** 2), (self.j, self.j, w), (self.i, self.j, -w * self.gain), (self.j, self.i, -w * self.gain)):
+            np.add.at(mat, (at, to), value)
+        if len(free):
+            mat = mat[np.ix_(free, free)]
+            mat[np.arange(len(free)), np.arange(len(free))] += 1e-9
+            out[free] = np.diag(np.linalg.inv(mat))
+        out[out > 1e7] = np.inf
+        out[sorted(self.alternating)] = np.nan
+        return out
+
     def _drop(self, q):
         wall = WALL[self.domain]
         return (self.friction(q) + self.offset

@@ -150,8 +150,8 @@ class Slow:
         flow = display._scaled(abs(amps), "A")
         if role == 'INDUCTOR':
             return [f"{display._num(volts)} V across", f"{flow} flows on"]
-        doing = "Rests" if abs(amps) < 0.01 * most else \
-            f"Fills with {flow}" if amps * (volts or 1) > 0 else f"Gives back {flow}"
+        doing = "Idle" if abs(amps) < 0.01 * most else \
+            f"Charges with {flow}" if amps * (volts or 1) > 0 else f"Discharges with {flow}"
         return [f"{volts:.4g} V across", doing, f"from {low:.4g} to {high:.4g} V"]
 
 

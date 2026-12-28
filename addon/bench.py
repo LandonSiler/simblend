@@ -33,56 +33,64 @@ def _two(a="In", b="Out", back=False):
 # legs of parts with a reach go wherever their two ends are put, the others keep their places
 KINDS = {
     'WIRE': Kind("Jumper Wire", 'CABLE', 'WIRES', _two("Start", "End"), 5, dict(ohms=0.02, unrealistic=True, rating=WIRE_AMPS),
-                 "Joins two holes"),
+                 "Connects two points of the breadboard"),
+    'TERMINAL': Kind("Wire to 3D Part", 'CABLE', 'WIRES', (Leg(0, 0, IN, "1"),), 0, dict(ohms=0.02, unrealistic=True, rating=WIRE_AMPS),
+                     "Connects a strip of the breadboard to a part in the Network, such as a pump or a relay"),
     'RESISTOR': Kind("Resistor", 'RESISTOR', 'BASIC', _two("Leg", "Leg"), 4, dict(resistance=220.0, max_watts=0.25),
                      "Limits the current. 220 ohm suits an LED at 5 V"),
     'CAPACITOR': Kind("Capacitor", 'CAPACITOR', 'BASIC', _two("+", "-"), 2,
-                      dict(microfarads=100.0, rated_volts=25.0, unrealistic=True), "Smooths the voltage"),
-    'INDUCTOR': Kind("Coil", 'INDUCTOR', 'BASIC', _two("Leg", "Leg"), 4, dict(millihenries=1.0, coil_ohms=1.0, rating=0.5),
-                     "Keeps the current steady"),
-    'DIODE': Kind("Diode", 'DIODE', 'BASIC', _two("Anode", "Cathode"), 4, dict(rating=1.0), "Lets current through one way only"),
-    'FUSE': Kind("Fuse", 'FUSE', 'BASIC', _two("Leg", "Leg"), 5, dict(fuse_amps=0.5), "Melts when too much current flows"),
-    'POT': Kind("Knob (10k)", 'POTENTIOMETER', 'BASIC', (Leg(0, 0, IN, "+"), Leg(2, 0, OUT, "Out"), Leg(4, 0, BACK, "-")), 0,
-                dict(resistance=10000.0), "Turn it to set the volts on its middle leg"),
+                      dict(microfarads=100.0, rated_volts=25.0, unrealistic=True), "Stores charge and smooths the voltage"),
+    'INDUCTOR': Kind("Inductor", 'INDUCTOR', 'BASIC', _two("Leg", "Leg"), 4, dict(millihenries=1.0, coil_ohms=1.0, rating=0.5),
+                     "Opposes changes in current"),
+    'DIODE': Kind("Diode", 'DIODE', 'BASIC', _two("Anode", "Cathode"), 4, dict(rating=1.0), "Conducts current in one direction"),
+    'FUSE': Kind("Fuse", 'FUSE', 'BASIC', _two("Leg", "Leg"), 5, dict(fuse_amps=0.5), "Opens the circuit on overcurrent"),
+    'POT': Kind("Potentiometer (10k)", 'POTENTIOMETER', 'BASIC', (Leg(0, 0, IN, "+"), Leg(2, 0, OUT, "Out"), Leg(4, 0, BACK, "-")), 0,
+                dict(resistance=10000.0), "An adjustable voltage divider. Its middle pin, the wiper, is the output"),
     'NPN': Kind("NPN Transistor", 'TRANSISTOR', 'BASIC', (Leg(0, 0, IN, "C"), Leg(1, 0, COIL, "B"), Leg(2, 0, OUT, "E")), 0,
-                dict(transistor_type='NPN'), "A small current into B lets a larger one flow from C to E"),
+                dict(transistor_type='NPN'), "A small current into the base (B) switches a larger one from collector (C) to emitter (E)"),
     'MOSFET': Kind("MOSFET", 'TRANSISTOR', 'BASIC', (Leg(0, 0, COIL, "G"), Leg(1, 0, IN, "D"), Leg(2, 0, OUT, "S")), 0,
-                   dict(transistor_type='MOSFET'), "Volts on G open the way from D to S, for motors and lamps"),
-    'LED': Kind("LED", 'LED', 'OUTPUT', _two("+", "-"), 1, dict(led_color='RED', led_amps=0.02), "Needs a resistor in line"),
-    'LAMP': Kind("Small Bulb", 'LOAD', 'OUTPUT', _two("+", "-", True), 2, dict(volts=6.0, watts=1.2), "A 6 V bulb that takes 0.2 A"),
-    'BUZZER': Kind("Buzzer", 'BUZZER', 'OUTPUT', _two("+", "-", True), 3, dict(volts=5.0, watts=0.15), "Beeps when it gets power"),
+                   dict(transistor_type='MOSFET'), "A voltage on the gate (G) switches the current from drain (D) to source (S), for motors and lamps"),
+    'LED': Kind("LED", 'LED', 'OUTPUT', _two("+", "-"), 1, dict(led_color='RED', led_amps=0.02), "Needs a series resistor to limit its current"),
+    'LAMP': Kind("Small Bulb", 'LOAD', 'OUTPUT', _two("+", "-", True), 2, dict(volts=6.0, watts=1.2), "A 6 V bulb that draws 0.2 A"),
+    'BUZZER': Kind("Buzzer", 'BUZZER', 'OUTPUT', _two("+", "-", True), 3, dict(volts=5.0, watts=0.15), "Sounds while it is powered"),
     'MOTOR': Kind("Small Motor", 'MOTOR', 'OUTPUT', (Leg(0, 0, IN, "+"), Leg(3, 0, BACK, "-")), 0,
                   dict(volts=5.0, watts=0.6, efficiency=60.0, motor_load=40.0, spin_up=0.4, unrealistic=True),
-                  "Takes more than a pin can give, so drive it with a MOSFET"),
+                  "Draws more current than a pin can supply, so drive it with a MOSFET"),
     'RELAY': Kind("Relay (5 V)", 'RELAY', 'OUTPUT', (Leg(0, 0, COIL, "Coil"), Leg(0, 3, BACK, "Coil"), Leg(5, 0, IN, "COM"),
                                                     Leg(5, 3, OUT, "NO")), 0, dict(coil_volts=5.0, coil_watts=0.36, rating=10.0),
-                  "A switch that a coil closes. Sits over the ditch"),
+                  "An electromagnetic switch. Straddles the center channel"),
     'BUTTON': Kind("Push Button", 'SWITCH', 'INPUT', (Leg(0, 0, IN, "1"), Leg(0, 3, IN, "1"), Leg(2, 0, OUT, "2"),
                                                      Leg(2, 3, OUT, "2")), 0, dict(closed=False),
-                   "Click it to press it, and again to let go. Sits over the ditch"),
+                   "Click it to press it, and again to release it. Straddles the center channel"),
     'TEMPERATURE': Kind("Temperature Sensor", 'SENSOR', 'INPUT', (Leg(0, 0, IN, "+"), Leg(1, 0, OUT, "Out"), Leg(2, 0, BACK, "-")), 0,
-                        dict(sensor_type='TEMPERATURE'), "Like a TMP36"),
+                        dict(sensor_type='TEMPERATURE'), "Analog output, like a TMP36"),
     'LIGHT': Kind("Light Sensor", 'SENSOR', 'INPUT', (Leg(0, 0, IN, "+"), Leg(1, 0, OUT, "Out"), Leg(2, 0, BACK, "-")), 0,
-                  dict(sensor_type='LIGHT'), "More volts when it is brighter"),
+                  dict(sensor_type='LIGHT'), "Higher voltage in brighter light"),
     'DISTANCE': Kind("Distance Sensor", 'SENSOR', 'INPUT', (Leg(0, 0, IN, "+"), Leg(1, 0, OUT, "Out"), Leg(2, 0, BACK, "-")), 0,
-                     dict(sensor_type='DISTANCE'), "More volts when something is closer"),
+                     dict(sensor_type='DISTANCE'), "Higher voltage for closer objects"),
     'MOTION': Kind("Motion Sensor", 'SENSOR', 'INPUT', (Leg(0, 0, IN, "+"), Leg(1, 0, OUT, "Out"), Leg(2, 0, BACK, "-")), 0,
-                   dict(sensor_type='MOTION'), "3.3 V while something moves"),
+                   dict(sensor_type='MOTION'), "Output is 3.3 V while it detects motion"),
     'MOISTURE': Kind("Soil Sensor", 'SENSOR', 'INPUT', (Leg(0, 0, IN, "+"), Leg(1, 0, OUT, "Out"), Leg(2, 0, BACK, "-")), 0,
-                     dict(sensor_type='MOISTURE'), "Fewer volts when the soil is wet"),
+                     dict(sensor_type='MOISTURE'), "Lower voltage in wetter soil"),
+    'LEVEL': Kind("Water Level Sensor", 'SENSOR', 'INPUT', (Leg(0, 0, IN, "+"), Leg(1, 0, OUT, "Out"), Leg(2, 0, BACK, "-")), 0,
+                  dict(sensor_type='LEVEL'), "Measures the level of a tank in the Network"),
+    'FLOW': Kind("Water Flow Sensor", 'SENSOR', 'INPUT', (Leg(0, 0, IN, "+"), Leg(1, 0, OUT, "Out"), Leg(2, 0, BACK, "-")), 0,
+                 dict(sensor_type='FLOW'), "Measures the flow rate in a pipe of the Network"),
+    'PRESSURE': Kind("Water Pressure Sensor", 'SENSOR', 'INPUT', (Leg(0, 0, IN, "+"), Leg(1, 0, OUT, "Out"), Leg(2, 0, BACK, "-")), 0,
+                     dict(sensor_type='PRESSURE'), "Measures the pressure in a pipe or tank of the Network"),
     'SUPPLY': Kind("Bench Supply", 'GENERATOR', 'POWER', (Leg(0, 0, IN, "+"), Leg(2, 0, BACK, "-")), 0,
-                   dict(volts=5.0, max_amps=1.0, inner_ohms=0.02, power_type='DC'), "Any voltage that you set, up to 1 A"),
+                   dict(volts=5.0, max_amps=1.0, inner_ohms=0.02, power_type='DC'), "Adjustable output voltage, with a 1 A current limit"),
     'BLOCK9V': Kind("9 V Battery", 'BATTERY', 'POWER', (Leg(0, 0, IN, "+"), Leg(2, 0, BACK, "-")), 0,
                     dict(volts=9.0, technology='ALKALINE', battery_wh=4.5, battery_ohms=1.7, discharge_amps=0.5, fill=100.0,
-                         unrealistic=True), "Weak: good for a board, not for motors"),
+                         unrealistic=True), "High internal resistance: suits a board, not motors"),
     'FOURAA': Kind("4 AA Batteries", 'BATTERY', 'POWER', (Leg(0, 0, IN, "+"), Leg(2, 0, BACK, "-")), 0,
                    dict(volts=6.0, technology='ALKALINE', battery_wh=15.0, battery_ohms=0.6, discharge_amps=2.0, fill=100.0,
-                        unrealistic=True), "6 V, strong enough for a motor"),
+                        unrealistic=True), "6 V, with enough current for a motor"),
     'LIPO': Kind("LiPo Cell", 'BATTERY', 'POWER', (Leg(0, 0, IN, "+"), Leg(2, 0, BACK, "-")), 0,
                  dict(volts=3.7, technology='NMC', battery_wh=7.4, battery_ohms=0.05, discharge_amps=2.0, fill=80.0,
-                      unrealistic=True), "3.7 V, rechargeable"),
+                      unrealistic=True), "3.7 V nominal, rechargeable"),
     'CONTROLLER': Kind("Development Board", 'MCU', 'BOARDS', (), 0, {}, "An Arduino or ESP board"),
-    'BOARD': Kind("Breadboard", 'NONE', 'BOARDS', (), 0, {}, "830 holes"),
+    'BOARD': Kind("Breadboard", 'NONE', 'BOARDS', (), 0, {}, "830 tie points"),
 }
 GROUPS = (('BOARDS', "Boards", "基板"), ('POWER', "Power", "電源"), ('WIRES', "Wires", "配線"), ('BASIC', "Basic Parts", "部品"),
           ('INPUT', "Buttons and Sensors", "入力"), ('OUTPUT', "Lights and Motion", "出力"))
@@ -265,14 +273,22 @@ def wire_up(sim, found):
                 part.spots[k]['leg'] = leg
                 ends += [part, k]
             sim.joints['ELECTRIC'].append(tuple(ends))
-    sim.ties = _grounds(electric, owners, layout)
+    from . import leads
+    sim.ties = _grounds(electric, owners, layout, leads.join(sim, owners))
 
 
 def measure_wire(part, unit):
     """A jumper wire is known without looking at its mesh."""
     from . import bench_make
-    s, base = part.obj.flow_part, root_of(part.obj)
-    part.path = np.array([spot_at(base, x, y, z * STEP) for x, y, z in bench_make.wire_path(part.obj.flow_bench)])
+    from . import leads
+    s, base, b = part.obj.flow_part, root_of(part.obj), part.obj.flow_bench
+    if b.kind == 'TERMINAL':
+        path = leads.path(getattr(part.obj, 'like', part.obj))
+        path = np.array([(0, 0, bench_make.TOP - 1), (0, 0, bench_make.TOP + 2.2)] if path is None else [(0, 0, bench_make.TOP - 1), *path])
+        path = path + (b.x, b.y, 0)
+    else:
+        path = bench_make.wire_path(b)
+    part.path = np.array([spot_at(base, x, y, z * STEP) for x, y, z in path])
     thick = STEP * bench_make.WIRE_RADIUS * base.median_scale
     part.mesh_radius, part.length = thick, float(np.linalg.norm(np.diff(part.path, axis=0), axis=1).sum()) * unit
     part.dia, part.ohms, part.safe_amps = 0.0006, s.ohms, WIRE_AMPS
@@ -283,8 +299,10 @@ def measure_wire(part, unit):
         spot['side'], spot['stop'] = 0, ends.index(spot['end'])
 
 
-def _grounds(electric, owners, layout):
-    """[(part, whether its coil)]: the one place in every circuit that counts as 0 volts, the minus of what feeds it."""
+def _grounds(electric, owners, layout, out=()):
+    """[(part, whether its coil)]: the one place in every circuit that counts as 0 volts, the minus of what feeds it.
+
+    out: the names of the wires to parts outside. A circuit that only they feed has its 0 volts out there."""
     up = {}
 
     def root(key):
@@ -306,11 +324,12 @@ def _grounds(electric, owners, layout):
             group, score = root((obj.name, coil)), ranks.get(role, 2)
             if group not in best or score < best[group][0]:
                 best[group] = score, electric[obj.name], coil
-    return [row[1:] for row in best.values()]
+    fed = {root((name, False)) for name in out}
+    return [row[1:] for group, row in best.items() if row[0] < 2 or group not in fed]
 
 
 def tie(network, ground, ties):
-    """Hold the chosen places at 0 volts. No current flows there, as nothing else leads to ground."""
+    """Hold the chosen places at 0 volts. What the breadboard gives to parts outside comes back here."""
     for part, coil in ties:
         node = part.back if part.returns and (coil or part.role != 'RELAY') else part.nodes[0]
         network.branch(node, ground, a=1e-3)
@@ -320,7 +339,8 @@ def tie(network, ground, ties):
 
 def _begin(part):
     part.board = boards.BOARDS[part.obj.flow_bench.board]
-    part.brain = brain.Rules(part.obj.flow_bench.pins, part.board.logic)
+    part.brain = brain.make(part.obj, part.board)
+    part.wrong = {}         # {pin label: what the program wanted and the pin can't do}
     part.alive, part.seen, part.aim, part.find = 1.0, {}, {}, {}
     part.now = {}           # {pin label: (how, share)} for this step
     part.high = None        # {pin label: whether it is high} at one moment of the pulses
@@ -331,13 +351,28 @@ def decide(part, clock):
     """Ask the brain what the pins do from now on."""
     part.now, part.find = {}, {}
     if part.alive < 0.5:
+        if hasattr(part.brain, 'off'):
+            part.brain.off(clock)       # without power a program starts over
         return
-    for label, (how, share) in part.brain.think(clock, lambda pin: part.seen.get(pin, 0.0)).items():
+    if hasattr(part.brain, 'linked'):
+        part.brain.linked = set(part.seen)      # the pins with something plugged in
+    timed = getattr(part.brain, 'timed', False)     # code can make pulses by itself on any pin
+    try:
+        does = part.brain.think(clock, lambda pin: part.seen.get(pin, 0.0))
+    except Exception as err:       # code of another add-on must not stop the simulation
+        part.brain, does = brain.Broken(f"its program stopped: {err}"), {}
+    for label, (how, share) in does.items():
         pin = boards.pin_of(part.obj.flow_bench.board, label)
-        if how == 'UP' and boards.can(pin, 'U'):
-            part.now[label] = how, 0.0
-        elif how == 'OUT' and boards.can(pin, 'D'):
-            part.now[label] = how, share if boards.can(pin, 'P') else float(share >= 0.5)
+        if how == 'UP':
+            if boards.can(pin, 'U'):
+                part.now[label] = how, 0.0
+            else:
+                part.wrong[label] = 'UP'
+        elif how == 'OUT':
+            if boards.can(pin, 'D'):
+                part.now[label] = how, share if timed or boards.can(pin, 'P') else float(share >= 0.5)
+            else:
+                part.wrong[label] = 'OUT'
 
 
 def pulses(part):
@@ -392,6 +427,8 @@ def build(network, part, phase=None):
                 down = network.branch(node, gnd, a=PIN_OHMS)
             else:
                 down = network.branch(node, gnd, a=PIN_OHMS, offset=level * board.logic)
+        else:       # as many branches in every state, because a program can change it at any time
+            network.branch(node, gnd, a=1e9)
         part.pin_rows[pin.label] = node, up, down
     for spot in part.spots:
         spot['node'] = where[spot['side']]

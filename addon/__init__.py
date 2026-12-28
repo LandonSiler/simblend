@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Flow Network: electricity, fluids and chemicals moving between meshes."""
 import csv
+import json
 import math
 import random
 import textwrap
@@ -11,42 +12,42 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import anchor, batteries, bench, bench_make, bench_view, build, check, chemistry, components, display, examples, fix, geometry, grow, live, look, mend, \
-    model, models, nodes, packs, scope, scope_view, hover, slow, stepdown, styles, tags, guide, \
+from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chemistry, components, display, examples, field, fix, geometry, grow, leads, live, look, mend, \
+    model, models, nodes, packs, pin_label, scenery, scope, scope_view, hover, slow, stepdown, styles, tags, guide, \
     workspace
 
 ROLES = (
     ('NONE', "Not a Part", "This mesh takes no part in the network"),
-    ('GENERATOR', "Generator", "Supplies a voltage, up to a largest current"),
-    ('BATTERY', "Battery", "Stores energy. Charges when the network voltage is above its own"),
-    ('CABLE', "Cable", "Carries current. Resistance comes from its metal, length and thickness"),
-    ('SWITCH', "Switch", "Connects or separates its two sides. Can be animated"),
-    ('LOAD', "Electric Load", "Uses power, such as a lamp, heater or machine"),
+    ('GENERATOR', "Generator", "Supplies a constant voltage, up to its current limit"),
+    ('BATTERY', "Battery", "Stores energy as DC. Charges when the applied voltage is above its own"),
+    ('CABLE', "Cable", "Conducts current. Its resistance comes from metal, length and diameter"),
+    ('SWITCH', "Switch", "Opens or closes a circuit. Can be animated"),
+    ('LOAD', "Electric Load", "Consumes power, such as a lamp, heater or machine"),
     ('SUPPLY', "Fluid Supply", "Endless fluid at a set pressure, such as a water main"),
     ('TANK', "Tank", "Holds fluid. Its size comes from the mesh"),
-    ('PIPE', "Pipe", "Carries fluid. Friction comes from its length, bore and wall"),
-    ('PUMP', "Pump", "Pushes fluid in one direction"),
+    ('PIPE', "Pipe", "Conveys fluid. Its pressure drop comes from length, inner diameter and wall"),
+    ('PUMP', "Pump", "Raises pressure to move fluid in one direction"),
     ('VALVE', "Valve", "Throttles or shuts off the flow. Can be animated"),
-    ('DRAIN', "Drain", "Lets fluid out into the open through a hole"),
+    ('DRAIN', "Drain", "Discharges fluid through an orifice"),
     # Files store the place in this list, so new types go at the end.
-    ('RESISTOR', "Resistor", "Holds back the current and turns the rest into heat"),
-    ('CAPACITOR', "Capacitor", "Stores a small charge. Smooths a voltage when its Out side is free"),
-    ('INDUCTOR', "Inductor", "A coil that resists changes of the current"),
-    ('DIODE', "Diode", "Lets current through one way only. Turns AC into half waves of DC"),
-    ('LED', "LED", "A light that needs DC and something that limits its current"),
-    ('FUSE', "Fuse", "Melts and cuts the circuit when too much current flows for too long"),
-    ('RELAY', "Relay", "A switch that closes when its coil gets power"),
-    ('MOTOR', "Motor", "Draws a lot while it starts, and less once it turns"),
-    ('SOLAR', "Solar Panel", "Gives DC that depends on the sunlight and the panel's size"),
-    ('CONVERTER', "DC Converter", "Turns one DC voltage into another, up or down"),
-    ('INVERTER', "Inverter", "Turns DC into AC"),
-    ('RECTIFIER', "Rectifier", "Turns AC into DC"),
+    ('RESISTOR', "Resistor", "Limits current and dissipates power as heat"),
+    ('CAPACITOR', "Capacitor", "Stores charge. Smooths a voltage when its Out side is free (connected to ground)"),
+    ('INDUCTOR', "Inductor", "A coil that opposes changes in current"),
+    ('DIODE', "Diode", "Conducts from anode (In) to cathode (Out) only. Turns AC into half waves of DC"),
+    ('LED', "LED", "A light-emitting diode. Needs DC and a series resistor"),
+    ('FUSE', "Fuse", "Overcurrent protection. Opens the circuit when the current stays above its rating"),
+    ('RELAY', "Relay", "An electromagnetic switch that operates when its coil is energized"),
+    ('MOTOR', "Motor", "Draws a high inrush current at startup, and less at speed"),
+    ('SOLAR', "Solar Panel", "Supplies DC according to the sunlight and its area"),
+    ('CONVERTER', "DC Converter", "Regulates one DC voltage to another, up (boost) or down (buck)"),
+    ('INVERTER', "Inverter", "Converts DC into AC"),
+    ('RECTIFIER', "Rectifier", "Converts AC into DC"),
     ('PWM', "PWM Switch", "Turns DC on and off thousands of times a second. The share of the time that it "
-                          "is on sets the average voltage. A coil or a resistor with a capacitor smooths it"),
-    ('SENSOR', "Sensor", "A mock sensor. You set what it reads, and it gives the volts that a real one would"),
-    ('POTENTIOMETER', "Potentiometer", "A knob that divides a voltage. Its third leg goes back to the source"),
-    ('TRANSISTOR', "Transistor", "A switch without moving parts. A little power on its base lets much more through"),
-    ('BUZZER', "Buzzer", "Beeps while it gets DC"),
+                          "is on sets the average voltage. An inductor or a resistor with a capacitor filters it"),
+    ('SENSOR', "Sensor", "A simulated sensor. You set the measured value, and it outputs the voltage a real one would"),
+    ('POTENTIOMETER', "Potentiometer", "An adjustable voltage divider. Its third terminal returns to the source"),
+    ('TRANSISTOR', "Transistor", "A semiconductor switch. A small signal on its base or gate controls a large current"),
+    ('BUZZER', "Buzzer", "Sounds while it has DC"),
     ('MCU', "Development Board", "An Arduino or ESP board on the breadboard, with a rule for each pin"),
 )
 FIELDS = {
@@ -77,7 +78,7 @@ FIELDS = {
                  "unrealistic"),
     'RECTIFIER': ("rectifier_type", "smoothing", "diode_type", "rating", "axis"),
     'PWM': ("running", "duty", "khz", "diode_type", "rating", "axis"),
-    'SENSOR': ("sensor_type", "degrees", "lux", "inches", "motion", "moisture", "axis"),
+    'SENSOR': ("sensor_type", "degrees", "lux", "inches", "motion", "moisture", "watch", "span_gpm", "span_psi", "axis"),
     'POTENTIOMETER': ("position", "resistance", "axis"),
     'TRANSISTOR': ("transistor_type", "rating", "axis"),
     'BUZZER': ("volts", "watts"),
@@ -85,12 +86,12 @@ FIELDS = {
 }
 LABELS = {
     ('BATTERY', "fill"): "Charge (%)", ('TANK', "fill"): "Fill (%)",
-    ('GENERATOR', "volts"): "Volts", ('LOAD', "volts"): "Rated Volts",
-    ('LOAD', "watts"): "Rated Watts", ('PUMP', "volts"): "Motor Volts",
+    ('GENERATOR', "volts"): "Volts", ('LOAD', "volts"): "Rated Voltage (V)",
+    ('LOAD', "watts"): "Rated Power (W)", ('PUMP', "volts"): "Motor Voltage (V)",
     ('CABLE', "diameter"): "Wire Diameter (mm)", ('PIPE', "diameter"): "Bore (mm)",
-    ('BUZZER', "volts"): "Rated Volts", ('BUZZER', "watts"): "Rated Watts",
-    ('RESISTOR', "max_watts"): "Rated Watts",
-    ('MOTOR', "volts"): "Rated Volts", ('MOTOR', "watts"): "Rated Watts",
+    ('BUZZER', "volts"): "Rated Voltage (V)", ('BUZZER', "watts"): "Rated Power (W)",
+    ('RESISTOR', "max_watts"): "Rated Power (W)",
+    ('MOTOR', "volts"): "Rated Voltage (V)", ('MOTOR', "watts"): "Rated Power (W)",
     ('PUMP', "axis"): "Pushes Toward", 
     **{(role, "rating"): "Rating (A)" for role in ('INDUCTOR', 'DIODE', 'RELAY', 'RECTIFIER', 'PWM', 'TRANSISTOR')},
     ('CABLE', "rating"): "Rating (A)", ('PIPE', "rating"): "Rating (psi)",
@@ -159,7 +160,7 @@ CONNECT = (('TOUCH', "Touching", "Meshes that touch or overlap connect"),
 
 
 KINDS = (('DC', "DC", "Direct current: always the same way"),
-         ('AC', "AC", "Alternating current: swings back and forth. Volts and amps are RMS values"))
+         ('AC', "AC", "Alternating current. Voltage and current are RMS values"))
 
 
 def _rated(self):
@@ -184,20 +185,20 @@ class FlowPart(bpy.types.PropertyGroup):
     tie_b: PointerProperty(type=FlowTie)
     contents: CollectionProperty(type=FlowContent)
     running: BoolProperty(name="Running", default=True)
-    volts: FloatProperty(name="Volts", default=120.0, min=0.1, soft_max=1000.0)
-    max_amps: FloatProperty(name="Max Amps", default=100.0, min=0.001)
+    volts: FloatProperty(name="Voltage (V)", default=120.0, min=0.1, soft_max=1000.0)
+    max_amps: FloatProperty(name="Current Limit (A)", default=100.0, min=0.001)
     inner_ohms: FloatProperty(name="Inner Resistance (ohm)", default=0.05, min=0.0001,
                               precision=4)
-    watts: FloatProperty(name="Watts", default=100.0, min=0.01)
-    watts_set: BoolProperty(name="Set Motor Watts", default=False,
+    watts: FloatProperty(name="Power (W)", default=100.0, min=0.01)
+    watts_set: BoolProperty(name="Set Motor Power", default=False,
                             description="Otherwise worked out from pressure and flow, "
                                         "at 65% efficiency")
     technology: EnumProperty(name="Technology", items=batteries.ITEMS, default='LFP')
     battery_wh: FloatProperty(name="Capacity (Wh)", default=0.0, min=0.0,
                               description="0 works it out from the mesh size and technology")
-    discharge_amps: FloatProperty(name="Max Amps Out", default=0.0, min=0.0,
+    discharge_amps: FloatProperty(name="Max Discharge (A)", default=0.0, min=0.0,
                                   description="0 works it out from capacity and technology")
-    charge_amps: FloatProperty(name="Max Amps In", default=0.0, min=0.0,
+    charge_amps: FloatProperty(name="Max Charge (A)", default=0.0, min=0.0,
                                description="0 works it out from capacity and technology")
     battery_ohms: FloatProperty(name="Inner Resistance (ohm)", default=0.0, min=0.0, precision=4,
                                 description="0 works it out from capacity and technology")
@@ -211,7 +212,7 @@ class FlowPart(bpy.types.PropertyGroup):
                                   description="Share of the charge that you get back")
     own_again: BoolProperty(name="Rechargeable", default=True)
     own_full: FloatProperty(name="Full At", default=120.0, min=100.0, max=200.0, subtype='PERCENTAGE',
-                            description="The volts that fill it, next to its rated volts")
+                            description="Its charge voltage, as a share of its rated voltage")
     unrealistic: BoolProperty(name="Unrealistic Amounts", default=False,
                               description="Allow more than the size of the mesh can hold or carry")
     measured: StringProperty()
@@ -222,7 +223,7 @@ class FlowPart(bpy.types.PropertyGroup):
         ('SILVER', "Silver", ""), ('IRON', "Iron", ""), ('STEEL', "Steel", ""),
         ('CUSTOM', "Custom", "Set the resistivity yourself")))
     resistivity: FloatProperty(name="Resistivity (1e-8 ohm m)", default=1.68, min=0.0001)
-    ohms: FloatProperty(name="Set Ohms", default=0.0, min=0.0, precision=4,
+    ohms: FloatProperty(name="Set Resistance", default=0.0, min=0.0, precision=4,
                         description="Total resistance. 0 works it out")
     diameter: FloatProperty(name="Diameter (mm)", default=0.0, min=0.0,
                             description="Inside size. 0 measures the mesh")
@@ -254,7 +255,7 @@ class FlowPart(bpy.types.PropertyGroup):
     wave_shape: EnumProperty(name="Wave", default='SINE', items=(
         ('SINE', "Sine", "Like the mains"),
         ('MODIFIED', "Modified Sine", "Steps with a rest in between, as from cheap inverters"),
-        ('SQUARE', "Square", "Jumps between plus and minus")))
+        ('SQUARE', "Square", "Alternates between the positive and negative peak")))
     runs_on: EnumProperty(name="Runs On", default='ANY', update=_changed, items=(
         ('ANY', "Any", "Works on both, such as a heater or a plain bulb"),) + KINDS)
     motor_type: EnumProperty(name="Runs On", default='DC', items=KINDS, update=_changed)
@@ -264,7 +265,7 @@ class FlowPart(bpy.types.PropertyGroup):
                                                         f"Holds about {row[1] / 1000:g} J per cm3"))
     microfarads: FloatProperty(name="Capacitance (uF)", default=10000.0, min=0.0001, precision=2,
                                description="1,000,000 uF is one farad")
-    rated_volts: FloatProperty(name="Highest Volts", default=200.0, min=0.1,
+    rated_volts: FloatProperty(name="Rated Voltage (V)", default=200.0, min=0.1,
                                description="A higher rating leaves room for less capacitance")
     ripple_volts: FloatProperty(name="Most Ripple (V)", default=0.0, min=0.0, precision=3,
                                 description="Largest ripple or noise to accept here, from the lowest to the "
@@ -274,7 +275,7 @@ class FlowPart(bpy.types.PropertyGroup):
                         description="Share of the time that it is on. Can be animated")
     khz: FloatProperty(name="Frequency (kHz)", default=20.0, min=0.01, soft_max=1000.0,
                        description="Thousands of pulses in each second. Faster pulses need a smaller "
-                                   "capacitor or coil")
+                                   "capacitor or inductor")
     sensor_type: EnumProperty(name="Senses", default='TEMPERATURE', update=_changed, items=[
         (key, kind.label, kind.text) for key, kind in components.SENSORS.items()])
     degrees: FloatProperty(name="Temperature (F)", default=72.0, min=-40.0, max=257.0,
@@ -286,30 +287,35 @@ class FlowPart(bpy.types.PropertyGroup):
     motion: BoolProperty(name="Something Moves", default=False, description="Can be animated")
     moisture: FloatProperty(name="Moisture", default=40.0, min=0.0, max=100.0, subtype='PERCENTAGE',
                             description="0% is dry soil and 100% is water. Can be animated")
+    watch: PointerProperty(name="Watches", type=bpy.types.Object, update=_changed,
+                           poll=lambda self, obj: leads.reads(self.sensor_type, obj),
+                           description="The tank or pipe that it looks at. Empty takes the closest one")
+    span_gpm: FloatProperty(name="Reads Up To (gpm)", default=10.0, min=0.01, description="Full-scale flow rate, at its highest output")
+    span_psi: FloatProperty(name="Reads Up To (psi)", default=30.0, min=0.1, description="Full-scale pressure, at its highest output")
     position: FloatProperty(name="Turned", default=50.0, min=0.0, max=100.0, subtype='PERCENTAGE',
-                            description="How far the knob is turned up. Can be animated")
+                            description="Wiper position. Can be animated")
     transistor_type: EnumProperty(name="Kind", default='MOSFET', update=_changed, items=(
         ('NPN', "NPN", "Passes up to 100 times the current that goes into its base. Needs a resistor before "
                        "the base"),
         ('MOSFET', "MOSFET", "Opens fully at about 4 V on its gate and takes no current there")))
-    start_volts: FloatProperty(name="Volts at Start", default=0.0)
+    start_volts: FloatProperty(name="Initial Voltage (V)", default=0.0)
     millihenries: FloatProperty(name="Inductance (mH)", default=100.0, min=0.0001, precision=3)
     coil_ohms: FloatProperty(name="Wire Resistance (ohm)", default=0.5, min=0.0001, precision=3)
     diode_type: EnumProperty(name="Diodes", default='SILICON', items=components.items(
         components.DIODES, lambda row: f"Loses about {row[1]:g} V"))
     led_color: EnumProperty(name="Color", default='WHITE', items=components.items(
         components.LEDS, lambda row: f"Needs about {row[1]:g} V"))
-    led_amps: FloatProperty(name="Rated Amps", default=0.02, min=0.0001, precision=3)
+    led_amps: FloatProperty(name="Rated Current (A)", default=0.02, min=0.0001, precision=3)
     led_count: IntProperty(name="LEDs in a Row", default=1, min=1, soft_max=100,
-                           description="Each one adds its volts")
-    fuse_amps: FloatProperty(name="Rated Amps", default=10.0, min=0.001)
+                           description="LEDs in series. Their forward voltages add up")
+    fuse_amps: FloatProperty(name="Rated Current (A)", default=10.0, min=0.001)
     fuse_speed: EnumProperty(name="Speed", default='FAST', items=components.items(
         components.FUSES, lambda row: f"Warms up in about {row[1]:g} s"))
     relay_rest: EnumProperty(name="At Rest", default='OPEN', items=(
-        ('OPEN', "Open", "Power on the coil closes it"),
-        ('CLOSED', "Closed", "Power on the coil opens it")))
-    coil_volts: FloatProperty(name="Coil Volts", default=12.0, min=0.1)
-    coil_watts: FloatProperty(name="Coil Watts", default=1.0, min=0.001)
+        ('OPEN', "Open", "Normally open (NO). Energizing the coil closes it"),
+        ('CLOSED', "Closed", "Normally closed (NC). Energizing the coil opens it")))
+    coil_volts: FloatProperty(name="Coil Voltage (V)", default=12.0, min=0.1)
+    coil_watts: FloatProperty(name="Coil Power (W)", default=1.0, min=0.001)
     efficiency: FloatProperty(name="Efficiency", default=90.0, min=1.0, max=99.9, subtype='PERCENTAGE')
     motor_load: FloatProperty(name="Load", default=100.0, min=0.0, soft_max=200.0, subtype='PERCENTAGE',
                               description="How hard the machine is to turn. Can be animated")
@@ -321,17 +327,17 @@ class FlowPart(bpy.types.PropertyGroup):
     use_world: BoolProperty(name="Use World", default=False, update=_changed,
                             description="Add up the light that lamps and the background of the scene throw on this panel, "
                                         "with its angle and with shadows, in place of the Sunlight setting")
-    panel_volts: FloatProperty(name="Volts at Best Power", default=36.0, min=0.1)
-    max_watts: FloatProperty(name="Max Watts", default=0.0, min=0.0,
+    panel_volts: FloatProperty(name="Max Power Voltage (V)", default=36.0, min=0.1)
+    max_watts: FloatProperty(name="Power Rating (W)", default=0.0, min=0.0,
                              description="0 works it out from the mesh size")
     panel_most: FloatProperty()         # watts that the size of a panel allows, as last measured
-    panel_watts: FloatProperty(name="Rated Watts", min=0.0, precision=1, step=100, options=set(),
+    panel_watts: FloatProperty(name="Rated Power (W)", min=0.0, precision=1, step=100, options=set(),
                                get=_rated, set=_rate,
                                description="What the panel gives in full sun. Its size sets the most, and you can turn it "
                                            "down from there. Unrealistic Amounts lets it go higher")
-    out_volts: FloatProperty(name="Volts Out", default=12.0, min=0.1)
-    ac_volts: FloatProperty(name="Volts Out (RMS)", default=120.0, min=0.1)
-    min_volts: FloatProperty(name="Lowest Volts In", default=0.0, min=0.0,
+    out_volts: FloatProperty(name="Output Voltage (V)", default=12.0, min=0.1)
+    ac_volts: FloatProperty(name="Output Voltage (RMS)", default=120.0, min=0.1)
+    min_volts: FloatProperty(name="Min Input Voltage (V)", default=0.0, min=0.0,
                              description="Takes less power rather than pull its source below this. "
                                          "0 suits it to the source, and keeps solar panels at their best")
     rectifier_type: EnumProperty(name="Uses", default='FULL', items=(
@@ -484,6 +490,16 @@ def _live(self, context):
         clear(context)
 
 
+def _length(net):
+    render = net.id_data.render
+    return net.frames * render.fps_base / render.fps
+
+
+def _set_length(net, seconds):
+    render = net.id_data.render
+    net.frames = max(round(seconds * render.fps / render.fps_base), 2)
+
+
 class FlowNet(bpy.types.PropertyGroup):
     live: BoolProperty(name="Live", default=True, update=_live,
                        description="Run by itself while the timeline plays. Changes take effect at the "
@@ -492,8 +508,20 @@ class FlowNet(bpy.types.PropertyGroup):
         ('FAST', "Fast", "One step per frame, for large networks"),
         ('BALANCED', "Balanced", "Two steps per frame"),
         ('PRECISE', "Precise", "Eight steps per frame, for fast changes")))
-    live_loop: BoolProperty(name="Keep Going When Playback Loops", default=False,
-                            description="Continue at the last frame's state instead of starting over")
+    run_length: EnumProperty(name="Run Length", default='ENDLESS', items=(
+        ('ENDLESS', "Endless", "The simulation goes on for as long as it plays. When playback loops, it carries on from where it is"),
+        ('TIMELINE', "Timeline", "Starts over whenever playback loops, so each round is the same"),
+        ('FIT', "Fit Program", "Runs the programs of the boards ahead, and sets the end of the timeline to where they end")))
+    fit_most: FloatProperty(name="At Most", default=30.0, min=1.0, soft_max=600.0, subtype='TIME_ABSOLUTE', unit='TIME_ABSOLUTE',
+                            description="Length of the timeline in seconds of playback, for programs that never end")
+    memory: IntProperty(name="Memory (MB)", default=500, min=20, soft_max=8000,
+                        description="How much the frames of Live may take. When it is full the oldest are dropped, "
+                                    "and worked out again if you go back to them. None of it is saved in the file")
+    record_inputs: BoolProperty(name="Remember Presses", default=True,
+                                description="Unless the run is endless, a press of a button during playback becomes a keyframe, so that the "
+                                            "next round and a render do the same. Move or delete them in the Timeline like all keyframes")
+    length: FloatProperty(name="Length", min=0.05, soft_max=300.0, get=_length, set=_set_length, subtype='TIME_ABSOLUTE', unit='TIME_ABSOLUTE',
+                          description="Seconds of playback that Calculate works out")
     look: PointerProperty(type=FlowLook)
     scope: PointerProperty(type=scope.FlowScope)
     tags: PointerProperty(type=tags.FlowTags)
@@ -518,7 +546,7 @@ class FlowNet(bpy.types.PropertyGroup):
     contact_ohms: FloatProperty(name="Contact Resistance (ohm)", default=0.001, min=1e-6,
                                 precision=4, description="Lost at each electric connection")
     frame_start: IntProperty(name="Start Frame", default=1)
-    frames: IntProperty(name="Length", default=200, min=2, max=5000)
+    frames: IntProperty(name="Length", default=200, min=2, max=1000000, soft_max=5000)
     time_scale: FloatProperty(name="Seconds per Second", default=1.0, min=0.001,
                               soft_max=604800.0,
                               description="Simulated seconds in each second of playback. "
@@ -559,7 +587,7 @@ class FlowNet(bpy.types.PropertyGroup):
     slow_frame: IntProperty()
     slow_played: BoolProperty()
     show_ground: BoolProperty(name="Show Ground", default=True,
-                              description="Draw a ground symbol where a leg of a part goes back to the source, "
+                              description="Draw a ground symbol where a terminal returns to the source, "
                                           "with the current that returns through it")
     full_sun: FloatProperty(name="Full Sun", default=1.0, min=0.001, soft_max=1000.0,
                             description="Strength of a Sun lamp that counts as full sun for panels that use the world")
@@ -646,6 +674,7 @@ def run(context):
     """Simulate the scene's network and replace the previous result."""
     net, wm = context.scene.flow_net, context.window_manager
     began = time.perf_counter()
+    brain.prepare(context.scene)
     sim = model.Simulation(context)
     wm.progress_begin(0, 100)
     try:
@@ -729,6 +758,17 @@ class FLOW_OT_run(ObjectMode, bpy.types.Operator):
 
     def execute(self, context):
         return finish(self, context)
+
+
+class FLOW_OT_restart(ObjectMode, bpy.types.Operator):
+    bl_idname = "flow_sim.restart"
+    bl_label = "Restart"
+    bl_description = "Start the simulation again from zero: levels, charges and programs"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, context):
+        live.restart(context.scene)
+        return {'FINISHED'}
 
 
 class FLOW_OT_clear(ObjectMode, bpy.types.Operator):
@@ -1236,6 +1276,63 @@ class FLOW_OT_export(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class FLOW_OT_save_plan(bpy.types.Operator):
+    bl_idname = "flow_sim.save_plan"
+    bl_label = "Save as JSON"
+    bl_description = "Write the whole network and breadboard as a text file that scripts, AI helpers and Load JSON can read"
+    filepath: StringProperty(subtype='FILE_PATH')
+    filter_glob: StringProperty(default="*.json", options={'HIDDEN'})
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT' and bool(model.parts_in(context.scene))
+
+    def invoke(self, context, _event):
+        self.filepath = self.filepath or "flow_network.json"
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+
+    def execute(self, context):
+        path = bpy.path.ensure_ext(bpy.path.abspath(self.filepath), ".json")
+        try:
+            with open(path, "w", encoding="utf-8") as file:
+                json.dump(api.read(context.scene), file, indent=1)
+        except OSError as err:
+            self.report({'ERROR'}, f"Could not save: {err}")
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"Saved {path}")
+        return {'FINISHED'}
+
+
+class FLOW_OT_load_plan(bpy.types.Operator):
+    bl_idname = "flow_sim.load_plan"
+    bl_label = "Load JSON"
+    bl_description = "Build what a file describes. If something in it is wrong, nothing changes"
+    bl_options = {'REGISTER', 'UNDO'}
+    filepath: StringProperty(subtype='FILE_PATH')
+    filter_glob: StringProperty(default="*.json", options={'HIDDEN'})
+    clear: BoolProperty(name="Replace What Is There", description="Remove the parts of this scene first")
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT'
+
+    def invoke(self, context, _event):
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+
+    def execute(self, context):
+        try:
+            with open(bpy.path.abspath(self.filepath), encoding="utf-8") as file:
+                made = api.build(json.load(file), context.scene, self.clear, undo=False)
+        except (OSError, ValueError) as err:
+            for text in getattr(err, 'problems', [str(err)])[:8]:
+                self.report({'ERROR'}, text)
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"Built {len(made)} parts")
+        return {'FINISHED'}
+
+
 def readout(context, obj):
     """Lines of values for one part, from every network it belongs to."""
     net = context.scene.flow_net
@@ -1268,8 +1365,18 @@ class FLOW_PT_network(FlowPanel, bpy.types.Panel):
         layout.prop(net, "mend")
         col = layout.column(align=True)
         col.prop(net, "frame_start")
-        col.prop(net, "frames")
+        col.prop(net, "length", text="Calculate")
+        size = live.baked_size(context.scene)
+        if size > 50e6:
+            sub = col.column()
+            sub.alert = size > 500e6
+            sub.label(text=f"Adds about {size / 1e6:,.0f} MB to the file", icon='ERROR' if sub.alert else 'INFO')
         col.prop(net, "time_scale", text="Time Scale")
+        layout.prop(net, "run_length")
+        if net.run_length == 'FIT':
+            layout.prop(net, "fit_most")
+        if net.run_length != 'ENDLESS':
+            layout.prop(net, "record_inputs")
         layout.prop(net, "liquid")
         if net.liquid == 'CUSTOM':
             layout.prop(net, "density", text="kg/m3")
@@ -1280,7 +1387,7 @@ class FLOW_PT_network(FlowPanel, bpy.types.Panel):
             body.row().prop(net, "live_accuracy", text="Live", expand=True)
             body.row().prop(net, "detail", expand=True)
             body.prop(net, "particles", text="Moving Pieces")
-            body.prop(net, "live_loop", text="Go On When Looping")
+            body.prop(net, "memory")
             col = body.column(align=True)
             col.label(text="For Calculate")
             col.prop(net, "substeps", text="Steps")
@@ -1288,6 +1395,8 @@ class FLOW_PT_network(FlowPanel, bpy.types.Panel):
         row = layout.row(align=True)
         row.scale_y = 1.4
         row.prop(net, "live", icon='PLAY', toggle=True)
+        if net.live:
+            row.operator("flow_sim.restart", text="", icon='FILE_REFRESH')
         row.operator("flow_sim.run", icon='FILE_TICK')
         if net.summary:
             col = layout.column(align=True)
@@ -1301,6 +1410,9 @@ class FLOW_PT_network(FlowPanel, bpy.types.Panel):
                 row.operator("flow_sim.clear", text="", icon='TRASH')
         elif net.live and net.warnings:
             layout.label(text=net.warnings, icon='INFO')
+        row = layout.row(align=True)
+        row.operator("flow_sim.save_plan", icon='FILE_TICK')
+        row.operator("flow_sim.load_plan", icon='FILE_FOLDER')
 
 
 class FLOW_PT_check(FlowPanel, bpy.types.Panel):
@@ -1374,7 +1486,7 @@ class FLOW_PT_part(FlowPanel, bpy.types.Panel):
             row.label(text=part.measured or "Size not measured yet")
             row.operator("flow_sim.measure", text="", icon='FILE_REFRESH')
         if part.role == 'PUMP' and part.powered:
-            col.prop(part, "volts", text="Motor Volts")
+            col.prop(part, "volts", text="Motor Voltage (V)")
             col.prop(part, "watts_set")
             if part.watts_set:
                 col.prop(part, "watts", text="Motor Watts")
@@ -1730,9 +1842,11 @@ def fields(part, table):
     """The settings to show. A direct current source has no frequency or wave."""
     return [key for key in table[part.role]
             if (part.role != 'GENERATOR' or part.power_type == 'AC' or key not in {"hertz", "wave_shape"})
-            and (part.role != 'SENSOR' or key in {"sensor_type", "axis", components.SENSORS[part.sensor_type].key})]
+            and (part.role != 'SENSOR' or key in {"sensor_type", "axis", components.SENSORS[part.sensor_type].key,
+                                                  SPANS.get(part.sensor_type)})]
 
 
+SPANS = {'FLOW': "span_gpm", 'PRESSURE': "span_psi"}
 NODE_FIELDS = {**FIELDS, 'BATTERY': ("technology", "volts", "fill"),
                'GENERATOR': ("running", "power_type", "volts", "hertz", "max_amps"),
                'LOAD': ("running", "volts", "watts"), 'RESISTOR': ("resistance",),
@@ -1743,7 +1857,7 @@ NODE_FIELDS = {**FIELDS, 'BATTERY': ("technology", "volts", "fill"),
                'CONVERTER': ("running", "out_volts"),
                'INVERTER': ("running", "ac_volts", "hertz", "wave_shape"),
                'RECTIFIER': ("rectifier_type", "smoothing"), 'PWM': ("running", "duty", "khz"),
-               'SENSOR': ("sensor_type", "degrees", "lux", "inches", "motion", "moisture"),
+               'SENSOR': ("sensor_type", "degrees", "lux", "inches", "motion", "moisture", "watch", "span_gpm", "span_psi"),
                'POTENTIOMETER': ("position", "resistance"), 'TRANSISTOR': ("transistor_type",),
                'BUZZER': ("volts",), 'CABLE': ("metal", "diameter"),
                'TANK': ("fill",), 'PIPE': ("pipe_wall", "diameter"),
@@ -1785,6 +1899,33 @@ def draw_node(node, context, layout):
         paragraph(layout, text, node.width, serious)
         if (serious, node.part.name, text) in check.rows(context.scene.flow_net):
             fix.draw(layout, node.part.name, text)
+
+
+def draw_bench_node(node, context, layout):
+    """The body of a node for something on the breadboard."""
+    obj = node.thing
+    if obj is None:
+        layout.label(text="It is no longer there")
+        return
+    row = layout.row(align=True)
+    row.label(text=boards.BOARDS[obj.flow_bench.board].label if obj.flow_bench.kind == 'CONTROLLER' else bench.KINDS[obj.flow_bench.kind].label,
+              icon='MESH_GRID')
+    row.operator("flow_sim.guide", text="", icon='HELP', emboss=False).role = guide_text.page_of(obj.flow_bench.kind, obj.flow_bench.board)
+    if obj.flow_bench.kind != 'CONTROLLER':
+        col = layout.column(align=True)
+        for key in fields(obj.flow_part, NODE_FIELDS):
+            if key not in {"sensor_type", "transistor_type", "relay_rest", "technology", "power_type", "motor_type", "capacitor_type"}:
+                col.prop(obj.flow_part, key, text=LABELS.get((obj.flow_part.role, key)))
+    lines = readout(context, obj)
+    if lines:
+        col = layout.box().column(align=True)
+        col.scale_y = 0.75
+        for line in lines[:4]:
+            col.label(text=line)
+    for serious, name, text in check.rows(context.scene.flow_net):
+        if name == obj.name:
+            paragraph(layout, text, node.width, serious)
+            fix.draw(layout, name, text)
 
 
 def paragraph(layout, text, wide, serious, name=""):
@@ -1843,7 +1984,7 @@ class FLOW_OT_select_part(bpy.types.Operator):
 class FLOW_OT_check(bpy.types.Operator):
     bl_idname = "flow_sim.check"
     bl_label = "Check Circuit"
-    bl_description = "List the weak points: too many volts or amps, too few, and what could break. " \
+    bl_description = "List the weak points: overvoltage, overcurrent, undervoltage, and what could fail. " \
                      "Calculates first if nothing is calculated yet"
 
     def invoke(self, context, _event):
@@ -1923,6 +2064,8 @@ def draw_header(self, context):
     if _in_tree(context):
         row = self.layout.row(align=True)
         row.prop(context.scene.flow_net, "live", icon='PLAY', toggle=True)
+        if context.scene.flow_net.live:
+            row.operator("flow_sim.restart", text="", icon='FILE_REFRESH')
         row.operator("flow_sim.run", icon='FILE_TICK')
         row.operator("flow_sim.arrange", icon='SNAP_GRID')
         rows = check.rows(context.scene.flow_net)
@@ -1963,19 +2106,33 @@ class FlowPreferences(bpy.types.AddonPreferences):
     parts_view: EnumProperty(name="Breadboard Parts", default='GRID', items=[
         ('GRID', "Grid", "Show the parts for the breadboard as 3D models"),
         ('LIST', "List", "Show the parts for the breadboard as a list")])
+    scenery: EnumProperty(name="Breadboard Background", default='AURORA', items=scenery.items(), update=scenery.redraw)
+    scenery_moves: BoolProperty(name="Moving Colors", default=True, update=scenery.redraw,
+                                description="Let the colors drift slowly. Turn it off to have a still picture")
+    scenery_grid: FloatProperty(name="Grid", default=1.0, min=0, max=2, subtype='FACTOR', update=scenery.redraw, description="How strong the lines of the grid are")
+
+    pin_shows: EnumProperty(name="Pin Label Shows", options={'ENUM_FLAG'}, items=pin_label.items(), default=pin_label.PRESETS[1][3], update=scenery.redraw,
+                            description="What the label shows when you point at a pin, a lead or a hole of the breadboard")
+    pin_size: FloatProperty(name="Label Size", default=1.0, min=0.7, max=2.0, update=scenery.redraw, description="Size of the label")
+    pin_digits: IntProperty(name="Voltage Digits", default=3, min=2, max=6, update=scenery.redraw, description="How many digits a voltage shows")
 
     def draw(self, _context):
         self.layout.prop(self, "add_tab")
         self.layout.prop(self, "auto_mesh")
         self.layout.row().prop(self, "parts_view", expand=True)
+        self.layout.prop(self, "scenery")
+        row = self.layout.row()
+        row.prop(self, "scenery_moves")
+        row.prop(self, "scenery_grid", slider=True)
+        pin_label.draw_settings(self.layout.box())
 
 
-CLASSES = (*sun.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
+CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
            *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, FlowNet,
-           FLOW_OT_run,
+           FLOW_OT_run, FLOW_OT_restart,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
-           FLOW_OT_example, FLOW_OT_export, FLOW_OT_measure, FLOW_OT_add_model, FLOW_OT_use_model,
+           FLOW_OT_example, FLOW_OT_export, FLOW_OT_save_plan, FLOW_OT_load_plan, FLOW_OT_measure, FLOW_OT_add_model, FLOW_OT_use_model,
            FLOW_OT_style, FLOW_OT_save_style, FLOW_OT_remove_style, FLOW_OT_next_style,
            FLOW_OT_surprise, FLOW_OT_reset_style,
            FLOW_OT_select_part, FLOW_OT_check, stepdown.FLOW_OT_step_down, fix.FLOW_OT_fix, slow.FLOW_OT_slow,
@@ -1986,7 +2143,7 @@ CLASSES = (*sun.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, FlowLink, Flo
            FlowPreferences, workspace.FLOW_OT_workspace)
 CLASSES += tuple(_twin(c) for c in CLASSES if issubclass(c, FlowPanel))
 CLASSES += (nodes.FlowSocketElectric, nodes.FlowSocketFluid) \
-    + nodes.make_nodes(ROLES) + nodes.OPERATORS
+    + nodes.make_nodes(ROLES) + bench_nodes.CLASSES + nodes.OPERATORS
 _handle = None
 # Last: Blender updates every open tree while sockets and nodes are being registered,
 # and crashes if the tree's own class is already there and has just been replaced.
@@ -1995,7 +2152,7 @@ CLASSES += (nodes.FlowNodeTree,)
 
 def register():
     global _handle
-    nodes.draw_node = draw_node
+    nodes.draw_node, bench_nodes.draw_node = draw_node, draw_bench_node
     guide.fill(ROLES, _field_name)
     for cls in CLASSES:
         bpy.utils.register_class(cls)
@@ -2009,6 +2166,8 @@ def register():
     bpy.types.NODE_HT_header.append(draw_header)
     nodes.start()
     anchor.start()
+    leads.start()
+    api.start()
     mend.start()
     fix.start()
     live.start()
@@ -2036,6 +2195,8 @@ def unregister():
     fix.stop()
     mend.stop()
     anchor.stop()
+    api.stop()
+    leads.stop()
     nodes.stop()
     bpy.types.NODE_HT_header.remove(draw_header)
     bpy.types.VIEW3D_MT_add.remove(draw_view_add_menu)

@@ -280,7 +280,7 @@ def _ideas(trial, name, part, text):
                 out.append(_resistor(sim, name, 0, need - have, s.led_amps))
     elif role == 'RESISTOR':
         heat = _watts(float(np.abs(trial.column(name, 'loss')).max()))
-        out.append(Fix(f"Use one that stands {short(heat)} W", {name: dict(max_watts=heat)}))
+        out.append(Fix(f"Use one rated for {short(heat)} W", {name: dict(max_watts=heat)}))
     elif role == 'CAPACITOR':
         if "ripple" in text:
             most = float(np.median(np.abs(trial.column(name, 'ripple'))))
@@ -294,7 +294,7 @@ def _ideas(trial, name, part, text):
             top = float(np.abs(trial.column(name, 'across')).max()) * (1 if direct else math.sqrt(2))
             volts = next((v for v in (6.3, 10, 16, 25, 35, 50, 63, 100, 160, 200, 250, 400, 450, 630, 1000)
                           if v > 1.2 * top), 1.5 * top)
-            out.append(Fix(f"Use one for {short(volts)} V", {name: dict(rated_volts=volts, unrealistic=True)}))
+            out.append(Fix(f"Use one rated for {short(volts)} V", {name: dict(rated_volts=volts, unrealistic=True)}))
     elif role == 'FUSE':
         if "too late" in text:
             thin = [p.safe_amps for side in (0, 1) for p in sim.reach(name, side, {'CABLE', 'SWITCH', 'RELAY'})
@@ -317,7 +317,7 @@ def _ideas(trial, name, part, text):
             top = float(np.abs(trial.column(name, 'flow')).max())
             if s.transistor_type == 'NPN':
                 out.append(Fix("Use a MOSFET", {name: dict(transistor_type='MOSFET')}))
-            out.append(Fix(f"Use one for {short(1.5 * top)} A", {name: dict(rating=1.5 * top)}))
+            out.append(Fix(f"Use one rated for {short(1.5 * top)} A", {name: dict(rating=1.5 * top)}))
     elif role == 'POTENTIOMETER':
         ohms = _step(s.resistance * float(trial.column(name, 'loss').max()) / 0.4, (1.0, 2.0, 5.0, 10.0))
         out.append(Fix(f"Use one of {short(ohms)} ohm", {name: dict(resistance=ohms)}))
@@ -325,9 +325,9 @@ def _ideas(trial, name, part, text):
         amps = _wanted_amps(trial, name)
         if role == 'GENERATOR':
             more = _step(max(1.2 * amps, 1.2 * s.max_amps), (1.0, 1.5, 2.0, 3.0, 5.0, 7.5, 10.0))
-            out.append(Fix(f"Use one that gives {short(more)} A", {name: dict(max_amps=more)}))
+            out.append(Fix(f"Raise its current limit to {short(more)} A", {name: dict(max_amps=more)}))
     elif role == 'BATTERY' and "can't be recharged" in text:
-        out.append(Fix("Add a diode, so it only gives", insert=[
+        out.append(Fix("Add a diode to block reverse current", insert=[
             ('DIODE', _title("Diode", sim.parts['ELECTRIC']), dict(diode_type='SCHOTTKY'), name, 0, True)]))
         for key in ('NIMH', 'LFP'):
             if batteries.TECHNOLOGIES[key][1] * part.shape.bulk() > 0:
@@ -348,11 +348,11 @@ def _ideas(trial, name, part, text):
     elif role in {'CONVERTER', 'INVERTER'}:
         more = 1.5 * max(part.rating.watts, _wanted_amps(trial, name) * (s.ac_volts if role == 'INVERTER' else
                                                                          s.out_volts))
-        out.append(Fix(f"Use one for {short(_step(more, (1.0, 1.5, 2.0, 3.0, 5.0, 7.5, 10.0)))} W", {
+        out.append(Fix(f"Use one rated for {short(_step(more, (1.0, 1.5, 2.0, 3.0, 5.0, 7.5, 10.0)))} W", {
             name: dict(max_watts=_step(more, (1.0, 1.5, 2.0, 3.0, 5.0, 7.5, 10.0)), unrealistic=True)}))
     elif role in {'DIODE', 'RECTIFIER', 'INDUCTOR', 'PWM'} or role == 'RELAY' and "rating" in text:
         top = _step(1.25 * float(np.abs(trial.column(name, 'flow')).max()), (1.0, 1.5, 2.0, 3.0, 5.0, 7.5, 10.0))
-        out.append(Fix(f"Use one for {short(top)} A", {name: dict(rating=top)}))
+        out.append(Fix(f"Use one rated for {short(top)} A", {name: dict(rating=top)}))
     if not out and rated(role, s):
         out = _volts(trial, name, part, *rated(role, s))
     return out
@@ -404,7 +404,7 @@ def _wider(trial, name, part):
     if part.role == 'CABLE':
         s = part.obj.flow_part
         if s.rating:
-            return [Fix(f"Use one for {short(1.25 * amps)} A", {name: dict(rating=1.25 * amps)})] \
+            return [Fix(f"Use one rated for {short(1.25 * amps)} A", {name: dict(rating=1.25 * amps)})] \
                 if amps > s.rating else []
         lost = np.abs(trial.column(name, 'loss')) / np.maximum(np.abs(trial.column(name, 'flow')), 1e-9)
         whole = np.maximum(np.abs(trial.column(name, 'pot')), 1e-9)
@@ -430,9 +430,9 @@ def _key(context):
     return context.scene.name, tuple(check.rows(net)), live.Setup(context.scene).numbers
 
 
-def _testing(context, rows):
-    """Go through the findings, and yield between small bits of work."""
-    found, net = _now['found'], context.scene.flow_net
+def testing(context, rows, found):
+    """Go through the findings, and yield between small bits of work. Puts (fixes that work, how many were tried) into found."""
+    net = context.scene.flow_net
     frames = min(net.frames, TESTS)
     base = Trial(context, frames)
     yield from base.work()
@@ -471,7 +471,8 @@ def work(context, seconds=SPARE):
         return False
     key = _key(context)
     if key != _now['key']:
-        _now.update(key=key, found={}, work=_testing(context, rows), done=False)
+        found = {}
+        _now.update(key=key, found=found, work=testing(context, rows, found), done=False)
     if _now['done']:
         return False
     end = time.perf_counter() + seconds
@@ -550,7 +551,7 @@ def plug_before(context, target, side, role, name, settings, turned=False):
         moves = room = None
     if len(wires) == 1 or moves is None:
         if not wires:
-            raise ValueError("there is no wire at this leg")
+            raise ValueError("there is no wire at this lead")
         wire, end = wires[0]
         w = wire.flow_bench
         moves, spot = (wire, end), ((w.x, w.y) if end == 0 else (w.x2, w.y2))

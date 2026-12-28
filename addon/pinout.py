@@ -13,45 +13,52 @@ WHITE, INK, SOFT = (1.0, 1.0, 1.0), (0.1, 0.19, 0.3), (0.4, 0.5, 0.61)
 
 # {page: (shape, which way you look at it, ((mark, what it is, color), ...), what to watch)}
 PINS = {
-    'RESISTOR': ('AXIAL', "Works either way around", (("1", "Either end", GRAY), ("2", "Either end", GRAY)), "The rings tell the ohms, not the direction"),
-    'INDUCTOR': ('COIL', "Works either way around", (("1", "Either end", GRAY), ("2", "Either end", GRAY)), ""),
-    'FUSE': ('FUSE', "Works either way around", (("1", "Either end", GRAY), ("2", "Either end", GRAY)), ""),
-    'DIODE': ('DIODE', "The ring marks the cathode", (("A", "Anode, current goes in here", RED), ("K", "Cathode, at the ring", DARK)),
-              "Current only flows towards the ring"),
-    'LED': ('LED', "Seen from the side", (("+", "Anode, the long leg", RED), ("-", "Cathode, the short leg", DARK)),
-            "Legs cut off? The flat edge of the rim is on the minus side"),
-    'CAPACITOR': ('CAN', "Seen from the side", (("+", "Plus, the long leg", RED), ("-", "Minus, at the stripe", DARK)),
-                  "The wrong way round it can burst. Small ceramic ones have no direction"),
-    'BUZZER': ('BUZZER', "Seen from the side", (("+", "Plus, the long leg", RED), ("-", "Minus, to ground", DARK)), "The top usually has a small plus sign"),
-    'BULB': ('BULB', "Works either way around", (("1", "Either contact", GRAY), ("2", "Either contact", GRAY)), ""),
-    'MOTOR': ('MOTOR', "Either way around", (("+", "Plus turns it one way", RED), ("-", "Swap both and it turns the other way", DARK)), ""),
-    'POTENTIOMETER': ('KNOB', "Seen from the front", (("+", "One end, to plus", RED), ("Out", "The slider in the middle", BLUE), ("-", "Other end, to ground", DARK)),
-                      "Swap the two ends if it turns the wrong way"),
+    'RESISTOR': ('AXIAL', "No polarity, either orientation works", (("1", "Either lead", GRAY), ("2", "Either lead", GRAY)), "The color bands give the resistance, not a polarity"),
+    'INDUCTOR': ('COIL', "No polarity, either orientation works", (("1", "Either lead", GRAY), ("2", "Either lead", GRAY)), ""),
+    'FUSE': ('FUSE', "No polarity, either orientation works", (("1", "Either lead", GRAY), ("2", "Either lead", GRAY)), ""),
+    'DIODE': ('DIODE', "The band marks the cathode", (("A", "Anode, positive side", RED), ("K", "Cathode, at the band", DARK)),
+              "Current flows from anode to cathode only"),
+    'LED': ('LED', "Side view", (("+", "Anode (positive), the long lead", RED), ("-", "Cathode (negative), the short lead", DARK)),
+            "Leads trimmed? The flat edge of the rim marks the cathode"),
+    'CAPACITOR': ('CAN', "Side view", (("+", "Positive, the long lead", RED), ("-", "Negative, at the stripe", DARK)),
+                  "Reversed polarity can make it burst. Ceramic capacitors are not polarized"),
+    'BUZZER': ('BUZZER', "Side view", (("+", "Positive, the long lead", RED), ("-", "Negative, to ground", DARK)), "The top is usually marked with a + sign"),
+    'BULB': ('BULB', "No polarity, either orientation works", (("1", "Either contact", GRAY), ("2", "Either contact", GRAY)), ""),
+    'MOTOR': ('MOTOR', "Reversible", (("+", "Positive terminal", RED), ("-", "Negative. Reverse the polarity to reverse the rotation", DARK)), ""),
+    'POTENTIOMETER': ('KNOB', "Front view", (("+", "End terminal, to the supply", RED), ("Out", "Wiper, the output", BLUE), ("-", "End terminal, to ground", DARK)),
+                      "Swap the end terminals to reverse the direction"),
     'NPN': ('TO92', "Flat side facing you", (("C", "Collector, from the load", RED), ("B", "Base, through a resistor", BLUE), ("E", "Emitter, to ground", DARK)),
             "This is a BC547. A 2N3904 has E on the left and C on the right"),
-    'MOSFET': ('TO220', "Print facing you, metal at the back", (("G", "Gate, from the pin", BLUE), ("D", "Drain, from the load", RED), ("S", "Source, to ground", DARK)),
-               "This is an IRLZ44N. Its metal back is joined to the drain"),
-    'PUSHBUTTON': ('BUTTON', "Seen from above", (("1", "Pair 1, always joined", BLUE), ("2", "Pair 2, always joined", AMBER)),
-                   "Pressing it joins 1 with 2. Set it across the ditch"),
-    'RELAY': ('RELAY', "On this breadboard, from above", (("Coil", "Two legs, 5 V and ground, either way", BLUE), ("COM", "In, joined to NO when the coil is on", RED),
-                                                        ("NO", "Out, open while it rests", GREEN)),
+    'MOSFET': ('TO220', "Marking facing you, tab at the back", (("G", "Gate, the control input", BLUE), ("D", "Drain, from the load", RED), ("S", "Source, to ground", DARK)),
+               "This is an IRLZ44N. Its metal tab is connected to the drain"),
+    'PUSHBUTTON': ('BUTTON', "Top view", (("1", "Contact 1, both leads connected", BLUE), ("2", "Contact 2, both leads connected", AMBER)),
+                   "Pressing it connects 1 to 2. Place it across the center channel"),
+    'RELAY': ('RELAY', "On this breadboard, top view", (("Coil", "Coil, 5 V and ground, no polarity", BLUE), ("COM", "Common, connects to NO when energized", RED),
+                                                        ("NO", "Normally open contact", GREEN)),
               "The real SRD-05VDC-SL-C has COM between both coil legs, and NO and NC at the other end. Its case shows which is which"),
-    'TMP36': ('TO92', "Flat side facing you", (("+", "Plus, 2.7 to 5.5 V", RED), ("Out", "Volts for an analog pin", BLUE), ("-", "Ground", DARK)),
-              "The wrong way round it gets hot"),
-    'LDR': ('MODULE', "On this breadboard", (("+", "Plus, 3.3 or 5 V", RED), ("Out", "Volts for an analog pin", BLUE), ("-", "Ground", DARK)),
-            "The bare GL5528 has two legs and no direction"),
-    'SHARP': ('EYES', "On this breadboard", (("+", "Plus, 5 V", RED), ("Out", "Volts for an analog pin", BLUE), ("-", "Ground", DARK)),
-              "The plug of the real one has another order: 1 out, 2 ground, 3 plus"),
-    'PIR': ('DOME', "Pins down, dome facing you", (("+", "VCC, 5 to 20 V", RED), ("Out", "3.3 V while it sees motion", BLUE), ("-", "GND", DARK)),
-            "Makers differ. Trust the print on the board"),
-    'SOIL': ('PROBE', "On this breadboard", (("+", "VCC, 3.3 to 5.5 V", RED), ("Out", "AOUT, for an analog pin", BLUE), ("-", "GND", DARK)),
-             "On the plug of a real one the order can differ. Go by the print"),
-    'BENCHSUPPLY': ('POSTS', "Two terminals", (("+", "Red", RED), ("-", "Black, join it with the ground of your board", DARK)), ""),
-    'BLOCK9V': ('SNAPS', "Seen from above", (("+", "The small round snap", RED), ("-", "The larger open snap", DARK)), ""),
-    'FOURAA': ('CELLS', "Four cells in a row", (("+", "Red wire", RED), ("-", "Black wire", DARK)), "The flat end of each cell goes to the spring"),
-    'LIPO': ('POUCH', "Two wires", (("+", "Red wire", RED), ("-", "Black wire", DARK)), "Some sellers swap the wires in the plug. Check before you plug it in"),
-    'BREADBOARD': ('BOARD', "What is joined under the plastic", (("+", "Long line, all joined", RED), ("-", "Long line, all joined", BLUE),
-                                                                 ("a-e", "Each short column is joined", GREEN), ("f-j", "Same, apart from a-e", GREEN)), ""),
+    'TMP36': ('TO92', "Flat side facing you", (("+", "VCC, 2.7 to 5.5 V", RED), ("Out", "Analog output", BLUE), ("-", "Ground", DARK)),
+              "Reversed polarity overheats it"),
+    'LDR': ('MODULE', "On this breadboard", (("+", "VCC, 3.3 or 5 V", RED), ("Out", "Analog output", BLUE), ("-", "Ground", DARK)),
+            "A bare GL5528 photoresistor has two leads and no polarity"),
+    'SHARP': ('EYES', "On this breadboard", (("+", "VCC, 5 V", RED), ("Out", "Analog output", BLUE), ("-", "Ground", DARK)),
+              "The connector of the real one has another order: 1 output, 2 ground, 3 VCC"),
+    'PIR': ('DOME', "Pins down, lens facing you", (("+", "VCC, 5 to 20 V", RED), ("Out", "Digital output, 3.3 V on motion", BLUE), ("-", "GND", DARK)),
+            "Pinouts differ between manufacturers. Follow the silkscreen"),
+    'SOIL': ('PROBE', "On this breadboard", (("+", "VCC, 3.3 to 5.5 V", RED), ("Out", "AOUT, analog output", BLUE), ("-", "GND", DARK)),
+             "The connector of a real one can be ordered differently. Follow the silkscreen"),
+    'LEVEL': ('MODULE', "On this breadboard", (("+", "VCC, 3.3 to 5.5 V", RED), ("Out", "Signal, analog output", BLUE), ("-", "GND", DARK)),
+              "The connector of the real one starts with GND. Follow the silkscreen"),
+    'FLOW': ('MODULE', "On this breadboard", (("+", "VCC, the red wire", RED), ("Out", "Signal, the green wire", BLUE), ("-", "Ground, the black wire", DARK)),
+             "The connector of the real one has the signal first"),
+    'PRESSURE': ('MODULE', "On this breadboard", (("+", "VCC, 5 V, the red wire", RED), ("Out", "Signal, the yellow wire", BLUE), ("-", "Ground, the black wire", DARK)),
+                 "The connector of the real one has the signal first"),
+    'TERMINAL': ('SCREW', "Side view", (("1", "Connected to the screw terminal", GREEN),), "Loosen the screw, insert 5 mm of stripped wire, tighten"),
+    'BENCHSUPPLY': ('POSTS', "Binding posts", (("+", "Positive terminal, red", RED), ("-", "Negative terminal, black, to common ground", DARK)), ""),
+    'BLOCK9V': ('SNAPS', "Top view", (("+", "Positive, the small round snap", RED), ("-", "Negative, the larger hexagonal snap", DARK)), ""),
+    'FOURAA': ('CELLS', "Four cells in series", (("+", "Positive lead, red", RED), ("-", "Negative lead, black", DARK)), "The flat negative end of each cell faces the spring"),
+    'LIPO': ('POUCH', "Two leads", (("+", "Positive lead, red", RED), ("-", "Negative lead, black", DARK)), "Connector polarity is not standardized. Verify it before you connect"),
+    'BREADBOARD': ('BOARD', "Internal connections", (("+", "Positive power rail", RED), ("-", "Ground rail", BLUE),
+                                                                 ("a-e", "Terminal strip, one per column", GREEN), ("f-j", "Terminal strip, separate from a-e", GREEN)), ""),
 }
 SHOWS = {'TRANSISTOR': ('NPN', 'MOSFET')}        # pages that show the diagrams of others
 
@@ -269,6 +276,14 @@ def _shape(d, shape):
         d.fan([(58, 64), (102, 64), (102, 90), (80, 99), (58, 90)], (0.12, 0.15, 0.2))
         d.box(66, 66, 94, 88, (0.24, 0.3, 0.38), 2)
         d.print(80, 77, "in soil", WHITE, 7)
+    elif shape == 'SCREW':
+        d.leg(80, 22, 40)
+        d.box(58, 38, 102, 88, (0.12, 0.55, 0.32), 4)
+        d.circle(80, 88, 11, METAL)
+        d.line([(73, 88), (87, 88)], CASE, 2.5)
+        d.box(92, 50, 104, 66, CASE, 2)
+        d.line([(100, 58), (146, 58)], RED, 6)
+        d.tag(80, 12, 0)
     elif shape == 'POSTS':
         d.box(34, 26, 126, 96, (0.82, 0.86, 0.91), 5)
         d.box(46, 62, 114, 88, (0.12, 0.3, 0.26), 3)
@@ -395,6 +410,11 @@ def _board(pen, page, x0, y1, x1, ui):
                 row(pin, middle + (6 * ui if right else -6 * ui), y - (k + 0.5) * step, right)
         y -= len(side[0]) * step
     return y
+
+
+def broad(pen, page, ui):
+    """How wide the short diagram of a page has to be for its longest line."""
+    return max(pen.wide(text, 10 * ui) for _mark, text, _tone in PINS[page][2]) + 42 * ui
 
 
 def tall(pen, page, wide, ui, brief=False):

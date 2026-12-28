@@ -12,25 +12,26 @@ import numpy as np
 from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, StringProperty
 
-from . import bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, hover, model, models, nodes, pinout, signals
+from . import bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, hover, leads, live, components, model, models, nodes, pin_label, pin_menu, pinout, scenery, signals
 from .canvas import Canvas, clipped, margins
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix
 
 EDITOR = 'FlowBenchTree'
 LOOSE = {'SUPPLY', 'BLOCK9V', 'FOURAA', 'LIPO', 'MOTOR', 'BOARD'}      # these lie beside the breadboard
 CARDS = {'NPN': "NPN", 'MOSFET': "FET", 'TEMPERATURE': "TEMP", 'LIGHT': "LIGHT", 'DISTANCE': "DIST", 'MOTION': "MOVE",
-         'MOISTURE': "SOIL"}     # they stand on edge, so from above they get a card
+         'MOISTURE': "SOIL", 'LEVEL': "LEVEL", 'FLOW': "FLOW", 'PRESSURE': "PSI"}     # they stand on edge, so from above they get a card
 GLOWS = {'RED': (1.0, 0.2, 0.12), 'YELLOW': (1.0, 0.78, 0.1), 'GREEN': (0.15, 0.9, 0.3), 'BLUE': (0.2, 0.5, 1.0),
          'WHITE': (0.75, 0.9, 1.0)}
-CAPS = (('D', "on and off"), ('P', "PWM"), ('A', "measures volts"), ('U', "pull-up"))
+CAPS = (('D', "digital output"), ('P', "PWM"), ('A', "analog input"), ('U', "pull-up"))
 RAIL, TILE = 176, 106       # width of the list of groups, and of a part in the grid
 SHORT = {'HIGH': "ON", 'LOW': "OFF", 'BLINK': "BLINK", 'PWM': "PWM", 'FADE': "FADE", 'RULE': "RULE", 'FOLLOW': "FOLLOW",
          'PULLUP': "PULL UP"}
 
 # Where the view is, in steps on the bench, and what the mouse does there
 now = {'x': 31.0, 'y': 2.0, 'zoom': 0.0, 'pick': None, 'mouse': None, 'tool': None, 'turn': 0, 'open': 'BOARDS', 'drag': None,
-       'tick': 0.0, 'note': "", 'region': None,
-       'scroll': 0.0, 'most': 0.0, 'rail': 0.0, 'rail_most': 0.0, 'tray': (0.0, 0.0, 0.0), 'spun': 0.0}
+       'tick': 0.0, 'note': "", 'region': None, 'menu': None,
+       'scroll': 0.0, 'most': 0.0, 'rail': 0.0, 'rail_most': 0.0, 'tray': (0.0, 0.0, 0.0), 'spun': 0.0,
+       'code': "", 'side': 1e9}       # the board whose program is open, and where that panel begins
 _spin = {}          # {page: [how far its model in the grid is turned, how lit up it is]}
 _shapes, _bounds, _canvas, _rides = {}, {}, {}, {}
 
@@ -197,7 +198,10 @@ def pick(scene, x, y):
     small = [(r, o) for r, o in ((rect(o.flow_bench), o) for o in found if o.flow_bench.kind != 'BOARD' and not bench.KINDS[o.flow_bench.kind].reach)
              if r[0] <= x <= r[2] and r[1] <= y <= r[3]]
     if small:
-        return 'PART', min(small, key=lambda row: (row[0][2] - row[0][0]) * (row[0][3] - row[0][1]))[1].name, None
+        obj = min(small, key=lambda row: (row[0][2] - row[0][0]) * (row[0][3] - row[0][1]))[1]
+        near = [(math.hypot(leg[0] - x, leg[1] - y), k) for k, leg in enumerate(bench.legs(obj))]
+        far, k = min(near) if near else (9, 0)
+        return 'PART', obj.name, k if far < 0.45 and obj.flow_bench.kind not in bench.TOGGLES else None
     if spot:
         return 'HOLE', "", spot
     for obj in found:
@@ -334,15 +338,26 @@ def _prints(eye, pen, obj):
                 pen.text(px - pen.wide(text, size * 0.8) / 2, py - size * 0.3, text, size * 0.8, (*SOFT, 0.9))
 
 
+def doing(obj, rules=True):
+    """{pin label: what it does in a word} of a board, by its rules or by its program."""
+    b = obj.flow_bench
+    if not brain.maker_of(obj):
+        return {p.name: SHORT[p.mode] + (f" {p.duty:.0f}%" if p.mode == 'PWM' else "") for p in b.pins if p.mode != 'INPUT'} if rules else {}
+    out = {}
+    for label, (how, share) in live.board(bpy.context.scene, obj.name)[0].items():
+        out[label] = "PULL UP" if how == 'UP' else "HIGH" if share >= 1 else "LOW" if share <= 0 else f"PWM {100 * share:.0f}%"
+    return out
+
+
 def _pins(eye, pen, over, tilted, obj, pins):
     """The print beside the pins of a board, and what each of them does now."""
     b, board = obj.flow_bench, boards.BOARDS[obj.flow_bench.board]
     middle, size = sum({p.y for p in board.pins}) / len({p.y for p in board.pins}), min(eye.z * 0.68, 11 * eye.ui)
-    rules = {p.name: p for p in b.pins if p.mode != 'INPUT'}
+    does = doing(obj)
     for k, ((x, y, _side, label), pin) in enumerate(zip(bench.legs(obj), board.pins)):
         px, py = eye.to(x, y)
-        rule, volts = rules.get(label), pins.get((obj.name, k), (None,))[0]
-        if rule:
+        word, volts = does.get(label), pins.get((obj.name, k), (None,))[0]
+        if word:
             high = min(max((volts or 0.0) / board.logic, 0), 1)
             over.circle(px, py, eye.z * 0.5, (*WARM, 0.95), 18)
             over.circle(px, py, eye.z * 0.32, (*_mix((0.18, 0.12, 0.1), (1.0, 0.9, 0.5), high), 1), 14)
@@ -354,8 +369,7 @@ def _pins(eye, pen, over, tilted, obj, pins):
             if pin.x >= 37 and b.board == 'MEGA':
                 continue
             tilted.append((px, py + (0.75 if up else -0.75) * eye.z, shown, size, (*tone, 1), not up))
-            if rule and eye.z >= 10 * eye.ui and not board.plugs:
-                word = SHORT[rule.mode] + (f" {rule.duty:.0f}%" if rule.mode == 'PWM' else "")
+            if word and eye.z >= 10 * eye.ui and not board.plugs:
                 tilted.append((px, py + (-0.9 if up else 0.9) * eye.z, word, size * 0.85, (0.82, 0.26, 0.04, 1), up))
     x0, y0, x1, y1 = rect(b)
     text = board.label
@@ -386,6 +400,27 @@ def _card(eye, pen, obj, lit):
         for x, y, _side, label in bench.legs(obj):
             px, py = eye.to(x + dx * 1.35, y + dy * 1.35)
             pen.text(px - pen.wide(label, size * 0.62) / 2, py - size * 0.2, label, size * 0.62, (*ICE, 0.95))
+
+
+def _terminal(eye, pen, obj, lit):
+    """A screw terminal, and where its wire goes."""
+    b, target = obj.flow_bench, leads.goes_to(obj)
+    x0, y0, x1, y1 = rect(b)
+    a, c = eye.to(x0, y0), eye.to(x1, y1)
+    pen.box(*a, *c, (*_mix((0.16, 0.66, 0.4), WHITE, 0.3 * lit), 1), 0.2 * eye.z, (*INK, 0.5), (0.1, 0.5, 0.3, 1))
+    dx, dy = bench._turned(0, 0.75, b.turn)
+    pen.circle(*eye.to(b.x + dx, b.y + dy), eye.z * 0.34, (0.78, 0.82, 0.86, 1), 14)
+    pen.line([eye.to(b.x + dx - 0.25, b.y + dy), eye.to(b.x + dx + 0.25, b.y + dy)], (*INK, 0.8))
+    text, size = target.name if target else "Choose a part", min(eye.z * 0.85, 11 * eye.ui)
+    text = pen.fit(text, size, 9 * eye.z if not lit else 1e4)
+    wide = pen.wide(text, size, 0, True) + 14 * eye.ui + size
+    color = bench_make.WIRES[b.tint][2] if target else WARM
+    dx, dy = bench._turned(0, 2.2, b.turn)
+    x, y = eye.to(b.x + dx, b.y + dy)
+    x -= wide / 2 if not dx else 0 if dx > 0 else wide
+    pen.box(x, y - size * 0.85, x + wide, y + size * 0.85, (*WHITE, 0.96), size * 0.8, (*color, 1), (*ICE, 0.96))
+    pen.icon('NEXT', x + 6 * eye.ui, y - size * 0.4, size * 0.8, (*color, 1))
+    pen.text(x + 8 * eye.ui + size, y - size * 0.36, text, size, (*INK, 1), True)
 
 
 def _live_marks(eye, pen, obj, pins, scene):
@@ -495,6 +530,8 @@ def _tip(pen, x, y, lines, room, ui, page=None):
     size, pad = 11.5 * ui, 14 * ui
     wide = max(pen.wide(line, size, 0, k == 0) for k, line in enumerate(lines)) + 2 * pad
     deep = pinout.tall(pen, page, 0, ui, True) + 4 * ui if page else 0
+    if page:
+        wide = max(wide, pinout.broad(pen, page, ui) + 2 * pad)
     tall = len(lines) * size * 1.5 + 18 * ui + deep
     if tall > room[3] - room[1] - 12 * ui and page:
         page, tall = None, tall - deep
@@ -506,7 +543,7 @@ def _tip(pen, x, y, lines, room, ui, page=None):
     for k, line in enumerate(lines):
         pen.text(x + pad, y + tall - 5 * ui - (k + 1) * size * 1.5, line, size, (*(INK if k < 2 else SOFT), 1), k == 0)
     if page:
-        middle, half = x + wide / 2, min(wide / 2 - pad, 120 * ui)
+        middle, half = x + wide / 2, min(wide / 2 - pad, max(120 * ui, pinout.broad(pen, page, ui) / 2))
         pinout.draw(pen, page, middle - half, y + deep + 2 * ui, middle + half, ui, True)
 
 
@@ -518,24 +555,6 @@ def pin_at(found, spot):
                 if leg[:2] == spot:
                     return obj, k
     return None
-
-
-def pin_text(obj, k, pins):
-    """What to say about a pin of a board."""
-    b, board = obj.flow_bench, boards.BOARDS[obj.flow_bench.board]
-    pin, rule = board.pins[k], bench_make.rule(obj, board.pins[k].label)
-    volts, amps, most = pins.get((obj.name, k), (None, 0, 0))
-    said = f"{display._num(volts)} V, gives {display._scaled(max(-amps, 0), 'A')}" if volts is not None else "Nothing plugged in"
-    if pin.rail:
-        what = {'V5': "Gives 5 V", 'V3': "Gives 3.3 V", 'GND': "Ground, the way back", 'VIN': "Takes the volts of a battery"}[pin.rail]
-        return [f"Pin {pin.label}", said, what]
-    if pin.gpio is None:
-        return [f"Pin {pin.label}", "Taken by the memory chip, so leave it alone" if 'F' in pin.caps else "Has no use here"]
-    caps = "Only listens" + (", measures volts" if 'A' in pin.caps else "") if 'I' in pin.caps else \
-        "Can do " + ", ".join(text for key, text in CAPS if key in pin.caps)
-    does = f"Does: {rule_text(rule, board)}" if rule and rule.mode != 'INPUT' else "Does: listens"
-    return [f"Pin {pin.label}", said, does, caps, f"Up to {board.usual * 1000:.0f} mA" if 'D' in pin.caps else "",
-            "Also used at the start, so better pick another" if 'S' in pin.caps else "", "Click to give it a rule"]
 
 
 def rule_text(rule, board):
@@ -605,9 +624,58 @@ def _tray(wide, ui):
     return count, (count * TILE + (count - 1) * 12 + 40) * ui
 
 
+def _coded(scene):
+    """The board whose program is open at the right, and the add-on that draws it, or None."""
+    obj = scene.objects.get(now['code']) if now['code'] else None
+    maker = brain.maker_of(obj) if obj and bench.is_bench(obj) else None
+    return (obj, maker) if maker and hasattr(maker, 'panel') else None
+
+
+def _side(room, ui, scene=None):
+    """How much of the right is taken by a program."""
+    if not _coded(scene or bpy.context.scene):
+        return 0.0
+    wide = room[2] - room[0]
+    return min(max(0.4 * wide, 380 * ui), 620 * ui, wide - 20 * ui)
+
+
+def _program(pen, scene, room, ui):
+    """The panel with the program of a board. The add-on that runs it draws what is inside of the frame."""
+    obj, maker = _coded(scene)
+    x0, y0, x1, y1 = room[2] - _side(room, ui, scene), room[1], room[2], room[3]
+    now['side'] = x0
+    for k in range(4):
+        pen.box(x0 - (3 + 3 * k) * ui, y0, x0, y1, (0.1, 0.3, 0.45, 0.05))
+    pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.985), low=(*ICE, 0.985))
+    pen.box(x0, y0, x0 + 3 * ui, y1, (*CYAN, 1), low=(*_mix(CYAN, WHITE, 0.6), 1))
+    pen.spot(x0, y0, x1, y1, 'NOTHING')
+    left, right, y = x0 + 26 * ui, x1 - 24 * ui, y1 - 32 * ui
+    at = pen.text(left, y, "PROGRAM", 15 * ui, (*INK, 1), True, apart=1.5 * ui)
+    pen.text(at + 10 * ui, y + 1 * ui, "プログラム", 9 * ui, (*CYAN, 1), apart=2 * ui)
+    size = 24 * ui
+    lit = now['pick'] == ('CODE', obj.name, None)
+    pen.box(right - size, y - 7 * ui, right, y + 17 * ui, (*_mix(WHITE, WARM if lit else CYAN, 0.35 if lit else 0.1), 1), 7 * ui, (*(WARM if lit else CYAN), 0.9))
+    for a, b in ((8, 16), (16, 8)):
+        pen.line([(right - size + 8 * ui, y - 7 * ui + a * ui), (right - size + 16 * ui, y - 7 * ui + b * ui)], (*INK, 1))
+    pen.spot(right - size, y - 7 * ui, right, y + 17 * ui, 'CODE', obj.name)
+    room_ = right - size - at - 90 * ui
+    if room_ > 60 * ui:
+        name = pen.fit(obj.name, 11 * ui, room_)
+        pen.text(right - size - 14 * ui - pen.wide(name, 11 * ui), y + 1 * ui, name, 11 * ui, (*SOFT, 1))
+    pen.line([(left, y - 14 * ui), (right, y - 14 * ui)], (*CYAN, 0.6))
+    pick_ = now['pick'][1] if now['pick'] and now['pick'][0] == 'BRAIN' else None
+    try:
+        return maker.panel(pen, (left, y0 + 18 * ui, right, y - 26 * ui), ui, scene, obj, pick_)
+    except Exception as err:       # code of another add-on must not stop the drawing
+        pen.text(left, y - 50 * ui, pen.fit(f"This program can't be shown: {err}", 11 * ui, right - left), 11 * ui, (*INK, 1))
+    return None
+
+
 def _covered(room, ui):
     """How much of the left is taken by the list and the parts."""
     wide = room[2] - room[0]
+    if wide - _side(room, ui) < 560 * ui and _coded(bpy.context.scene):
+        return 0.0
     return RAIL * ui + _tray(wide, ui)[1] if wide > 420 * ui else 0.0
 
 
@@ -771,7 +839,7 @@ def _info(pen, scene, obj, x0, x1, y0, y1, ui, pins):
     _sheet(pen, x0, low, right, y, ui)
     page = pinout.of(obj.flow_bench.kind) if obj and obj.flow_bench.kind not in {'CONTROLLER', 'WIRE'} else None
     if page:
-        broad, deep = 210 * ui, pinout.tall(pen, page, 0, ui, True) + 44 * ui
+        broad, deep = min(max(210 * ui, pinout.broad(pen, page, ui) + 2 * pad), 340 * ui), pinout.tall(pen, page, 0, ui, True) + 44 * ui
         if x0 - 10 * ui - broad > first + 10 * ui and deep < y1 - y0 - 2 * edge:
             a, c = x0 - 10 * ui - broad, x0 - 10 * ui
             _sheet(pen, a, low, c, low + deep, ui)
@@ -798,7 +866,13 @@ def _info(pen, scene, obj, x0, x1, y0, y1, ui, pins):
     if obj:
         kind, y = obj.flow_bench.kind, low + 13 * ui
         buttons = [("Settings", 'SETTINGS'), ("Guide", 'READ')]
-        if not bench.KINDS[kind].reach and kind != 'BOARD':
+        if kind == 'TERMINAL':
+            buttons[0] = "Leads To", 'LEAD'
+        elif obj.flow_part.role == 'SENSOR' and obj.flow_part.sensor_type in components.WATCHERS:
+            buttons[0] = "Watch", 'LEAD'
+        elif kind == 'CONTROLLER' and brain.makers():
+            buttons.insert(0, ("Code", 'CODE'))
+        elif not bench.KINDS[kind].reach and kind != 'BOARD':
             buttons.append(("Turn", 'TURN'))
         buttons.append(("Delete", 'DELETE'))
         each = (wide - 2 * pad - 7 * ui * (len(buttons) - 1)) / len(buttons)
@@ -814,36 +888,74 @@ def _sheet(pen, x0, y0, x1, y1, ui):
     pen.spot(x0, y0, x1, y1, 'NOTHING')
 
 
-def _button(pen, x, y, wide, text, action, what, ui, color=CYAN):
+def _button(pen, x, y, wide, text, action, what, ui, color=CYAN, tall=22):
     lit = now['pick'] == (action, what, None)
-    pen.box(x, y, x + wide, y + 22 * ui, (*_mix(WHITE, color, 0.55 if lit else 0.12), 1), 11 * ui, (*color, 0.95), (*_mix(ICE, color, 0.6 if lit else 0.2), 1))
-    size = 10.5 * ui
+    pen.box(x, y, x + wide, y + tall * ui, (*_mix(WHITE, color, 0.55 if lit else 0.12), 1), tall / 2 * ui, (*color, 0.95), (*_mix(ICE, color, 0.6 if lit else 0.2), 1))
+    size = (10.5 if tall < 30 else 12) * ui
     text = pen.fit(text, size, wide - 12 * ui, 0, True)
-    pen.text(x + (wide - pen.wide(text, size, 0, True)) / 2, y + 7 * ui, text, size, (*INK, 1), True)
-    pen.spot(x, y, x + wide, y + 22 * ui, action, what)
+    pen.text(x + (wide - pen.wide(text, size, 0, True)) / 2, y + tall / 2 * ui - size * 0.38, text, size, (*INK, 1), True)
+    pen.spot(x, y, x + wide, y + tall * ui, action, what)
 
 
-HINTS = {None: "Drag from a hole to a hole for a wire. Drag parts to move them. Scroll to zoom, middle mouse to move the view",
+HINTS = {None: "Click a hole or a pin to add parts there. Drag from a hole to a hole for a wire. Drag parts to move them. Scroll to zoom, middle mouse to move the view",
          'PART': "Drag to move, R turns, X deletes, right click opens its page in the Parts Guide", 'END': "Drag this end to another hole",
-         'PIN': "Click for a rule, drag for a wire", 'HOLE': "Drag to another hole for a wire", 'BOARD': "Drag to move the breadboard"}
+         'PIN': "Click to add parts or set its rule, drag for a wire, right click for the Parts Guide",
+         'HOLE': "Click to add parts, drag to another hole for a wire", 'BOARD': "Drag to move the breadboard"}
 
 
 def _welcome(pen, room, ui):
-    """What an empty bench offers."""
-    cx, cy = (room[0] + room[2]) / 2, (room[1] + room[3]) / 2 + 60 * ui
-    for text, size, y, tone in (("Build a circuit on the breadboard", 19, 0, INK), ("It is drawn from above here, built in 3D and simulated at once", 11.5, -22, SOFT)):
-        pen.text(cx - pen.wide(text, size * ui, 0, size > 15) / 2, cy + y * ui, text, size * ui, (*tone, 1), size > 15)
-    rows = [("Empty Breadboard and Uno", 'START', None), *((row[0], 'PLAN', key) for key, row in bench_plans.PLANS.items())]
-    wide, y = 190 * ui, cy - 58 * ui
-    for k, (text, action, what) in enumerate(rows):
-        x = cx - wide - 5 * ui if k % 2 else cx + 5 * ui
-        if k == 0:
-            _button(pen, cx - wide / 2, y, wide, text, action, what, ui, WARM)
-            y -= 36 * ui
-            continue
-        _button(pen, x, y, wide, text, action, what, ui)
-        if k % 2 == 0:
-            y -= 30 * ui
+    """What an empty bench offers: a card with buttons, roomy where there is room."""
+    ui *= min(max((room[3] - room[1]) / (300 * ui), 0.6), 1.0)
+    plans = list(bench_plans.PLANS.items())
+    across = min(room[2] - room[0] - 40 * ui, 780 * ui)
+    each = 3 if across > 640 * ui else 2 if across > 400 * ui else 1
+    space = room[3] - room[1] - 32 * ui
+    for each, high in ((each, 34), (each, 30), (each + (across > 600 * ui), 30), (each + (across > 600 * ui), 26)):     # tighter where the editor is low
+        lines = math.ceil(len(plans) / each)
+        whole = lambda k, lines=lines, high=high: (2 * (12 + 18 * k) + 26 + 24 * k + 40 + 20 * k + 16 + 12 * k + lines * (high + 12 * k) - 12 * k) * ui
+        if whole(0.3) <= space:
+            break
+    k = min(max((space - whole(0)) / (whole(1) - whole(0)), 0.12), 1.0)      # how generous the gaps can be
+    pad, tall = (12 + 18 * k) * ui, whole(k)
+    pad_x = max(pad, 22 * ui)
+    cx, cy = (room[0] + room[2]) / 2, (room[1] + room[3]) / 2
+    x0, x1, top = cx - across / 2, cx + across / 2, min(cy + tall / 2, room[3] - 8 * ui)
+    for j in range(4):
+        off = (3 + 4 * j) * ui
+        pen.box(x0 - off, top - tall - off - 3 * ui, x1 + off, top + off - 3 * ui, (0.1, 0.25, 0.4, 0.035), 20 * ui)
+    pen.box(x0, top - tall, x1, top, (*WHITE, 0.9), 16 * ui, (*CYAN, 0.55), (*WHITE, 0.74))
+    y = top - pad - 20 * ui
+    for text, size, drop, tone in (("Build a circuit on the breadboard", 19, 0, INK),
+                                   ("Drag a part in from the left, or start with one of these", 11.5, 22, SOFT)):
+        y -= drop * ui
+        text = pen.fit(text, size * ui, across - 2 * pad_x)
+        pen.text(cx - pen.wide(text, size * ui, 0, size > 15) / 2, y, text, size * ui, (*tone, 1), size > 15)
+    y -= (24 * k + 40) * ui
+    wide = min(250 * ui, across - 2 * pad_x)
+    _button(pen, cx - wide / 2, y, wide, "Empty Breadboard and Uno", 'START', None, ui, WARM, 36)
+    y -= (20 * k + 16) * ui
+    pen.line([(x0 + pad_x, y + (10 * k + 8) * ui), (x1 - pad_x, y + (10 * k + 8) * ui)], (*CYAN, 0.35))
+    gap = 14 * ui
+    wide = (across - 2 * pad_x - gap * (each - 1)) / each
+    for n, (key, row) in enumerate(plans):
+        if n % each == 0:
+            y -= high * ui + (12 * k * ui if n else 0)
+            left = min(each, len(plans) - n)
+            x = cx - (left * wide + (left - 1) * gap) / 2       # a last line that is not full stands in the middle
+        _button(pen, x, y, wide, pen.fit(row[0], 11 * ui, wide - 16 * ui, 0, True), 'PLAN', key, ui, CYAN, high)
+        x += wide + gap
+
+
+def _landing(pen, eye, ui):
+    """Shows where a part goes that is dragged onto an empty bench."""
+    kind, _space, board = now['tool'].partition(" ")
+    ground = _ground([], kind, board or 'UNO')
+    if ground:
+        x0, y0, x1, y1 = rect(ground.flow_bench)
+        a, b = eye.to(x0, y0), eye.to(x1, y1)
+        pen.box(*a, *b, (*WHITE, 0.55), 8 * ui, (*CYAN, 0.8), (*ICE, 0.55))
+        for low, high in ((0.12, 0.44), (0.56, 0.88)):
+            pen.box(a[0] + 10 * ui, a[1] + (b[1] - a[1]) * low, b[0] - 10 * ui, a[1] + (b[1] - a[1]) * high, (*CYAN, 0.1), 6 * ui)
 
 
 def draw():
@@ -859,14 +971,7 @@ def draw():
     eye, pins = Eye(region, ui), values(scene)
     _ride(scene, pins)
     back, low, mid, top, over = (Canvas(ui) for _ in range(5))
-    guide.backdrop(back, 0, 0, region.width, region.height)
-    step = eye.z * 5
-    x, y = eye.to(math.floor((0 - eye.cx) / step) * 5 + round(now['x'] / 5) * 5, 0)
-    for k in range(int(region.width / step) + 3):       # a quiet grid
-        back.line([(x + k * step, 0), (x + k * step, region.height)], (*CYAN, 0.07))
-    y = eye.to(0, round((now['y'] - eye.cy / eye.z) / 5) * 5)[1]
-    for k in range(int(region.height / step) + 3):
-        back.line([(0, y + k * step), (region.width, y + k * step)], (*CYAN, 0.07))
+    scenery.draw(region, eye.to(0, 0), eye.z * 2, ui, (room[0] + _covered(room, ui), room[2] - _side(room, ui, scene)))
     kinds = {}
     for obj in found:
         kinds.setdefault('BOARD' if obj.flow_bench.kind == 'BOARD' else 'WIRE' if obj.flow_bench.kind == 'WIRE' else
@@ -900,13 +1005,15 @@ def draw():
     gpu.state.blend_set('ALPHA')
     for group in ('BIG', 'PART'):
         for obj in kinds.get(group, ()):
-            if obj.flow_bench.kind not in CARDS:
+            if obj.flow_bench.kind not in CARDS and obj.flow_bench.kind != 'TERMINAL':
                 _stamp(eye, obj)
     for group in ('BIG', 'PART'):
         for obj in kinds.get(group, ()):
             b, lit = obj.flow_bench, max(hover.lit(obj.name), 0.7 * (obj.name == picked))
             if b.kind in CARDS:
                 _card(eye, mid, obj, lit)
+            elif b.kind == 'TERMINAL':
+                _terminal(eye, top, obj, max(lit, obj.select_get()))
             if b.kind == 'CONTROLLER':
                 _pins(eye, mid, mid, tilted, obj, pins)
             _live_marks(eye, mid, obj, pins, scene)
@@ -918,6 +1025,8 @@ def draw():
     _tilted(tilted)
     _wires(eye, top, found, pins, scene, picked)
     _legs(eye, top, found, picked)
+    if not found and now['tool']:
+        _landing(top, eye, ui)
     _ghosts(eye, top, scene, found)
     for obj in found:
         level = check.level(rows, obj.name)
@@ -931,16 +1040,23 @@ def draw():
             top.spot(x - 9 * ui, y, x + 9 * ui, y + 18 * ui, 'CHOOSE', obj.name)
     top.draw(1.3)
     tray, menu, covered = None, None, _covered(room, ui)
+    full, side = room, _side(room, ui, scene)
     now['tray'] = 0.0, 0.0, 0.0
     if covered:
         menu, tray = _palette(over, room, ui)
         room = (room[0] + covered, *room[1:])
-    if not found:
+    room, now['side'] = (*room[:2], room[2] - side, room[3]), 1e9
+    if not found and not now['tool']:
         _welcome(over, room, ui)
     elif not drag:
         _info(over, scene, chosen(scene), room[0], room[2], room[1], room[3], ui, pins)
     _status(over, scene, found, room, ui)
+    clipped_ = _program(over, scene, full, ui) if side else None
     over.draw(1.3)
+    for pen, box in clipped_ or ():
+        pen.cut(box)
+        pen.draw(1.3, clip=box)
+        over.spots += pen.spots
     if menu:
         menu[0].draw(1.3, clip=menu[1])
         over.spots += menu[0].spots
@@ -953,7 +1069,12 @@ def draw():
             for shot in shots:
                 guide._stamp(*shot)
         over.spots += words.spots
-    if now['mouse'] and not drag and now['region'] == region.as_pointer():
+    if now['menu'] and now['region'] == region.as_pointer():
+        card = Canvas(ui)
+        pin_menu.draw(card, full, ui, now['pick'])
+        card.draw(1.3)
+        over.spots += card.spots
+    elif now['mouse'] and not drag and now['region'] == region.as_pointer():
         tip = Canvas(ui)
         _hover_tip(tip, scene, found, layout, pins, room, ui)
         tip.draw(1.3)
@@ -1000,7 +1121,10 @@ def _status(pen, scene, found, room, ui):
     what = now['pick'][0] if now['pick'] else None
     text = now['note'] or HINTS.get(what, HINTS[None])
     net = scene.flow_net
-    if now['tool']:
+    if now['tool'] and not found:
+        kind, _space, board = now['tool'].partition(" ")
+        text = "Put it anywhere here to start a circuit" + (". A breadboard comes along with it" if _ground(found, kind, board or 'UNO') else "")
+    elif now['tool']:
         kind = now['tool'].split()[0]
         text = ("Drag from one hole to the other" if bench.KINDS[kind].reach else "Click where it goes") + ". R turns it, Esc puts it away, Shift keeps it for more"
     elif found and not net.live and not net.electric_field and not now['note']:
@@ -1026,19 +1150,11 @@ def _hover_tip(pen, scene, found, layout, pins, room, ui):
         _tip(pen, x, y, [about.label, about.text, "Drag it onto the board. Right click to read about it"], room, ui, page if page in pinout.PINS else None)
     elif kind == 'PLAN':
         _tip(pen, x, y, [bench_plans.PLANS[name][0], bench_plans.PLANS[name][1]], room, ui)
-    elif kind == 'END' and obj and pin_at(found, bench.legs(obj)[what][:2]):
-        _tip(pen, x, y, pin_text(*pin_at(found, bench.legs(obj)[what][:2]), pins), room, ui)
-    elif kind == 'PIN' and obj:
-        _tip(pen, x, y, pin_text(obj, what, pins), room, ui)
-    elif kind == 'HOLE' or kind == 'END' and obj:
+    elif kind in {'PIN', 'HOLE'} or obj and (kind == 'END' or what is not None and kind == 'PART'):
         spot = what if kind == 'HOLE' else bench.legs(obj)[what][:2]
-        volts, title = net_volts(found, layout.net(*spot), pins), layout.name(*spot)
-        others = sorted({o.name for o, *_rest in bench.nets(found).get(layout.net(*spot), ())})
-        if not title and kind == 'HOLE':
-            k = Room(found).sockets.get(spot, (None, 0))[1]
-            title = f"{name} {bench.legs(obj)[k][3]}" if obj else "Socket"
-        _tip(pen, x, y, [f"Hole {title}" if title and title[0].isdigit() else title or name, f"{display._num(volts)} V" if volts is not None else "No voltage",
-                         pen.fit("With " + ", ".join(others), 11.5 * ui, 300 * ui) if others else "Empty"], room, ui)
+        at = pin_at(found, spot)
+        obj, what = at if at else (Room(found).sockets.get(spot, (None, None)) if kind == 'HOLE' else (obj, what))
+        pin_label.draw(pen, x, y, pin_label.describe(scene, found, layout, spot, obj, what), room, ui, "Click to add parts. Drag to add a wire" if kind in {'PIN', 'HOLE'} else "Click to add parts")
     elif kind == 'PART' and obj:
         lines = display.lines_for(scene.flow_net.electric_field, name, scene.frame_current) if scene.flow_net.electric_field else []
         flip = bench.TOGGLES.get(obj.flow_bench.kind)
@@ -1058,7 +1174,7 @@ def _ghosts(eye, pen, scene, found):
         for p in pts:
             pen.circle(*p, eye.z * 0.45, (*color, 1), 12)
         return
-    if not now['tool'] or drag or not spot or now['pick'] and now['pick'][0] in PANEL:
+    if not now['tool'] or drag and drag['kind'] != 'OUT' or not spot or now['pick'] and now['pick'][0] in PANEL:
         return
     place, good = _held(scene, found, *eye.back(*spot))
     tone = CYAN if good else (0.9, 0.2, 0.15)
@@ -1069,12 +1185,26 @@ def _ghosts(eye, pen, scene, found):
         pen.circle(*eye.to(x, y), eye.z * 0.34, (*tone, 0.95), 12)
 
 
-PANEL = {'KIND', 'PLAN', 'GROUP', 'NOTHING', 'SETTINGS', 'TURN', 'DELETE', 'FIX', 'START', 'CHOOSE', 'READ', 'VIEW'}
+PANEL = {'KIND', 'PLAN', 'GROUP', 'NOTHING', 'SETTINGS', 'TURN', 'DELETE', 'FIX', 'START', 'CHOOSE', 'READ', 'VIEW', 'LEAD', 'CODE', 'BRAIN', 'ADD'}
+
+
+def _ground(found, kind, board='UNO'):
+    """The breadboard that comes along with a part that needs one, while there is none yet. Not a real object."""
+    if loose(kind, board) or kind == 'TERMINAL' or any(o.flow_bench.kind == 'BOARD' for o in found):
+        return None
+    place, room = ghost('BOARD', 0, 0), Room(found)
+    if not room.fits(place):
+        place.y = min(o.flow_bench.y for o in found) - 30
+    return SimpleNamespace(name="new", flow_bench=place)
 
 
 def _held(scene, found, x, y):
     """(place, whether it fits) of the part in hand with the mouse at x, y."""
     kind, _space, board = now['tool'].partition(" ")
+    ground = _ground(found, kind, board or 'UNO')
+    if ground:              # it goes to the closest place there, wherever it is let go
+        found, (x0, y0, x1, y1) = [*found, ground], rect(ground.flow_bench)
+        x, y = round(min(max(x, x0 + 2), x1 - 2 - bench.KINDS[kind].reach)), round(min(max(y, y0 + 2), y1 - 2))
     info, x, y = bench.KINDS[kind], round(x), round(y)
     place = ghost(kind, x, y, x + info.reach, y, now['turn'], board or 'UNO')
     if loose(kind, place.board):
@@ -1084,8 +1214,14 @@ def _held(scene, found, x, y):
     if info.reach:
         if now['turn'] % 2:
             place.x2, place.y2 = x, y + info.reach
+        if ground:
+            for step in range(9):       # the lines at the rim and the ditch have no holes everywhere
+                for dy in (-step, step):
+                    moved = ghost(kind, place.x, place.y + dy, place.x2, place.y2 + dy, now['turn'], place.board)
+                    if room.fits(moved):
+                        return moved, True
         return place, room.fits(place)
-    return place, room.near(place)
+    return place, room.near(place, 9 if ground else 5)
 
 
 # ---- the view
@@ -1095,6 +1231,7 @@ def fit(region, room, found, ui):
     boxes = [_around(o.flow_bench) for o in found] or [(-1.2, -1.3, 63.2, 18.3)]
     x0, y0, x1, y1 = min(b[0] for b in boxes) - 2, min(b[1] for b in boxes) - 2, max(b[2] for b in boxes) + 2, max(b[3] for b in boxes) + 2
     left = room[0] + _covered(room, ui)
+    room = (*room[:2], max(room[2] - _side(room, ui), left + 50), room[3])
     wide, tall = max(room[2] - left, 50), max(room[3] - room[1] - 52 * ui, 50)
     z = min(wide / (x1 - x0), tall / (y1 - y0), 26 * ui)
     now['zoom'] = max(z / ui, 1.0)
@@ -1145,7 +1282,7 @@ def select(context, obj, extend=False):
 
 
 def tint_for(room, spot, obj=None):
-    """A usual color for a wire that starts here: red for plus, black for ground."""
+    """A usual color for a wire that starts here: red for the positive supply, black for ground."""
     net = room.layout.net(*spot)
     if net[1:] and net[1] == 'RAIL':
         return 'RED' if bench.RAILS[net[2]] == '+' else 'BLACK'
@@ -1281,6 +1418,7 @@ def look(context, region, x, y):
     ui = context.preferences.system.ui_scale
     pen, old = _canvas.get(region.as_pointer()), now['pick']
     now['mouse'], now['region'] = (x, y), region.as_pointer()
+    scenery.touch()
     found = pen.hit(x, y) if pen else None
     if found:
         now['pick'] = found[4], found[5], None
@@ -1332,6 +1470,11 @@ class FLOW_OT_bench_press(bpy.types.Operator):
         now['note'] = ""
         look(context, self.region, *self.start)
         what = now['pick']
+        if now['menu'] and not (what and what[0] == 'ADD'):
+            if not (what and what[0] == 'NOTHING') or event.type != 'LEFTMOUSE':        # beside it
+                now['menu'] = None
+                redraw()
+            return {'FINISHED'}
         if event.type == 'MIDDLEMOUSE' or event.type == 'LEFTMOUSE' and event.alt:
             return self._begin(context, dict(kind='PAN', x=now['x'], y=now['y']))
         if what and what[0] in PANEL:
@@ -1344,7 +1487,7 @@ class FLOW_OT_bench_press(bpy.types.Operator):
         self.found = found
         if now['tool']:
             kind = now['tool'].split()[0]
-            if not bench.KINDS[kind].reach:
+            if not bench.KINDS[kind].reach or _ground(found, kind):
                 return self._drop(context, event, x, y)
             room = Room(found)
             spot = room.landing(x, y)
@@ -1368,13 +1511,13 @@ class FLOW_OT_bench_press(bpy.types.Operator):
             if start is None and kind == 'PIN' and not self._end_at(spot):
                 now['note'] = "This strip has no empty hole left"
             return self._begin(context, {'kind': 'NEW', 'part': 'WIRE', 'from': start, 'at': (x, y), 'to': None,
-                                         'tint': tint_for(room, spot), 'pin': (name, more) if kind == 'PIN' else None})
+                                         'tint': tint_for(room, spot), 'click': spot, 'pin': (name, more) if kind == 'PIN' else room.sockets.get(spot)})
         if kind == 'END':
             select(context, obj, event.shift)
             b = obj.flow_bench
-            pin = pin_at(found, bench.legs(obj)[more][:2])      # a click there still opens its rule
+            pin = pin_at(found, bench.legs(obj)[more][:2]) or (obj, more)       # a click there opens its menu
             return self._begin(context, {'kind': 'END', 'obj': name, 'end': more, 'from': (b.x2, b.y2) if more == 0 else (b.x, b.y), 'at': (x, y),
-                                         'to': None, 'tint': b.tint if b.kind == 'WIRE' else 'YELLOW', 'pin': (pin[0].name, pin[1]) if pin else None})
+                                         'to': None, 'tint': b.tint if b.kind == 'WIRE' else 'YELLOW', 'pin': (pin[0].name, pin[1])})
         extend = event.shift
         if kind == 'PART':
             if not obj.select_get() or extend:
@@ -1387,7 +1530,7 @@ class FLOW_OT_bench_press(bpy.types.Operator):
         for one in moved:
             along += [(o.name, k) for o, k in riders(found, one) if o.name not in parts]
         self.old = {n: self._state(scene.objects[n]) for n in {*parts, *(n for n, _k in along)}}
-        return self._begin(context, dict(kind='MOVE', parts=list(parts), along=list(dict.fromkeys(along)), press=(x, y), name=name, last=(0, 0)))
+        return self._begin(context, dict(kind='MOVE', parts=list(parts), along=list(dict.fromkeys(along)), press=(x, y), name=name, last=(0, 0), leg=more))
 
     def _end_at(self, spot):
         return any(o.flow_bench.kind == 'WIRE' and spot in [leg[:2] for leg in bench.legs(o)] for o in self.found)
@@ -1500,12 +1643,20 @@ class FLOW_OT_bench_press(bpy.types.Operator):
         place, good = _held(context.scene, bench.items(context.scene), x, y)
         if not good:
             now['note'] = "It lies beside the breadboard, where nothing else is" if loose(place.kind, place.board) \
-                else "Its legs need empty holes on a breadboard"
+                else "Its leads need empty holes on a breadboard"
             redraw()
             return {'FINISHED'}
         if not event.shift:
             now['tool'] = None
-        make(context, place.kind, place)
+        ground = _ground(bench.items(context.scene), place.kind, place.board)
+        if ground:
+            make(context, 'BOARD', ground.flow_bench)
+        made = make(context, place.kind, place, tint_for(Room(bench.items(context.scene)), (place.x, place.y)) if place.kind == 'WIRE' else None)
+        if ground:
+            now['zoom'] = 0.0
+            frame(context)
+        if place.kind == 'TERMINAL':
+            choose_part(context, made)
         return {'FINISHED'}
 
     def _finish(self, context, event, drag, x, y):
@@ -1513,15 +1664,7 @@ class FLOW_OT_bench_press(bpy.types.Operator):
         if kind == 'OUT':
             look(context, self.region, x, y)
             if self.moved and now['tool'] and not (now['pick'] and now['pick'][0] in PANEL):
-                if bench.KINDS[now['tool'].split()[0]].reach:
-                    place, good = _held(scene, bench.items(scene), *eye.back(x, y))
-                    if good:
-                        tool, now['tool'] = now['tool'], None
-                        make(context, tool, place, tint_for(Room(self.items(scene)), (place.x, place.y)) if tool == 'WIRE' else None)
-                    else:
-                        now['note'] = "Its legs need empty holes on a breadboard"
-                else:
-                    self._drop(context, event, *eye.back(x, y))
+                self._drop(context, event, *eye.back(x, y))
         elif kind == 'NEW':
             if drag['to'] and drag['from']:
                 (ax, ay), (bx, by) = drag['from'], drag['to']
@@ -1529,16 +1672,16 @@ class FLOW_OT_bench_press(bpy.types.Operator):
                     now['tool'] = None
                 make(context, drag['part'], ghost(drag['part'], ax, ay, bx, by), drag['tint'] if drag['part'] == 'WIRE' else None)
             elif not self.moved:
-                if drag.get('pin'):
-                    self._rule(scene, *drag['pin'])
+                if drag.get('click'):
+                    self._menu(context, drag['click'], drag['pin'])
                 elif now['tool']:       # a click puts it down with its usual length
                     place, good = _held(scene, self.found, *eye.back(x, y))
                     if good:
                         now['tool'] = None if not event.shift else now['tool']
                         make(context, place.kind, place, drag['tint'] if place.kind == 'WIRE' else None)
                     else:
-                        now['note'] = "Drag to the hole for its other leg"
-                elif not drag.get('pin'):
+                        now['note'] = "Drag to the hole for its other lead"
+                else:
                     select(context, None)
             else:
                 now['note'] = "A wire ends in a hole of a breadboard or at a pin"
@@ -1546,8 +1689,8 @@ class FLOW_OT_bench_press(bpy.types.Operator):
             if drag['to']:
                 _put_end(scene.objects[drag['obj']].flow_bench, drag['end'], *drag['to'])
                 after(context, "Move Leg")
-            elif not self.moved and drag['pin']:
-                self._rule(scene, *drag['pin'])
+            elif not self.moved and not event.shift:
+                self._menu(context, None, drag['pin'])
         elif kind == 'MOVE':
             if self.moved:
                 after(context, "Move Parts")
@@ -1555,21 +1698,22 @@ class FLOW_OT_bench_press(bpy.types.Operator):
                 obj = scene.objects.get(drag['name'])
                 key = obj and bench.TOGGLES.get(obj.flow_bench.kind)
                 if key and not event.shift:
-                    setattr(obj.flow_part, key, not getattr(obj.flow_part, key))
+                    live.press(context, obj, key)
                     bench_make.refresh(obj)
                     after(context, "Press Button" if key == 'closed' else "Switch")
+                elif obj and drag['leg'] is not None and not event.shift:
+                    self._menu(context, None, (obj, drag['leg']))
 
     @staticmethod
     def items(scene):
         return bench.items(scene)
 
-    def _rule(self, scene, name, k):
-        obj = scene.objects.get(name)
-        pin = boards.BOARDS[obj.flow_bench.board].pins[k]
-        if pin.gpio is None:
-            now['note'] = f"{pin.label.partition('.')[0]} is not a pin that a program can use"
-            return
-        bpy.ops.flow_sim.bench_pin('INVOKE_DEFAULT', name=name, pin=pin.label)
+    @staticmethod
+    def _menu(context, spot, pin):
+        """Ask what to add at a hole, or at a lead: (object or its name, number)."""
+        obj, k = pin or (None, 0)
+        obj = context.scene.objects.get(obj) if isinstance(obj, str) else obj
+        pin_menu.open_menu(context, bench.legs(obj)[k][:2] if obj else spot, obj, k)
 
     def _middle(self, context):
         return _covered(margins(context), self.ui) / 2
@@ -1607,6 +1751,16 @@ class FLOW_OT_bench_press(bpy.types.Operator):
             after(context, "Add Breadboard")
         elif action == 'SETTINGS':
             bpy.ops.wm.call_panel(name="FLOW_PT_bench", keep_open=True)
+        elif action == 'ADD':
+            pin_menu.choose(what)
+        elif action == 'BRAIN':
+            coded = _coded(scene)
+            if coded:
+                coded[1].click(context, coded[0], what)
+        elif action == 'CODE':
+            _code(context, scene.objects[what])
+        elif action == 'LEAD':
+            choose_part(context, scene.objects[what])
         elif action == 'TURN':
             if turn(context, scene.objects[what]):
                 after(context, "Turn Part")
@@ -1620,6 +1774,25 @@ class FLOW_OT_bench_press(bpy.types.Operator):
             name, text, k = what
             bpy.ops.flow_sim.fix('EXEC_DEFAULT', True, name=name, text=text, index=k)
         redraw()
+
+
+def open_rule(context, obj, k):
+    """Show what a pin of a board does: its rule, or the program."""
+    if brain.maker_of(obj):
+        _code(context, obj, True)
+    else:
+        bpy.ops.flow_sim.bench_pin('INVOKE_DEFAULT', name=obj.name, pin=boards.BOARDS[obj.flow_bench.board].pins[k].label)
+
+
+def _code(context, obj, keep=False):
+    """Let the add-on that runs programs show the one of a board. The first one, where none is chosen yet."""
+    maker = brain.maker_of(obj) or next(iter(brain.makers().values()))
+    if now['pick'] != ('CODE', obj.name, None) or now['code'] != obj.name:
+        select(context, obj)
+        maker.open(context, obj)
+    now['code'] = "" if now['code'] == obj.name and hasattr(maker, 'panel') and not keep else obj.name
+    now['zoom'], now['pick'] = 0.0, None
+    redraw()
 
 
 class FLOW_OT_bench_key(bpy.types.Operator):
@@ -1639,7 +1812,13 @@ class FLOW_OT_bench_key(bpy.types.Operator):
         scene = context.scene
         picked = [o for o in bench.items(scene) if o.select_get()]
         under = scene.objects.get(now['pick'][1]) if now['pick'] and now['pick'][0] in {'PART', 'END'} else None
-        if do in {'ZOOM', 'PAN'} and event.type.startswith(('WHEEL', 'TRACKPADPAN')) and now['tray'][0] <= spot[0] < now['tray'][2]:
+        if do in {'ZOOM', 'PAN'} and event.type.startswith(('WHEEL', 'TRACKPADPAN')) and spot[0] >= now['side'] and _coded(scene):
+            move = event.mouse_y - event.mouse_prev_y if do == 'PAN' else 54 * ui * (1 if event.type == 'WHEELDOWNMOUSE' else -1)
+            obj, maker = _coded(scene)
+            maker.scroll(obj, move, spot, ui)
+        elif now['menu'] and do not in {'DROP', 'MENU'}:
+            pass        # the menu waits for an answer
+        elif do in {'ZOOM', 'PAN'} and event.type.startswith(('WHEEL', 'TRACKPADPAN')) and now['tray'][0] <= spot[0] < now['tray'][2]:
             move = event.mouse_y - event.mouse_prev_y if do == 'PAN' else 70 * ui * (1 if event.type == 'WHEELDOWNMOUSE' else -1)
             what = 'rail' if spot[0] < now['tray'][1] else 'scroll'
             now[what] = min(max(now[what] + move, 0.0), now['rail_most' if what == 'rail' else 'most'])
@@ -1659,7 +1838,7 @@ class FLOW_OT_bench_key(bpy.types.Operator):
         elif do == 'FIT':
             now['zoom'] = 0.0
         elif do == 'DROP':
-            now['tool'], now['note'] = None, ""
+            now['tool'], now['note'], now['menu'] = None, "", None
         elif do == 'TURN':
             if now['tool']:
                 now['turn'] = (now['turn'] + 1) % 4
@@ -1674,9 +1853,11 @@ class FLOW_OT_bench_key(bpy.types.Operator):
         elif do == 'ALL':
             for obj in bench.items(scene):
                 obj.select_set(True)
+        elif do == 'MENU' and now['menu']:
+            now['menu'] = None
         elif do == 'MENU':
             now['tool'] = None
-            name = now['pick'][1] if now['pick'] and now['pick'][0] in {'PART', 'END', 'PIN', 'BOARD'} else None
+            name = now['pick'][1] if now['pick'] and now['pick'][0] in {'PART', 'END', 'PIN', 'BOARD', 'HOLE'} else None
             obj = scene.objects.get(name) if name else None
             if now['pick'] and now['pick'][0] == 'HOLE' and not now['pick'][1]:
                 now['tool'] = None
@@ -1800,6 +1981,12 @@ def draw_settings(layout, context, obj):
     if b.kind == 'CONTROLLER':
         layout.prop(b, "board")
         layout.prop(b, "usb")
+        maker = brain.maker_of(obj)
+        if brain.makers() or b.brain:
+            layout.prop(b, "runs")
+        if maker:
+            maker.draw(layout, context, obj)
+            return
         for rule in b.pins:
             if boards.pin_of(b.board, rule.name) is None:
                 continue
@@ -1814,11 +2001,85 @@ def draw_settings(layout, context, obj):
     if b.kind == 'WIRE':
         layout.prop(b, "tint")
         return
+    if b.kind == 'TERMINAL':
+        layout.prop(b, "out")
+        if b.out and b.out.flow_part.role in model.TWO_SIDED and b.out.flow_part.role != 'PUMP':
+            layout.prop(b, "out_side")
+        layout.prop(b, "tint")
+        return
     col = layout.column(align=True)
     hidden = {"axis", "unrealistic", "sensor_type", "diameter", "length", "metal", "transistor_type", "relay_rest" if b.kind != 'RELAY' else "axis"}
     for key in fields(s, FIELDS):
         if key not in hidden:
             col.prop(s, key, text=LABELS.get((s.role, key)))
+
+
+NEW = ('RELAY', 'TRANSISTOR', 'LOAD', 'LED', 'MOTOR', 'BUZZER', 'GENERATOR', 'BATTERY')     # what the menu can make in the Network
+
+
+def choose_part(context, obj):
+    """Ask which part in 3D a wire leads to, or which one a sensor watches."""
+    lead = obj.flow_bench.kind == 'TERMINAL'
+    if lead:
+        rows = [o for o in model.network_parts(context.scene) if leads.fits(o)]
+    else:
+        rows = [o for o in model.network_parts(context.scene) if leads.reads(obj.flow_part.sensor_type, o)]
+    rows.sort(key=lambda o: (o.flow_part.role in model.TUBES and lead, o.name))
+
+    def draw(menu, _context):
+        from . import grow
+        split = menu.layout.row() if lead else menu.layout
+        col = split.column()
+        col.label(text="In the Network" if rows else "Nothing in the Network fits yet")
+        for part in rows[:24]:
+            op = col.operator("flow_sim.bench_lead", text=part.name, icon=grow.ICONS.get(part.flow_part.role, 'MESH_CUBE'))
+            op.name, op.target = obj.name, part.name
+        if lead:
+            col = split.column()
+            col.label(text="Add a New One")
+            for role in NEW:
+                op = col.operator("flow_sim.bench_lead", text=nodes.NODES[role].bl_label, icon=grow.ICONS[role])
+                op.name, op.role = obj.name, role
+    context.window_manager.popup_menu(draw, title="Lead This Wire To" if lead else "Watch")
+
+
+class FLOW_OT_bench_lead(bpy.types.Operator):
+    bl_idname = "flow_sim.bench_lead"
+    bl_label = "Choose Part in 3D"
+    bl_description = "Join this with a part in the Network. Both are one simulation"
+    bl_options = {'UNDO', 'INTERNAL'}
+    name: StringProperty()
+    target: StringProperty()
+    role: StringProperty()
+
+    def execute(self, context):
+        obj, target = context.scene.objects.get(self.name), context.scene.objects.get(self.target)
+        if obj is None:
+            return {'CANCELLED'}
+        if self.role:
+            from . import grow
+            title = nodes.NODES[self.role].bl_label
+            target = grow.make(context, title, self.role, [])
+            target.flow_part.role = self.role
+            if self.role == 'RELAY':        # one that a 5 V pin can close
+                volts = boards_of(context.scene)
+                target.flow_part.coil_volts, target.flow_part.coil_watts = volts, 0.02 * volts
+        if target is None:
+            return {'CANCELLED'}
+        if obj.flow_bench.kind == 'TERMINAL':
+            if target.flow_part.role == 'PUMP':
+                target.flow_part.powered = True
+            obj.flow_bench.out = target
+        else:
+            obj.flow_part.watch = target
+        context.view_layer.update()
+        redraw()
+        return {'FINISHED'}
+
+
+def boards_of(scene):
+    """The logic volts of the first board on the bench."""
+    return next((boards.BOARDS[o.flow_bench.board].logic for o in bench.items(scene) if o.flow_bench.kind == 'CONTROLLER'), 5.0)
 
 
 class FLOW_PT_bench(bpy.types.Panel):
@@ -1852,13 +2113,33 @@ class FLOW_PT_bench_check(bpy.types.Panel):
         draw_findings(self.layout, context.scene.flow_net, context.region.width / max(context.preferences.system.ui_scale, 0.1) - 40)
 
 
+class FLOW_PT_scenery(bpy.types.Panel):
+    bl_label = "Background"
+    bl_description = "Choose the background of the breadboard"
+    bl_space_type = 'NODE_EDITOR'
+    bl_region_type = 'HEADER'
+    bl_ui_units_x = 10
+
+    def draw(self, _context):
+        prefs, col = _prefs(), self.layout.column()
+        if prefs:
+            col.label(text="Background")
+            col.column(align=True).prop(prefs, "scenery", expand=True)
+            col.prop(prefs, "scenery_moves")
+            col.prop(prefs, "scenery_grid", slider=True)
+
+
 def draw_header(layout, context):
     """The part of the header that belongs to the breadboard."""
     net = context.scene.flow_net
     playing = context.screen.is_animation_playing
     layout.operator("screen.animation_play", text="Pause" if playing else "Play", icon='PAUSE' if playing else 'PLAY')
     layout.prop(net, "live", icon='RADIOBUT_ON' if net.live else 'RADIOBUT_OFF', toggle=True)
+    if net.live:
+        layout.operator("flow_sim.restart", text="", icon='FILE_REFRESH')
     layout.operator("flow_sim.bench_key", text="", icon='FULLSCREEN_ENTER').action = 'FIT'
+    layout.popover("FLOW_PT_pin_label", text="", icon='INFO')
+    layout.popover("FLOW_PT_scenery", text="", icon='COLOR')
 
 
 class FlowBenchTree(bpy.types.NodeTree):
@@ -1868,7 +2149,7 @@ class FlowBenchTree(bpy.types.NodeTree):
     bl_icon = 'MESH_GRID'
 
 
-CLASSES = (FlowBenchTree, FLOW_OT_bench, FLOW_OT_bench_press, FLOW_OT_bench_key, FLOW_OT_bench_pin, FLOW_OT_bench_forget,
+CLASSES = (FlowBenchTree, *pin_label.CLASSES, *pin_menu.CLASSES, FLOW_PT_scenery, FLOW_OT_bench_lead, FLOW_OT_bench, FLOW_OT_bench_press, FLOW_OT_bench_key, FLOW_OT_bench_pin, FLOW_OT_bench_forget,
            FLOW_OT_bench_more, FLOW_PT_bench, FLOW_PT_bench_check)
 _handle, _keys, _stale = None, [], set()
 
@@ -1904,7 +2185,7 @@ def _freshen():
 
 @persistent
 def _on_load(*_):
-    now.update(zoom=0.0, pick=None, tool=None, drag=None, note="")
+    now.update(zoom=0.0, pick=None, tool=None, drag=None, note="", menu=None)
     for store in (_shapes, _canvas, _rides, _stale):
         store.clear()
 
@@ -1952,4 +2233,5 @@ def stop():
         bpy.types.SpaceNodeEditor.draw_handler_remove(_handle, 'WINDOW')
         _handle = None
     _on_load()
+    scenery.stop()
     _bounds.clear()

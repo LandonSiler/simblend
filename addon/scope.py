@@ -174,7 +174,7 @@ def _follow_pulses(sim, parts, chops, hertz, waves, fine, settle, watch=None):
 
 def _solve(sim, dt, q):
     """One short step. A transistor that a board steers switches within it."""
-    steered = [p for p in sim.parts['ELECTRIC'].values() if p.bench and p.role == 'TRANSISTOR' and not p.off]
+    steered = [p for p in sim.parts['ELECTRIC'].values() if p.role == 'TRANSISTOR' and (p.bench or sim.pulsed) and not p.off]
     for _turn in range(20 if steered else 1):
         network = sim._build('ELECTRIC', dt)
         network.q = q
@@ -358,7 +358,8 @@ def phase(scene):
     """How many waves have run through the screen up to now."""
     if scene.flow_net.slow:
         return sum(slow.place(scene))
-    return (scene.frame_current_final - scene.flow_net.frame_start) / slow.fps(scene) * scene.flow_net.scope.rate
+    from . import live
+    return (live.past(scene) + scene.frame_current_final - scene.flow_net.frame_start) / slow.fps(scene) * scene.flow_net.scope.rate
 
 
 def field_of(context):
@@ -546,7 +547,7 @@ class FlowTrace(bpy.types.PropertyGroup):
         ('INPUT', "Volts In", "From the In side to ground"),
         ('RIPPLE', "Ripple", "Only what the volts swing around their average, with the most that a capacitor "
                              "is set to accept as dotted lines"),
-        ('OUTPUT', "Volts Out", "From the Out side to ground")))
+        ('OUTPUT', "Output Voltage", "From the Out side to ground")))
 
 
 class FlowScope(bpy.types.PropertyGroup):

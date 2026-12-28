@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 import bpy
 import numpy as np
-from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
+from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from mathutils import Matrix
 
-from . import bench, boards, brain, build, guide, models
+from . import bench, boards, brain, build, guide, leads, models
 
 TOP = 3.4                   # height of the breadboard in steps
 WIRES = {'RED': ("Red", 'Wire Red', (0.86, 0.13, 0.13)), 'BLACK': ("Black", 'Wire Black', (0.16, 0.18, 0.22)),
@@ -42,7 +42,7 @@ def _sources(self, _context):
     board = self.id_data.flow_bench.board
     if board not in _pins:
         _pins[board] = [('NONE', "Choose a Pin", "")] + [
-            (p.label, p.label, "Measures volts" if 'A' in p.caps else "Tells on from off")
+            (p.label, p.label, "Analog input" if 'A' in p.caps else "Digital input")
             for p in boards.BOARDS[board].pins if p.gpio is not None and 'F' not in p.caps]
     return _pins[board]
 
@@ -62,16 +62,35 @@ class FlowPin(bpy.types.PropertyGroup):
     """What one pin of a board does. The name is the print beside the pin."""
     name: StringProperty(name="Pin")
     mode: EnumProperty(name="Does", items=brain.MODES, default='INPUT', update=_tell)
-    duty: FloatProperty(name="On Time", default=50.0, min=0.0, max=100.0, subtype='PERCENTAGE', update=_tell,
+    duty: FloatProperty(name="Duty Cycle", default=50.0, min=0.0, max=100.0, subtype='PERCENTAGE', update=_tell,
                         description="Share of the time that it is on. Can be animated")
     seconds: FloatProperty(name="Seconds", default=1.0, min=0.01, soft_max=10.0, update=_tell,
-                           description="How long one round of on and off takes")
+                           description="Period, the length of one cycle")
     source: StringProperty(description="The pin that it reads", update=_tell)
-    listen: EnumProperty(name="Listens To", items=_sources, get=_get_source, set=_set_source, description="The pin that it reads")
-    when: EnumProperty(name="On When", default='ABOVE', items=(('ABOVE', "Above", "On while the volts are higher"),
-                                                               ('BELOW', "Below", "On while the volts are lower")), update=_tell)
-    volts: FloatProperty(name="Volts", default=2.5, min=0.0, soft_max=5.0, precision=2, update=_tell)
-    flipped: BoolProperty(name="Turned Around", default=False, update=_tell, description="On becomes off, and more becomes less")
+    listen: EnumProperty(name="Input Pin", items=_sources, get=_get_source, set=_set_source, description="The pin that it reads")
+    when: EnumProperty(name="On When", default='ABOVE', items=(('ABOVE', "Above", "On while the voltage is higher"),
+                                                               ('BELOW', "Below", "On while the voltage is lower")), update=_tell)
+    volts: FloatProperty(name="Threshold (V)", default=2.5, min=0.0, soft_max=5.0, precision=2, update=_tell)
+    flipped: BoolProperty(name="Inverted", default=False, update=_tell, description="On becomes off, and more becomes less")
+
+
+def _runs(self, _context):
+    # Blender needs the texts of a changing list to be kept
+    _runs.held = [('RULES', "Pin Rules", "One simple rule for each pin", 'SETTINGS', 0)] + [
+        (key, maker.label, maker.text, 'TEXT', 1 + k) for k, (key, maker) in enumerate(brain.makers().items())]
+    if self.brain and self.brain not in brain.makers():
+        _runs.held.append((self.brain, "Program (add-on is off)", "The add-on that runs this program is not on", 'ERROR', 99))
+    return _runs.held
+
+
+def _get_runs(self):
+    return next((row[4] for row in _runs(self, None) if row[0] == self.brain), 0)
+
+
+def _set_runs(self, value):
+    row = next((row for row in _runs(self, None) if row[4] == value), None)
+    if row:
+        self.brain = '' if row[0] == 'RULES' else row[0]
 
 
 class FlowBench(bpy.types.PropertyGroup):
@@ -88,6 +107,11 @@ class FlowBench(bpy.types.PropertyGroup):
     tint: EnumProperty(name="Color", default='RED', update=_moved,
                        items=[(key, row[0], "") for key, row in WIRES.items()])
     pins: CollectionProperty(type=FlowPin)
+    brain: StringProperty(name="Program", update=_tell, description="Which add-on runs the code of this board. Empty: a rule for each pin")
+    runs: EnumProperty(name="Runs", items=_runs, get=_get_runs, set=_set_runs, options=set(), description="What tells the pins what to do")
+    out: PointerProperty(name="Leads To", type=bpy.types.Object, update=_moved, poll=lambda _self, obj: leads.fits(obj),
+                         description="The part in the Network that this wire goes to")
+    out_side: EnumProperty(name="Joins Its", items=leads.SIDES, default='AUTO', update=_moved)
 
 
 def rule(obj, label, make=False):
@@ -222,6 +246,18 @@ def _three(m, kind, _obj):
         ring = [(math.cos(a), math.sin(a)) for a in np.linspace(math.radians(-35), math.radians(215), 12)]
         m.loft(np.array(ring), [(TOP + 1.2, 1.2), (TOP + 3.3, 1.2)], (1, 0, 0), paint='Dark')
         m.box((0.4, -0.85, TOP + 2.0), (1.6, -0.6, TOP + 2.8), 'White')
+    elif kind in {'LEVEL', 'FLOW', 'PRESSURE'}:     # a small board, with what sits in the water next to it
+        m.box((-1.4, -0.25, TOP + 1.2), (3.4, 0.35, TOP + 6.0), 'Green')
+        m.box((-0.6, -0.8, TOP + 4.2), (2.6, -0.2, TOP + 5.6), 'White')
+        if kind == 'LEVEL':
+            m.rod(TOP + 6.4, TOP + 9.6, 0.8, 'Steel', 'Z', (1, 0, 0), 12)
+            m.rod(TOP + 5.9, TOP + 6.4, 0.5, 'Dark', 'Z', (1, 0, 0), 12)
+        elif kind == 'FLOW':
+            m.rod(-2.2, 4.2, 0.75, 'Dark', 'X', (0, 0, TOP + 7.6), 12)
+            m.rod(-0.8, 0.8, 1.7, 'Dark', 'Y', (1, 0, TOP + 7.6), 14)
+        else:
+            m.rod(TOP + 5.9, TOP + 7.6, 1.2, 'Steel', 'Z', (1, 0, 0), 6)
+            m.rod(TOP + 7.6, TOP + 8.8, 0.7, 'Copper', 'Z', (1, 0, 0), 12)
     else:
         m.box((-2.0, -0.25, TOP + 1.2), (4.0, 0.35, TOP + 7.0), 'Green')
         if kind == 'LIGHT':
@@ -262,6 +298,17 @@ def _motor(m, _obj):
     for a in (0, 1):    # a small propeller
         size = (3.4, 0.55) if a == 0 else (0.55, 3.4)
         m.box((1.5 - size[0], 8.6, 3.0 - size[1]), (1.5 + size[0], 8.9, 3.0 + size[1]), 'Yellow')
+
+
+def _terminal(m, obj):
+    """A small green screw terminal, and the thick wire that leaves it."""
+    _leg(m, 0, 0, 0.4)
+    m.box((-0.46, -0.6, TOP + 0.1), (0.46, 1.3, TOP + 3.0), 'Green', 0.08)
+    m.rod(TOP + 2.9, TOP + 3.1, 0.34, 'Steel', 'Z', (0, 0.6, 0), 10)
+    m.box((-0.3, -0.62, TOP + 0.5), (0.3, -0.5, TOP + 1.5), 'Board Hole')
+    path = leads.path(obj)
+    if path is not None:
+        m._add(*guide._tube(path, WIRE_RADIUS * 1.5, WIRES[obj.flow_bench.tint][1], 8))
 
 
 def _power(m, kind, _obj):
@@ -407,6 +454,9 @@ def body(obj):
             _relay(m, obj)
         elif kind == 'MOTOR':
             _motor(m, obj)
+        elif kind == 'TERMINAL':
+            _terminal(m, obj)
+            return m        # its wire goes where it goes, however the terminal is turned
         elif bench.KINDS[kind].group == 'POWER':
             _power(m, kind, obj)
         else:
@@ -439,6 +489,10 @@ def _key(obj):
     b, s = obj.flow_bench, obj.flow_part
     more = {'RESISTOR': s.resistance, 'LED': s.led_color, 'BUTTON': s.closed, 'POT': round(s.position), 'WIRE': b.tint,
             'CONTROLLER': b.board}.get(b.kind, '')
+    if b.kind == 'TERMINAL':
+        path = leads.path(obj)
+        end = '' if path is None else ' '.join(f"{x:.2f}" for p in (path[8], path[-1]) for x in p)
+        return f"TERMINAL {b.tint} {end}"
     reach = (b.x2 - b.x, b.y2 - b.y) if bench.KINDS[b.kind].reach else b.turn % 4
     return f"{b.kind} {reach} {more}"
 

@@ -476,6 +476,17 @@ def _scaled(x, unit):
     return f"0 {unit}"
 
 
+def _seen(part, row):
+    """What a sensor in the fluid sees, in words."""
+    s, share = part.flow_part, row['fill']
+    if s.sensor_type == 'LEVEL':
+        return [f"{share * 100:.0f}% full"]
+    if s.sensor_type in {'FLOW', 'PRESSURE'}:
+        most, unit = (s.span_gpm, "gpm") if s.sensor_type == 'FLOW' else (s.span_psi, "psi")
+        return [f"{_num(share * most)} {unit}" + (" or more" if share >= 0.9999 else "")]
+    return []
+
+
 def _electric_lines(role, row, mosfet=False):
     hertz = row.get('hertz', 0)
     volts, amps = f"{_num(row['pot'])} V", f"{_num(row['flow'])} A"
@@ -542,8 +553,10 @@ def row_of(obj, part_name, frame):
     return dict(zip(COLUMNS, table[f, names.index(part_name)]))
 
 
-def pins_of(obj, frame):
-    """{(part name, leg): (volts to ground, amps into the part, the most amps in a pulse)} at a scene frame."""
+def pins_of(obj, frame, ohms=False):
+    """{(part name, leg): (volts to ground, amps into the part, the most amps in a pulse)} at a scene frame.
+
+    ohms: give the source resistance in place of all that. Results of older versions have none."""
     start, count = span(obj)
     now = _running(obj)
     if now:
@@ -559,11 +572,15 @@ def pins_of(obj, frame):
         legs = [(name, int(leg)) for name, _line, leg in (text.partition("\n") for text in obj['flow_pin_legs'])]
         key = obj.name, obj.get('flow_stamp', 0), len(obj['flow_pins'])
         if _pins.get('key') != key:
-            _pins.update(key=key, rows=np.array(obj['flow_pins'][:]).reshape(count, len(legs), 3))
+            _pins.update(key=key, rows=np.array(obj['flow_pins'][:]).reshape(count, len(legs), -1))
         row = _pins['rows'][int(np.clip(frame - start, 0, count - 1))]
     else:
         return {}
-    return dict(zip(legs, map(tuple, row))) if len(legs) == len(row) else {}
+    if len(legs) != len(row):
+        return {}
+    if ohms:
+        return {leg: float(r[3]) for leg, r in zip(legs, row) if len(r) > 3}
+    return {leg: tuple(r[:3]) for leg, r in zip(legs, row)}
 
 
 _pins = {}
@@ -588,7 +605,8 @@ def lines_for(obj, part_name, frame):
         now = _running(obj)
         said = now.lines(part_name, role) if hasattr(now, 'swing') else None
         part = bpy.data.objects.get(part_name)
-        return said or _electric_lines(role, row, bool(part) and part.flow_part.transistor_type == 'MOSFET')
+        said = said or _electric_lines(role, row, bool(part) and part.flow_part.transistor_type == 'MOSFET')
+        return _seen(part, row) + said if part and role == 'SENSOR' else said
     out = [f"{_num(row['pot'] / PSI)} psi", f"{_num(row['flow'] / GPM)} gpm"]
     if role == 'PIPE':
         out.append(f"{_num(row['speed'] / 0.3048)} ft/s")
