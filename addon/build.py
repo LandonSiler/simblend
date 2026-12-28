@@ -299,6 +299,8 @@ def show_shell(obj, on):
         obj['flow_shell_added'] = added
         shell = _shell_material()
         for slot in obj.material_slots:
+            if slot.material and slot.material.get('flow_solid'):
+                continue        # the frames and machines of the simple models
             slot.link = 'OBJECT'
             slot.material = shell
     elif not on and 'flow_shell' in obj:

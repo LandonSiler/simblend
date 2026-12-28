@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Animated looks of the fluid.
+"""Animated looks of the fluid and of the electricity.
 
 One mesh holds everything a look can need: a small table with the level, travel and
 speed of every stretch at every frame, the routes, seeds for moving pieces, points
@@ -17,20 +17,24 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from . import build, geometry
+from .model import TUBES
 
-TABLE, ROUTE, MOVER, CONTENT, BUBBLE, TANK, CUTTER, SOLID, TUBE = range(9)
+TABLE, ROUTE, MOVER, CONTENT, BUBBLE, TANK, CUTTER, SOLID, TUBE, ARC, AURA = range(11)
 STEPS = 48          # samples along each route
 MOST = 3            # movers are stored for this many times the wanted number
 FULL = 1e9          # level of parts that are always full
 CONTENTS = ('NONE', 'DOTS', 'LIQUID', 'BLOCKS')
-MOVERS = ('NONE', 'STREAKS', 'ARROWS', 'BLOCKS', 'BUBBLES')
+MOVERS = ('NONE', 'STREAKS', 'ARROWS', 'BLOCKS', 'BUBBLES', 'LIGHTNING', 'WAVES')
+STRANDS = 3         # arcs along each cable
+JAG = 4             # rings of an arc between two of its corners
+STORES = {'TANK', 'BATTERY'}
 
 DEFAULTS = {
     'contents': 'DOTS', 'movers': 'STREAKS', 'speed': 1.0, 'amount': 1.0, 'size': 1.0,
     'length': 3.0, 'dot_size': 1.0, 'drift': 0.3, 'waves': 0.3, 'bubbles': 0.0, 'foam': 0.0,
     'pulse': 0.0, 'pulse_spacing': 4.0, 'swell': 0.0, 'tint': 0.0, 'tint_color': (0.02, 0.3, 0.8),
     'opacity': 0.6, 'gloss': 0.8, 'glow': 0.3, 'piece_opacity': 1.0, 'piece_glow': 1.0,
-    'softness': 0.0,
+    'softness': 0.0, 'reach': 1.0, 'aura': 0.0,
 }
 STYLES = {
     'Particles': {},
@@ -65,6 +69,42 @@ STYLES = {
         'drift': 1.0, 'speed': 0.6, 'tint': 0.4, 'tint_color': (0.75, 0.85, 1.0),
         'piece_opacity': 0.16, 'piece_glow': 0.7, 'softness': 1.0},
 }
+
+POWER_STYLES = {
+    'Charges': {},
+    'Lightning': {
+        'contents': 'LIQUID', 'movers': 'LIGHTNING', 'amount': 2.0, 'size': 1.6, 'reach': 1.7,
+        'waves': 0.0, 'opacity': 0.2, 'glow': 0.7, 'piece_glow': 4.0, 'aura': 0.7, 'tint': 0.85,
+        'tint_color': (0.04, 0.28, 1.0)},
+    'Tesla Coil': {
+        'contents': 'LIQUID', 'movers': 'LIGHTNING', 'amount': 3.0, 'size': 1.3, 'reach': 2.8,
+        'speed': 1.5, 'waves': 0.0, 'opacity': 0.3, 'glow': 1.0, 'piece_glow': 4.0, 'aura': 1.2,
+        'tint': 0.9, 'tint_color': (0.3, 0.03, 1.0)},
+    'Energy Pulse': {
+        'contents': 'LIQUID', 'movers': 'NONE', 'waves': 0.0, 'pulse': 1.5, 'pulse_spacing': 4.0,
+        'swell': 0.2, 'opacity': 0.5, 'gloss': 0.6, 'glow': 0.6, 'aura': 0.6},
+    'Sine Wave': {
+        'contents': 'LIQUID', 'movers': 'WAVES', 'size': 2.0, 'reach': 2.6, 'waves': 0.0,
+        'opacity': 0.12, 'glow': 0.5, 'piece_glow': 4.0, 'aura': 0.4, 'tint': 0.9,
+        'tint_color': (0.03, 0.9, 0.2)},
+    'Three Phase': {
+        'contents': 'LIQUID', 'movers': 'WAVES', 'amount': 3.0, 'size': 1.8, 'reach': 2.8,
+        'waves': 0.0, 'opacity': 0.12, 'glow': 0.5, 'piece_glow': 3.0, 'aura': 0.4},
+    'Power Arrows': {
+        'contents': 'LIQUID', 'movers': 'ARROWS', 'amount': 0.3, 'size': 4.0, 'waves': 0.0,
+        'opacity': 0.25, 'gloss': 0.3, 'glow': 0.5, 'piece_glow': 2.0},
+    'Power Blocks': {
+        'contents': 'BLOCKS', 'movers': 'BLOCKS', 'amount': 0.5, 'size': 3.0, 'gloss': 0.2,
+        'glow': 0.45, 'piece_glow': 1.0},
+    'Neon Cable': {
+        'contents': 'LIQUID', 'movers': 'NONE', 'waves': 0.0, 'opacity': 0.9, 'gloss': 0.5,
+        'glow': 2.0, 'aura': 1.0, 'tint': 0.9, 'tint_color': (1.0, 0.03, 0.35)},
+    'Embers': {
+        'contents': 'DOTS', 'movers': 'BUBBLES', 'amount': 2.0, 'size': 1.6, 'drift': 1.0,
+        'speed': 0.7, 'piece_glow': 2.5, 'aura': 0.5, 'tint': 0.95,
+        'tint_color': (1.0, 0.12, 0.005)},
+}
+READY = {'FLUID': STYLES, 'ELECTRIC': POWER_STYLES}
 
 
 # ---- geometry of the bodies
@@ -188,7 +228,7 @@ def _tube(path, radius, tree, caps, round_=14):
 class _Store:
     """Collects points with their attributes and faces."""
 
-    KEYS = {'kind': 1, 'row': 1, 'base': 1, 'a': 1, 'b': 1, 'c': 1, 'd': 1, 'e': 1,
+    KEYS = {'kind': 1, 'row': 1, 'base': 1, 'a': 1, 'b': 1, 'c': 1, 'd': 1, 'e': 1, 'f': 1, 'g': 1,
             'side': 3, 'up': 3}
     WHOLE = {'kind', 'row', 'base'}
 
@@ -217,14 +257,14 @@ class _Store:
         return mesh
 
 
-def bake(sim, scene, parts, field, contents, routes):
-    """The object that draws the fluid.
+def bake(sim, domain, scene, parts, field, contents, routes):
+    """The object that draws the fluid or the electricity.
 
     contents: (row, points, jitter, spacing) for each group of points inside a part.
-    routes: a display.Routes with the paths that fluid moves along.
+    routes: a display.Routes with the paths that it moves along.
     """
     store, u, rng = _Store(), sim.unit, np.random.default_rng(0)
-    rec = sim.record['FLUID']
+    rec, fluid = sim.record[domain], domain == 'FLUID'
     frames, first = len(rec['q']), len(parts)
     rows = first + len(routes.paths)
     level = np.full((frames, rows), FULL)
@@ -234,6 +274,9 @@ def bake(sim, scene, parts, field, contents, routes):
     for k, part in enumerate(parts):
         if part.role == 'TANK':
             level[:, k] = rec['level'][:, k] / u
+        elif part.role == 'BATTERY':
+            low, high = part.shape.low[2], part.shape.high[2]
+            level[:, k] = low + rec['level'][:, k] * (high - low)
     drive[:, first:], travel[:, first:] = np.sqrt(routes.share), routes.ride
     sign[:, first:] = np.sign(routes.pace)
     store.add(TABLE, np.zeros((frames * rows, 3)), a=level.ravel(), b=travel.ravel(),
@@ -253,18 +296,27 @@ def bake(sim, scene, parts, field, contents, routes):
                   c=np.sin(angle) * out, d=rng.permutation(n) / n * MOST, e=routes.radii[r] * 0.13,
                   side=(lengths[r], 0, 0))
 
+    # A simple model shows its own machine, so there is nothing to see inside.
+    machines = {k for k, part in enumerate(parts) if part.role not in STORES | set(TUBES)
+                and 'flow_model' in part.obj.data}
     for k, points, jitter, spacing in contents:
-        tubes = parts[k].role in ('PIPE',)
+        if k in machines:
+            continue
+        tubes = parts[k].role in TUBES
         store.add(CONTENT, points, row=k, side=jitter, b=float(not tubes), c=spacing,
-                  e=spacing * (0.2 if parts[k].role == 'TANK' else 0.14) if not tubes
+                  e=spacing * (0.2 if parts[k].role in STORES else 0.14) if not tubes
                   else 0.45 * parts[k].mesh_radius)
 
     for k, part in enumerate(parts):
-        if part.role == 'PIPE':
+        if part.role in TUBES:
             _add_pipe(store, part, k, first, routes)
             continue
+        if not fluid:
+            _add_aura(store, part, k)
+        if k in machines:
+            continue
         points, faces = _body(part.shape, part.role == 'TANK')
-        if part.role != 'TANK':
+        if part.role not in STORES:
             middle = (points.min(0) + points.max(0)) / 2
             store.add(SOLID, middle + (points - middle) * 0.8, faces, row=k)
             continue
@@ -273,17 +325,24 @@ def bake(sim, scene, parts, field, contents, routes):
         store.add(TANK, points, faces, row=k)
         box, quads, top = _cutter(low, high)
         store.add(CUTTER, box, quads, row=k, a=top, b=low[2], c=size, d=high[2])
-        _add_bubbles(store, k, points, faces, size, rng)
-    mesh = store.mesh("Fluid Look")
-    mats = [_material("Fluid Body", False), _material("Fluid Pieces", True)]
+        if fluid:
+            _add_bubbles(store, k, points, faces, size, rng)
+    if not fluid:
+        for r, path in enumerate(routes.paths):
+            _add_arcs(store, first + r, path, routes.radii[r])
+    name = "Fluid" if fluid else "Electric"
+    mesh = store.mesh(f"{name} Look")
+    mats = [_material(f"{name} Body", 'BODY'), _material(f"{name} Pieces", 'PIECES')]
+    if not fluid:
+        mats += [_material("Electric Arcs", 'ARCS'), _material("Electric Aura", 'AURA')]
     for mat in mats:
         mesh.materials.append(mat)
-    obj = bpy.data.objects.new("Fluid Look", mesh)
+    obj = bpy.data.objects.new(f"{name} Look", mesh)
     scene.collection.objects.link(obj)
     obj.modifiers.new("Flow Look", 'NODES').node_group = _nodes(
-        field, frames, rows, sim.net.frame_start, *mats)
+        field, frames, rows, sim.net.frame_start, mats)
     obj.hide_select = True
-    for key, val in {'flow_kind': 'LOOK', 'flow_unit_type': 'FLUID', 'flow_frames': frames,
+    for key, val in {'flow_kind': 'LOOK', 'flow_unit_type': domain, 'flow_frames': frames,
                      'flow_frame_start': sim.net.frame_start}.items():
         obj[key] = val
     return obj
@@ -304,6 +363,36 @@ def _add_pipe(store, part, k, first, routes):
                                            (p < 1e-3, s > 1 - 1e-3))
         store.add(TUBE, points, faces, row=row, a=along, d=2 * part.mesh_radius,
                   c=float(row >= first), side=ways)
+
+
+def _add_aura(store, part, k):
+    """A skin around a part, a little larger than its mesh."""
+    verts, tris = part.shape.verts, part.shape.tris
+    a, b, c = (verts[tris[:, i]] for i in range(3))
+    normals = np.zeros_like(verts)
+    for i in range(3):
+        np.add.at(normals, tris[:, i], np.cross(b - a, c - a))
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    size = float((part.shape.high - part.shape.low).min())
+    # Straight up from a hard corner is not enough to clear the walls beside it.
+    store.add(AURA, verts + normals * 0.05 * size, tris, row=k)
+
+
+def _add_arcs(store, row, path, radius):
+    """Thin strands along a cable. Nodes bend them into lightning or waves."""
+    total = float(geometry.path_lengths(path)[-1])
+    rings = int(np.clip(total / max(0.6 * radius, 1e-9), 8, 400)) + 1
+    centre, side, up, total = _frames(path, rings)
+    t, around = np.linspace(0, 1, rings), np.arange(3) / 3 * 2 * math.pi
+    step = total / (rings - 1)
+    at = np.arange(rings * 3).reshape(rings, 3)
+    after = np.roll(at, -1, axis=1)
+    faces = np.stack((at[:-1], after[:-1], after[1:], at[1:]), -1).reshape(-1, 4)
+    for strand in range(STRANDS):
+        store.add(ARC, centre.repeat(3, 0), faces, row=row, side=side.repeat(3, 0),
+                  up=up.repeat(3, 0), base=np.arange(rings).repeat(3), a=(t * total).repeat(3),
+                  b=strand, c=np.tile(np.cos(around), rings), d=np.tile(np.sin(around), rings),
+                  e=radius, f=t.repeat(3), g=max(9 * radius, 10 * step))
 
 
 def _add_bubbles(store, k, points, faces, size, rng, count=160):
@@ -330,13 +419,14 @@ def _add_bubbles(store, k, points, faces, size, rng, count=160):
 
 # ---- nodes
 
-def _nodes(field, frames, rows, start, body_mat, piece_mat):
-    n = build.Nodes("Fluid Look")
+def _nodes(field, frames, rows, start, mats):
+    body_mat, piece_mat, arc_mat, aura_mat = (*mats, None, None)[:4]
+    n = build.Nodes(mats[0].name.replace("Body", "Look"))
     link, m, vec, value, compare = n.link, n.math, n.vector, n.value, n.compare
     named, mix = n.named, n.mix
     source = n.node("NodeGroupInput").outputs[0]
-    data = {key: named('FLOAT', f"look_{key}") for key in 'abcde'}
-    a, b, c, d, e = (data[k] for k in 'abcde')
+    data = {key: named('FLOAT', f"look_{key}") for key in 'abcdefg'}
+    a, b, c, d, e, f, g = (data[k] for k in 'abcdefg')
     side, up = named('FLOAT_VECTOR', "look_side"), named('FLOAT_VECTOR', "look_up")
     row, base = named('INT', "look_row"), named('INT', "look_base")
     position = n.node("GeometryNodeInputPosition").outputs[0]
@@ -445,7 +535,8 @@ def _nodes(field, frames, rows, start, body_mat, piece_mat):
     still = n.node("FunctionNodeEulerToRotation").outputs[0]
     turn = switch(is_(movers, MOVERS, 'BLOCKS'), still, align.outputs[0], 'ROTATION')
     moving = n.instances(seeds, piece, vec('SCALE', scale, radius), live, turn)
-    moving = switch(compare('GREATER_THAN', movers, 0, 'INT'), moving)
+    moving = switch(n.both(compare('GREATER_THAN', movers, 0, 'INT'),
+                           compare('LESS_THAN', movers, MOVERS.index('LIGHTNING'), 'INT')), moving)
 
     # Points inside the parts, as dots or blocks.
     height = n.part(position, 2)
@@ -516,31 +607,90 @@ def _nodes(field, frames, rows, start, body_mat, piece_mat):
                                  compare('LESS_THAN', d, value("bubbles", 0.0))))
     liquid = n.join(liquid, bubbles)
 
+    def chance_of(what, seed, low, high, kind='FLOAT'):
+        node = n.node("FunctionNodeRandomValue", data_type=kind)
+        for key, item in (("Min", low), ("Max", high), ("ID", what), ("Seed", seed)):
+            n.put(item, build.socket(node.inputs, key))
+        return build.socket(node.outputs, "Value")
+
+    def arcs():
+        """Strands that jump about as lightning, or swing as waves."""
+        reach = m('MULTIPLY', e, value("reach", 1.0))
+        flash = m('FLOOR', m('MULTIPLY', seconds, 12.0))
+        strand = m('ADD', m('MULTIPLY', row, STRANDS), b)
+        seed = m('ADD', m('MULTIPLY', flash, 7.0), m('MULTIPLY', strand, 131.0))
+        corner = m('FLOOR', m('DIVIDE', base, JAG))
+        jump = mix(m('FRACT', m('DIVIDE', base, JAG)), *(
+            chance_of(m('ADD', corner, k), seed, (-1, -1, -1), (1, 1, 1), 'FLOAT_VECTOR')
+            for k in (0, 1)), 'VECTOR')
+        turn_ = m('ADD', m('DIVIDE', m('SUBTRACT', a, travel), g), m('DIVIDE', b, STRANDS))
+        swing = n.join_xyz(m('SINE', m('MULTIPLY', turn_, 2 * math.pi)), 0.0, 0.0)
+        bend = switch(is_(movers, MOVERS, 'WAVES'), swing, jump, 'VECTOR')
+        # Both ends stay on the cable.
+        calm = m('MINIMUM', m('MULTIPLY', m('MULTIPLY', f, m('SUBTRACT', 1.0, f)), 14.0), 1.0)
+        bend = vec('SCALE', bend, m('MULTIPLY', reach, calm))
+        thick = m('MULTIPLY', m('MULTIPLY', e, 0.09), value("size", 1.0))
+        out = [m('ADD', n.part(bend, k), m('MULTIPLY', x, thick)) for k, x in ((0, c), (1, d))]
+        offset = vec('ADD', vec('SCALE', side, out[0]), vec('SCALE', up, out[1]))
+        # Lightning goes out now and then, more often with less current.
+        lit = m('LESS_THAN', chance_of(strand, flash, 0.0, 1.0),
+                m('ADD', 0.35, m('MULTIPLY', drive, 0.6)))
+        lit = m('MAXIMUM', lit, is_(movers, MOVERS, 'WAVES'))
+        on = n.both(compare('GREATER_THAN', m('MULTIPLY', lit, drive), 0.002),
+                    compare('LESS_THAN', b, value("amount", 1.0)))
+        drawn = keep_attribute(only(ARC), "look_on", 'FLOAT', on)
+        drawn = keep_attribute(move(drawn, offset=offset), "flow_color", 'FLOAT_COLOR',
+                               mix(0.45, color, (1, 1, 1, 1), 'RGBA'))
+        some = n.node("GeometryNodeSeparateGeometry", domain='POINT')
+        link(drawn, some.inputs["Geometry"])
+        link(compare('GREATER_THAN', named('FLOAT', "look_on"), 0.5), some.inputs["Selection"])
+        return switch(compare('GREATER_EQUAL', movers, MOVERS.index('LIGHTNING'), 'INT'),
+                      n.paint(some.outputs["Selection"], arc_mat))
+
+    def aura():
+        """A glow around every machine, stronger with more current through it."""
+        skin = keep_attribute(only(AURA), "flow_color", 'FLOAT_COLOR', color)
+        beat_ = m('ADD', 0.85, m('MULTIPLY', m('SINE', m('MULTIPLY', seconds, 5.0)), 0.15))
+        skin = keep_attribute(skin, "flow_mask", 'FLOAT', m('MULTIPLY', drive, beat_))
+        return switch(compare('GREATER_THAN', value("aura", 0.0), 0.001), n.paint(skin, aura_mat))
+
     inner = switch(is_(contents, CONTENTS, 'DOTS'), dots)
     inner = switch(is_(contents, CONTENTS, 'BLOCKS'), blocks, inner)
     inner = switch(is_(contents, CONTENTS, 'LIQUID'), liquid, inner)
+    if arc_mat:
+        inner = n.join(inner, arcs(), aura())
     link(n.join(inner, moving), n.node("NodeGroupOutput").inputs[0])
     return n.tree
 
 
-def _material(name, pieces):
+def _material(name, kind):
     """Shiny, glowing and see-through material. Its look comes from named value nodes."""
     mat = bpy.data.materials.new(name)
     if not mat.node_tree:
         mat.use_nodes = True
+    pieces, aura = kind in {'PIECES', 'ARCS'}, kind == 'AURA'
     n = build.Nodes(tree=mat.node_tree)
     link, m, value = n.link, n.math, n.value
 
     def attribute(key, where='GEOMETRY'):
         return n.node("ShaderNodeAttribute", attribute_type=where, attribute_name=key)
 
-    color = attribute("flow_color", 'INSTANCER' if pieces else 'GEOMETRY').outputs["Color"]
+    color = attribute("flow_color", 'INSTANCER' if kind == 'PIECES' else 'GEOMETRY').outputs["Color"]
     skin = n.node("ShaderNodeBsdfPrincipled")
     link(m('SUBTRACT', 1.0, value("gloss", 0.8)), skin.inputs["Roughness"])
     edge = n.node("ShaderNodeLayerWeight")
     edge.inputs["Blend"].default_value = 0.4
     facing = edge.outputs["Facing"]
-    if pieces:
+    if aura:
+        # Bright where the skin turns away, so the part itself stays easy to see.
+        mask = attribute("flow_mask").outputs["Fac"]
+        glow = m('MULTIPLY', mask, value("aura", 0.0))
+        alpha = m('MINIMUM', m('MULTIPLY', m('ADD', m('POWER', facing, 3.0), 0.02), glow), 1.0)
+        glow = m('ADD', 1.0, m('MULTIPLY', glow, 2.0))
+        mat.surface_render_method = 'BLENDED'       # smooth, where dithering shows grain
+        mat.use_transparency_overlap = False
+        link(color, skin.inputs["Base Color"])
+    elif pieces:
         # Soft pieces fade out toward their edge, like a puff.
         soft = m('POWER', m('SUBTRACT', 1.0, facing), 2.0)
         fade = n.mix(value("softness", 0.0), 1.0, soft, 'FLOAT')
@@ -630,20 +780,22 @@ def differs(look, settings):
     return False
 
 
-def surprise(rng):
+def surprise(rng, domain='FLUID'):
     """A made-up look: a ready-made one with its numbers shaken, sometimes in a new color."""
-    name = rng.choice(list(STYLES))
-    out = {**DEFAULTS, **STYLES[name]}
-    out['movers'] = rng.choice([out['movers'], *MOVERS])
+    ready = READY[domain]
+    name = rng.choice(list(ready))
+    out = {**DEFAULTS, **ready[name]}
+    out['movers'] = rng.choice([out['movers'], *(MOVERS if domain == 'ELECTRIC' else MOVERS[:5])])
     if out['contents'] == 'NONE' and out['movers'] == 'NONE':
         out['movers'] = 'STREAKS'
     for key, usual in DEFAULTS.items():
         if isinstance(usual, float) and key not in {'tint', 'piece_opacity', 'opacity'}:
             out[key] *= rng.uniform(0.5, 1.8)
-    for key in ('waves', 'bubbles', 'foam', 'pulse'):
+    for key in ('waves', 'bubbles', 'foam', 'pulse') if domain == 'FLUID' else ('pulse', 'aura'):
         out[key] += max(0.0, rng.uniform(-0.6, 0.6))
     for key, most in {'amount': float(MOST), 'size': 5.0, 'waves': 2.0, 'drift': 2.0, 'pulse': 3.0, 'swell': 0.4,
-                      'gloss': 1.0, 'bubbles': 1.0, 'foam': 1.0, 'softness': 1.0}.items():
+                      'gloss': 1.0, 'bubbles': 1.0, 'foam': 1.0, 'softness': 1.0,
+                      'reach': 4.0, 'aura': 3.0}.items():
         out[key] = min(out[key], most)
     if rng.random() < 0.6:
         out['tint'] = rng.uniform(0.6, 1.0)

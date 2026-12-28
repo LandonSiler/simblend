@@ -82,7 +82,9 @@ def paint(obj, net):
             source = table_of(obj)[0][np.arange(len(owner))[:, None], owner, COLUMNS.index('loss')]
         else:
             source = _gather(obj, {'POTENTIAL': "flow_potential", 'FLOW': "flow_rate"}[mode])
-        value = _norm(source.reshape(owner.shape) * shown, floor=True)
+        source = source.reshape(owner.shape)
+        # Empty places do not count, but they get the color that would be there.
+        value = np.clip(source / max(float((source * shown).max()), 1e-12), 0, 1)
         color = ramp(obj['flow_unit_type'], value)
     for key, field, data in (("flow_value", "value", value), ("flow_color", "color", _rgba(color))):
         obj.data.attributes[key].data.foreach_set(
@@ -106,7 +108,7 @@ def bake(sim, domain, scene):
     head, q, table = rec['head'], rec['q'], rec['table']
     fluid = domain == 'FLUID'
     pos, owner, radius, pots, flows, cells, shown = [], [], [], [], [], [], []
-    contents = []       # the same points for the fluid looks: (part, points, jitter, spacing)
+    contents = []       # the same points for the looks: (part, points, jitter, spacing)
 
     def add(points, k, r, pot, flow, cell, show=None, jitter=0.0, spacing=0.0):
         n = len(points)
@@ -197,15 +199,13 @@ def bake(sim, domain, scene):
             props['flow_life'] = np.nan_to_num(rec['life'], nan=-1.0).ravel().tolist()
     field = build.playback_object(
         scene, f"{label} Network", np.broadcast_to(pos, (frames,) + pos.shape), attrs, 0,
-        net.frame_start, 0.55, net.show_field and not fluid,
+        net.frame_start, 0.55, False,
         {**props, 'flow_kind': 'FIELD'})
     note = paint(field, net)
     if note:
         sim.notes.append(note)
     routes = Routes(sim, domain, parts)
-    if fluid:
-        return field, look.bake(sim, scene, parts, field, contents, routes)
-    return field, _particles(sim, scene, routes)
+    return field, look.bake(sim, domain, scene, parts, field, contents, routes)
 
 
 def _rgba(color):
@@ -248,8 +248,7 @@ class Routes:
         self.share = drive / max(float(drive.max()), 1e-30)
         # Square root keeps slow stretches visibly moving.
         self.pace = np.where(self.share > 1e-5, np.sqrt(self.share), 0) * np.sign(flow)
-        speed = net.particle_speed if domain == 'ELECTRIC' else 1.0
-        reach = np.linalg.norm(np.ptp(np.concatenate(self.paths), axis=0)) * 0.012 * speed
+        reach = np.linalg.norm(np.ptp(np.concatenate(self.paths), axis=0)) * 0.012
         self.ride = np.concatenate((np.zeros((1, len(routes))),
                                     np.cumsum(self.pace * reach, axis=0)[:-1]))
 
@@ -260,43 +259,6 @@ class Routes:
         ends = geometry.along(part.path, np.array((p, s)) * t[-1])
         inner = part.path[(t > p * t[-1]) & (t < s * t[-1])]
         return np.vstack((ends[:1], inner, ends[1:]))
-
-
-def _particles(sim, scene, routes):
-    """Charges that ride along each cable at a speed set by its current."""
-    net, frames = sim.net, len(routes.ride)
-    if not net.particles or not routes.paths:
-        return None
-    lengths = routes.lengths
-    counts = np.maximum(np.rint(net.particles * lengths / lengths.sum()), 2).astype(int)
-    rng = np.random.default_rng(0)
-    out_pos, out_way, out_speed, out_size = [], [], [], []
-    for k, (path, r) in enumerate(zip(routes.paths, routes.radii)):
-        n, length = counts[k], max(lengths[k], 1e-9)
-        s = (routes.ride[:, [k]] + (np.arange(n) + rng.random(n)) / n * length) % length
-        step = geometry.along(path, np.minimum(s + 1e-3 * length, length)) \
-            - geometry.along(path, np.maximum(s - 1e-3 * length, 0))
-        way = step / np.maximum(np.linalg.norm(step, axis=-1, keepdims=True), 1e-12)
-        side = np.cross(way, (0.31, 0.52, 0.79))
-        side /= np.maximum(np.linalg.norm(side, axis=-1, keepdims=True), 1e-9)
-        up = np.cross(way, side)
-        angle, out = rng.random(n) * 2 * math.pi, 0.72 * r * np.sqrt(rng.random(n))
-        out_pos.append(geometry.along(path, s) + side * (np.cos(angle) * out)[:, None]
-                       + up * (np.sin(angle) * out)[:, None])
-        out_way.append(way * routes.pace[:, k][:, None, None])
-        out_speed.append(np.repeat(np.sqrt(routes.share[:, [k]]), n, axis=1))
-        out_size.append(np.where(np.abs(routes.pace[:, [k]]) > 0, r * 0.13, 0) * np.ones(n))
-    speed = np.concatenate(out_speed, axis=1)
-    attrs = [
-        ("flow_speed", 'FLOAT', speed), ("flow_size", 'FLOAT', np.concatenate(out_size, axis=1)),
-        ("flow_velocity", 'FLOAT_VECTOR', np.concatenate(out_way, axis=1)),
-        ("flow_color", 'BYTE_COLOR', _rgba(ramp('ELECTRIC', 0.45 + 0.55 * speed) * 0.7 + 0.3)),
-    ]
-    return build.playback_object(
-        scene, "Electric Particles", np.concatenate(out_pos, axis=1), attrs, 3.0,
-        net.frame_start, 1.8, net.show_particles,
-        {'flow_kind': 'CARRIERS', 'flow_unit_type': 'ELECTRIC', 'flow_frames': frames,
-         'flow_frame_start': net.frame_start})
 
 
 # ---- readouts

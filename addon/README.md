@@ -1,4 +1,4 @@
-# Flow Network 0.6.0
+# Flow Network 0.7.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on calculates electricity, fluids and dissolved
@@ -11,14 +11,15 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.6.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.7.0.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
 
 ## The Sim tab
 
-- **Top:** the 3D view. Its sidebar is open on **Look**, which sets how the fluid is drawn.
+- **Top:** the 3D view. Its sidebar is open on **Look**, which sets how the fluid and
+  the electricity are drawn.
 - **Bottom:** the node editor. Each node is one part and belongs to one mesh, and each wire is a
   connection. Its sidebar is open on **Sim**, with all settings of the network and the selected part.
 - The same two sidebar pages, Sim and Look, are in the 3D view of every other tab too.
@@ -36,15 +37,15 @@ Use a new, empty scene, because every part in a scene belongs to the same calcul
 
 ## Build your own
 
-1. In the node editor, press Shift+A and add a part, for example a Tank.
-2. Give it a mesh: select one in the 3D view and press Use Selected Mesh, or press New Shape for a
-   simple one. To turn several meshes into parts at once, select them and use Add > Selected Meshes As.
-3. Drag wires between the nodes. Blue wires carry fluid and yellow wires carry electricity.
-   Meshes that touch are wired for you. For a pipe or cable, draw the wires first and then press New
-   Shape, so that it runs between its two neighbours.
+1. In the node editor, press Shift+A and add a part, for example a Generator. Click to put it down,
+   and its simple model appears in the 3D view.
+2. Drag a wire off it and let go in empty space to add what comes next, as described below. You can
+   also wire existing nodes together. Blue wires carry fluid and yellow wires carry electricity.
+3. Move and scale the models as you like, or use your own meshes. Meshes that touch are wired for you.
 4. Press Calculate, then Space. Calculate again after any change to a part.
 
-You can also work without nodes: select a mesh and choose its Type in the Sim page of the sidebar.
+You can also work without nodes: use Add > Sim Part in the 3D view, or select any mesh and choose its
+Type in the Sim page of the sidebar.
 Save Numbers as CSV writes all values.
 
 | Part | You set | You read |
@@ -65,6 +66,21 @@ All settings can be
 keyframed, for example a switch or a valve. A battery shows negative watts while it charges.
 Type a wire diameter for cables, because a thick-looking cable mesh has almost no resistance.
 
+### Simple models
+
+Every type of part has a low poly model: a generator, battery, switch, lamp, heater, hydrant (Fluid
+Supply), round and square tank, pump, valve, spout (Drain), cable and pipe.
+
+- To use your own mesh instead, clear the mesh field of a node. Then select your mesh in the 3D view
+  and press Use Selected Mesh.
+- To turn a mesh that is already a part into a model of the same size, use Simple Model under its
+  Type. Parts that no longer touch it stay connected through a link.
+- To turn several meshes into parts at once, select them and use Add > Selected Meshes As.
+- With See-Through on, machines and frames stay solid, and only the walls of tanks, batteries, pipes
+  and cables turn clear.
+- Connections meet a model at its flanges or terminals. Pumps push toward their local X axis.
+- Models are normal meshes with normal materials, so you can edit and recolor them.
+
 ### Drag to add the next part
 
 Drag a wire off a node and let go in empty space. The part that belongs there is added and wired:
@@ -79,7 +95,7 @@ Drag a wire off a node and let go in empty space. The part that belongs there is
 | The input of a pipe | A menu: supply, tank, pump, valve or another pipe |
 
 The new part gets a simple mesh that touches the one you dragged from. If that one had no mesh, it
-gets one too. To add nodes without meshes, turn off **Make Meshes When Dragging**, at the top of the
+gets one too. To add nodes without meshes, turn off **Make Meshes for New Parts**, at the top of the
 Sim page beside the nodes and in the add-on's preferences.
 
 ### Size decides capacity
@@ -164,14 +180,15 @@ In Chemistry, write reactions such as `HCl + NaOH -> NaCl + H2O`. Formulas give 
 mass, and you get a warning when an equation does not balance. A reaction is Instant or has
 a rate, for amounts in mol/L and time in seconds. The starter rates are only illustrations.
 
-### Fluid looks
+### Looks
 
-The Look page changes how the fluid is drawn. Everything there works at once, also during playback and
+The Look page changes how the fluid and the electricity are drawn, each with its own style. Pick Fluid
+or Electricity at the top. Everything there works at once, also during playback and
 without calculating again. The motion still follows the calculated levels, flow and direction.
 
 Click the picture to choose a style from the gallery, or use the arrows next to it to go through them.
 
-| Style | Look |
+| Fluid style | Look |
 | --- | --- |
 | Particles | Drifting drops, with streaks in the pipes |
 | Clear Water | See-through water with gentle waves and a few bubbles |
@@ -184,6 +201,23 @@ Click the picture to choose a style from the gallery, or use the arrows next to 
 | Slime | Slow green with thick waves |
 | Mist | Soft drifting puffs |
 
+| Electricity style | Look |
+| --- | --- |
+| Charges | Dots that fill batteries, with streaks in the cables |
+| Lightning | Blue arcs that jump along the cables |
+| Tesla Coil | Wild violet arcs that reach far out |
+| Energy Pulse | Bright bands that run along the cables |
+| Sine Wave | One green wave, as on an oscilloscope |
+| Three Phase | Three waves twisted around each other |
+| Power Arrows | Arrows that point the way the current goes |
+| Power Blocks | Cubes that fill the battery and ride the cables |
+| Neon Cable | Steady bright glow |
+| Embers | Orange sparks |
+
+- Electricity has two extra settings. **Aura** is a glow around machines that grows with the current,
+  and **Reach** sets how far lightning and waves swing out. Waves are only a look: the calculation is
+  for direct current.
+- A battery fills up to its charge in every style that shows its inside.
 - **Inside tanks and pipes** and **Moving along** can be mixed freely, for example liquid with arrows.
   The sliders below them set speed, amount and size. Finer settings are in the folded sections.
 - **Surprise Me** makes up a new look. The plus button saves the current look under a name, and it then
@@ -193,7 +227,7 @@ Click the picture to choose a style from the gallery, or use the arrows next to 
   chemical. Own Color replaces them with your color, as Lava and Slime do. Choosing what the fluid shows
   turns Own Color off again.
 - **Show** turns the numbers, the contents, the moving pieces and the see-through walls on or off.
-- Styles are for fluids. Electricity has one look, and you choose what its color shows.
+- Electricity that was calculated before 0.7.0 needs one new calculation before it can use the styles.
 
 ### Sources and extensions
 

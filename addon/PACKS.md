@@ -70,7 +70,8 @@ and `start_volume`. `sim` has `conc`, `clock` (seconds since the start), `net` a
 
 ## Fluid styles
 
-A pack can add styles to the gallery. Give the pack object a `styles` dict:
+A pack can add styles to the gallery. Give the pack object a `styles` dict, and a `power_styles` dict
+for electricity:
 
     styles = {'Swamp': {'contents': 'LIQUID', 'movers': 'BUBBLES', 'tint': 1.0,
                         'tint_color': (0.1, 0.2, 0.05), 'waves': 0.6}}

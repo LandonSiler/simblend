@@ -6,8 +6,10 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+from . import models
 
-def _object(context, name, mesh, role, settings):
+
+def add(context, name, mesh, role, settings):
     obj = bpy.data.objects.new(name, mesh)
     context.scene.collection.objects.link(obj)
     part = obj.flow_part
@@ -17,13 +19,29 @@ def _object(context, name, mesh, role, settings):
     return obj
 
 
+def model(context, name, key, port, size, turn=None, **settings):
+    """One of the simple models, with the crossing point of its connections at port.
+
+    turn is a rotation in radians around X, Y and Z.
+    """
+    mesh = models.build(key, name, size)
+    obj = add(context, name, mesh, models.MODELS[key][1], settings)
+    if turn:
+        obj.rotation_euler = turn
+    middle = obj.rotation_euler.to_matrix() @ Vector(mesh['flow_port'])
+    obj.location = context.scene.cursor.location + Vector(port) - middle
+    return obj
+
+
 def box(context, name, role, centre, size, **settings):
+    if role == 'TANK':
+        return model(context, name, 'CRATE', centre, size, **settings)
     half = np.array(size) / 2
     mesh = bpy.data.meshes.new(name)
     corners = [tuple(half * (x, y, z)) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
     faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
     mesh.from_pydata(corners, [], faces)
-    obj = _object(context, name, mesh, role, settings)
+    obj = add(context, name, mesh, role, settings)
     obj.location = context.scene.cursor.location + Vector(centre)
     return obj
 
@@ -37,9 +55,13 @@ def drum(context, name, role, centre, radius, height, **settings):
     faces += [tuple(reversed(range(count))), tuple(range(count, 2 * count))]
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(verts, [], faces)
-    obj = _object(context, name, mesh, role, settings)
+    obj = add(context, name, mesh, role, settings)
     obj.location = context.scene.cursor.location + Vector(centre)
     return obj
+
+
+def _band(stretch, radius):
+    return min(1.5 * radius, 0.2 * float(np.linalg.norm(stretch[1] - stretch[0])))
 
 
 def tube(context, name, role, points, radius, **settings):
@@ -54,6 +76,11 @@ def tube(context, name, role, points, radius, **settings):
         for t in np.linspace(0, 1, 7):
             line.append((1 - t) ** 2 * a + 2 * t * (1 - t) * corner + t ** 2 * b)
     line = np.array(line + [points[-1]])
+    # Colored ends. They do not change the shape.
+    ends = [line[0] + (line[1] - line[0]) / np.linalg.norm(line[1] - line[0]) * _band(line[:2], radius),
+            line[-1] + (line[-2] - line[-1]) / np.linalg.norm(line[-2] - line[-1])
+            * _band(line[-2:], radius)]
+    line = np.vstack((line[:1], ends[:1], line[1:-1], ends[1:], line[-1:]))
     count = 16
     way = np.gradient(line, axis=0)
     way /= np.linalg.norm(way, axis=1, keepdims=True)
@@ -71,7 +98,9 @@ def tube(context, name, role, points, radius, **settings):
     faces += [tuple(reversed(range(count))), tuple(last + k for k in range(count))]
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(verts, [], faces)
-    obj = _object(context, name, mesh, role, settings)
+    skin, tip = ('Cable', 'Copper') if role == 'CABLE' else ('Pipe', 'Steel')
+    models.paint(mesh, [tip] * count + [skin] * (len(line) - 3) * count + [tip] * (count + 2))
+    obj = add(context, name, mesh, role, settings)
     obj.location = context.scene.cursor.location
     return obj
 
@@ -88,19 +117,19 @@ def electricity(context):
     net.time_scale = 1800
     c = context
     made = [
-        box(c, "Generator", 'GENERATOR', (0, 0, 0.4), (0.8, 0.8, 0.8), volts=125, max_amps=20,
+        model(c, "Generator", 'GENERATOR', (0, 0, 0.4), (0.8, 0.64, 0.72), volts=125, max_amps=20,
             inner_ohms=0.2),
         tube(c, "Main Cable", 'CABLE', [(0.4, 0, 0.4), (4, 0, 0.4)], 0.05, diameter=3, rating=25),
-        box(c, "Battery", 'BATTERY', (2.2, -1.45, 0.35), (0.5, 0.3, 0.7), volts=120,
+        model(c, "Battery", 'BATTERY', (2.2, -1.45, 0.4), (0.5, 0.3, 0.7), volts=120,
             technology='LFP', fill=30),
         tube(c, "Battery Cable", 'CABLE', [(2.2, -1.3, 0.4), (2.2, 0, 0.4)], 0.05, diameter=3),
         tube(c, "Lamp Cable", 'CABLE', [(4, 0, 0.4), (4, 2, 0.4), (5.5, 2, 0.4)], 0.05,
              diameter=1.6),
-        box(c, "Lamp", 'LOAD', (5.7, 2, 0.4), (0.4, 0.4, 0.4), volts=120, watts=100),
-        box(c, "Switch", 'SWITCH', (4.2, 0, 0.4), (0.4, 0.3, 0.3), closed=False),
+        model(c, "Lamp", 'LAMP', (5.7, 2, 0.4), (0.4, 0.4, 0.56), volts=120, watts=100),
+        model(c, "Switch", 'SWITCH', (4.2, 0, 0.4), (0.4, 0.28, 0.4), closed=False),
         tube(c, "Heater Cable", 'CABLE', [(4.4, 0, 0.4), (6, 0, 0.4), (6, -1.2, 0.4)], 0.05,
              diameter=2),
-        box(c, "Heater", 'LOAD', (6, -1.6, 0.4), (0.9, 0.8, 0.8), volts=120, watts=1500),
+        model(c, "Heater", 'HEATER', (6, -1.6, 0.4), (0.9, 0.8, 0.8), volts=120, watts=1500),
     ]
     switch = made[6]
     for frame, closed in ((start, False), (start + 40, True)):
@@ -116,18 +145,19 @@ def water(context):
     return [
         box(c, "Low Tank", 'TANK', (0, 0, 1), (2, 2, 2), fill=85),
         tube(c, "Suction Pipe", 'PIPE', [(0.97, 0, 0.3), (2.07, 0, 0.3)], 0.06),
-        box(c, "Pump", 'PUMP', (2.3, 0, 0.3), (0.5, 0.5, 0.5), psi=25, max_gpm=500, volts=48,
+        model(c, "Pump", 'PUMP', (2.3, 0, 0.3), (0.5, 0.42, 0.45), psi=25, max_gpm=500, volts=48,
             powered=True),
-        box(c, "Pump Battery", 'BATTERY', (2.3, -1.9, 0.3), (0.5, 0.4, 0.4), volts=48,
+        model(c, "Pump Battery", 'BATTERY', (2.3, -1.9, 0.3), (0.5, 0.4, 0.4), volts=48,
             technology='LFP', fill=90),
         tube(c, "Pump Cable", 'CABLE', [(2.3, -1.72, 0.3), (2.3, -0.23, 0.3)], 0.04, diameter=8),
         tube(c, "Riser Pipe", 'PIPE', [(2.53, 0, 0.3), (3.8, 0, 0.3), (3.8, 0, 4.6),
                                        (5.23, 0, 4.6)], 0.06),
         box(c, "High Tank", 'TANK', (6, 0, 4), (1.6, 1.6, 1.6), fill=10),
         tube(c, "Down Pipe", 'PIPE', [(6, 0, 3.23), (6, 0, 1.77)], 0.05),
-        box(c, "Valve", 'VALVE', (6, 0, 1.6), (0.4, 0.4, 0.4), opened=60),
+        model(c, "Valve", 'VALVE', (6, 0, 1.6), (0.4, 0.24, 0.4), (0, math.pi / 2, 0), opened=60),
         tube(c, "Outlet Pipe", 'PIPE', [(6, 0, 1.43), (6, 0, 0.57)], 0.05),
-        box(c, "Drain", 'DRAIN', (6, 0, 0.45), (0.3, 0.3, 0.3), opening=60),
+        model(c, "Drain", 'DRAIN', (6, 0, 0.45), (0.3, 0.28, 0.28), (0, math.pi / 2, 0),
+              opening=60),
     ]
 
 

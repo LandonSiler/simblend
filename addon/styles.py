@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Fluid styles by name: ready-made ones, those of packs and those the user saved."""
+"""Styles of the fluid and the electricity by name: ready-made ones, those of packs and those the user saved."""
 import json
 import os
 
@@ -11,7 +11,10 @@ from . import look, packs
 PICTURES = os.path.join(os.path.dirname(__file__), "pictures")
 
 
-def _path(create=False):
+FILES = {'FLUID': "styles.json", 'ELECTRIC': "power_styles.json"}
+
+
+def _path(domain, create=False):
     """The file in Blender's own folder for this add-on, which updates leave alone."""
     try:
         folder = bpy.utils.extension_path_user(__package__, create=create)
@@ -19,71 +22,73 @@ def _path(create=False):
         folder = os.path.join(bpy.utils.user_resource('CONFIG', create=create), "flow_sim")
         if create:
             os.makedirs(folder, exist_ok=True)
-    return os.path.join(folder, "styles.json")
+    return os.path.join(folder, FILES[domain])
 
 
-_cache = [None, {}]
+_cache = {}
 
 
-def saved():
-    path = _path()
+def saved(domain='FLUID'):
+    path = _path(domain)
     try:
         stamp = os.path.getmtime(path)
     except OSError:
         return {}
-    if _cache[0] != stamp:
+    if _cache.get(domain, (None,))[0] != stamp:
         try:
             with open(path, encoding='utf-8') as file:
                 data = json.load(file)
-            _cache[1] = {str(k): v for k, v in data.items() if isinstance(v, dict)}
+            data = {str(k): v for k, v in data.items() if isinstance(v, dict)}
         except (OSError, ValueError, AttributeError):
-            _cache[1] = {}
-        _cache[0] = stamp
-    return _cache[1]
+            data = {}
+        _cache[domain] = stamp, data
+    return _cache[domain][1]
 
 
-def from_packs():
+def from_packs(domain='FLUID'):
+    key = 'styles' if domain == 'FLUID' else 'power_styles'
     return {name: settings for pack in packs.packs().values()
-            for name, settings in getattr(pack, 'styles', {}).items()}
+            for name, settings in getattr(pack, key, {}).items()}
 
 
-def every():
-    out = dict(look.STYLES)
-    for more in (from_packs(), saved()):
+def every(domain='FLUID'):
+    out = dict(look.READY[domain])
+    for more in (from_packs(domain), saved(domain)):
         out.update((k, v) for k, v in more.items() if k not in out)
     return out
 
 
-def picture(name):
+def picture(name, domain='FLUID'):
     """The ready-made style whose picture stands for this one."""
-    for style in look.STYLES:
+    ready = look.READY[domain]
+    for style in ready:
         if name in (style, f"Surprise ({style})"):
             return style
-    like = every().get(name, {}).get('picture')
-    if like in look.STYLES:
-        return like
-    movers = every().get(name, {}).get('contents')
-    return next((s for s, v in look.STYLES.items() if v.get('contents') == movers), "Particles")
+    found = every(domain).get(name, {})
+    if found.get('picture') in ready:
+        return found['picture']
+    return next((s for s, v in ready.items() if v.get('contents') == found.get('contents')),
+                next(iter(ready)))
 
 
 _pictures = None
-_items = []         # Blender needs the text of a changing list to stay in memory
+_items = {}         # Blender needs the text of a changing list to stay in memory
 
 
-def gallery():
+def gallery(domain='FLUID'):
     """The styles as items with pictures, for a list to pick from."""
     fresh = []
-    for name in every():
-        like, icon = picture(name), 0
+    for name in every(domain):
+        like, icon = picture(name, domain), 0
         if _pictures is not None:
             if like not in _pictures:
                 path = os.path.join(PICTURES, like.lower().replace(' ', '_') + ".png")
                 _pictures.load(like, path, 'IMAGE')
             icon = _pictures[like].icon_id
         fresh.append((name, name, "", icon, len(fresh)))
-    if fresh != _items:
-        _items[:] = fresh
-    return _items
+    if fresh != _items.get(domain):
+        _items[domain] = fresh
+    return _items[domain]
 
 
 def start():
@@ -97,19 +102,19 @@ def stop():
     _pictures = None
 
 
-def _write(data):
-    with open(_path(create=True), 'w', encoding='utf-8') as file:
+def _write(domain, data):
+    with open(_path(domain, create=True), 'w', encoding='utf-8') as file:
         json.dump(data, file, indent=2)
-    _cache[0] = None
+    _cache.pop(domain, None)
 
 
-def save(name, settings):
+def save(name, settings, domain='FLUID'):
     if not name:
         raise ValueError("Give the style a name")
-    if name in look.STYLES or name in from_packs():
+    if name in look.READY[domain] or name in from_packs(domain):
         raise ValueError(f"{name} is a ready-made style. Choose another name")
-    _write({**saved(), name: settings})
+    _write(domain, {**saved(domain), name: settings})
 
 
-def remove(name):
-    _write({k: v for k, v in saved().items() if k != name})
+def remove(name, domain='FLUID'):
+    _write(domain, {k: v for k, v in saved(domain).items() if k != name})

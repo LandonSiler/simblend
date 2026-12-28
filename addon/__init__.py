@@ -8,9 +8,9 @@ import time
 import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty,
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
-from . import batteries, build, chemistry, display, examples, geometry, look, model, nodes, packs, styles, \
+from . import batteries, build, chemistry, display, examples, geometry, grow, look, model, models, nodes, packs, styles, \
     workspace
 
 ROLES = (
@@ -175,16 +175,16 @@ class FlowPart(bpy.types.PropertyGroup):
 
 
 def _shown(self, _context):
-    for name in RESULTS:
-        obj = getattr(self, name)
-        if obj and obj.get('flow_unit_type') == 'ELECTRIC':
-            build.set_shown(obj, self.show_field if name.endswith("field")
-                            else self.show_particles)
+    old = self.electric_carriers
+    if old and old.get('flow_kind') == 'CARRIERS':      # calculated before version 0.7.0
+        build.set_shown(old, self.show_particles)
+        build.set_shown(self.electric_field, self.show_field)
     show_look(self)
 
 
 def show_look(net):
-    look.apply(net.fluid_carriers, net.look, net.show_field, net.show_particles)
+    for result, now in ((net.fluid_carriers, net.look), (net.electric_carriers, net.power_look)):
+        look.apply(result, now, net.show_field, net.show_particles)
 
 
 def _look(self, _context):
@@ -198,9 +198,20 @@ def _paint(self, _context):
             display.paint(field, net)
 
 
+def _show_colors(now):
+    if now.tint > 0.75:
+        now.tint = 0.0      # the style's own color would hide the choice
+
+
 def _paint_fluid(self, context):
-    if self.fluid_carriers and self.look.tint > 0.9:
-        self.look.tint = 0.0        # the style's own color would hide the choice
+    if self.fluid_carriers:
+        _show_colors(self.look)
+    _paint(self, context)
+
+
+def _paint_power(self, context):
+    if self.electric_carriers:
+        _show_colors(self.power_look)
     _paint(self, context)
 
 
@@ -221,21 +232,27 @@ def _amount(name, key, high, text="", low=0.0, usual=None):
                          max=high, soft_max=usual or high, precision=2, update=_look)
 
 
-def _gallery(_self, _context):
-    return styles.gallery()
+def domain_of(now):
+    """Whether a look belongs to the fluid or to the electricity."""
+    return 'ELECTRIC' if now.path_from_id().endswith("power_look") else 'FLUID'
+
+
+def _gallery(self, _context):
+    return styles.gallery(domain_of(self))
 
 
 def _shown_style(self):
-    names = [item[0] for item in styles.gallery()]
-    return names.index(self.style if self.style in names else styles.picture(self.style))
+    domain = domain_of(self)
+    names = [item[0] for item in styles.gallery(domain)]
+    return names.index(self.style if self.style in names else styles.picture(self.style, domain))
 
 
 def _pick_style(self, index):
-    use_style(self.id_data.flow_net, styles.gallery()[index][0])
+    use_style(self, styles.gallery(domain_of(self))[index][0])
 
 
 class FlowLook(bpy.types.PropertyGroup):
-    """How the fluid is drawn. Every setting works at once, without calculating again."""
+    """How the fluid or the electricity is drawn. Every setting works at once, without calculating again."""
     style: StringProperty(name="Style", default="Particles")
     gallery: EnumProperty(name="Style", description="Click to pick a look from the pictures",
                           items=_gallery, get=_shown_style, set=_pick_style)
@@ -249,7 +266,9 @@ class FlowLook(bpy.types.PropertyGroup):
         ('STREAKS', "Streaks", "Longer where the flow is faster", 'OUTLINER_OB_CURVES', 1),
         ('ARROWS', "Arrows", "Point the way the fluid goes", 'FORWARD', 2),
         ('BLOCKS', "Blocks", "Tumbling cubes", 'MESH_CUBE', 3),
-        ('BUBBLES', "Bubbles", "Round drops", 'MESH_UVSPHERE', 4)))
+        ('BUBBLES', "Bubbles", "Round drops", 'MESH_UVSPHERE', 4),
+        ('LIGHTNING', "Lightning", "Arcs that jump along the cables", 'OUTLINER_OB_FORCE_FIELD', 5),
+        ('WAVES', "Waves", "Strands that swing like alternating current", 'FORCE_HARMONIC', 6)))
     speed: _amount("Animation Speed", 'speed', 10.0, "For looks only. Does not change any number", usual=3.0)
     amount: _amount("Pieces", 'amount', float(look.MOST), "How many moving pieces to show")
     size: _amount("Piece Size", 'size', 10.0, low=0.05, usual=5.0)
@@ -272,10 +291,19 @@ class FlowLook(bpy.types.PropertyGroup):
     piece_opacity: _amount("Piece Opacity", 'piece_opacity', 1.0)
     piece_glow: _amount("Piece Glow", 'piece_glow', 10.0, usual=3.0)
     softness: _amount("Soft Edges", 'softness', 1.0)
+    reach: _amount("Reach", 'reach', 10.0, "How far lightning and waves swing out, in cable widths",
+                   usual=4.0)
+    aura: _amount("Aura", 'aura', 5.0, "A glow around machines, stronger with more current",
+                  usual=2.0)
 
 
 class FlowNet(bpy.types.PropertyGroup):
     look: PointerProperty(type=FlowLook)
+    power_look: PointerProperty(type=FlowLook)
+    look_page: EnumProperty(name="Style Of", default='FLUID', items=(
+        ('FLUID', "Fluid", "How fluid looks in tanks and pipes", 'MATFLUID', 0),
+        ('ELECTRIC', "Electricity", "How power looks in batteries, cables and machines",
+         'OUTLINER_OB_FORCE_FIELD', 1)))
     tree: PointerProperty(type=bpy.types.NodeTree)
     connect: EnumProperty(name="Connect By", items=CONNECT, default='BOTH', update=_changed)
     touch_distance: FloatProperty(name="Touch Distance", default=0.01, min=0.0001, precision=4,
@@ -303,15 +331,13 @@ class FlowNet(bpy.types.PropertyGroup):
     viscosity: FloatProperty(name="Viscosity (Pa s)", default=0.001, min=1e-6, precision=5)
     reactions: CollectionProperty(type=FlowReaction)
     chemicals: CollectionProperty(type=FlowChemical)
-    electric_color: EnumProperty(name="Electricity", default='POTENTIAL', update=_paint, items=(
+    electric_color: EnumProperty(name="Electricity", default='POTENTIAL', update=_paint_power, items=(
         ('POTENTIAL', "Volts", ""), ('FLOW', "Amps", ""), ('LOSS', "Watts Lost", "")))
     fluid_color: EnumProperty(name="Fluid", default='POTENTIAL', update=_paint_fluid, items=(
         ('POTENTIAL', "Pressure", ""), ('FLOW', "Flow", ""), ('LOSS', "Watts Lost", ""),
         ('MIXTURE', "Mixture", "Blend the colors of the chemicals"),
         ('CHEMICAL', "One Chemical", "Show how much there is of one chemical")))
     particles: IntProperty(name="Particles", default=700, min=0, max=20000)
-    particle_speed: FloatProperty(name="Electricity Speed", default=1.0, min=0.05, max=10.0,
-                                  description="For looks only. Does not change any number")
     show_field: BoolProperty(name="Show Contents", default=True, update=_shown)
     show_particles: BoolProperty(name="Show Particles", default=True, update=_shown)
     see_through: BoolProperty(name="See-Through Parts", default=True, update=_shells,
@@ -398,6 +424,8 @@ def run(context):
         setattr(net, f"{key}_field", field)
         setattr(net, f"{key}_carriers", carriers)
     show_look(net)
+    if bool(net.electric_carriers) != bool(net.fluid_carriers):
+        net.look_page = 'ELECTRIC' if net.electric_carriers else 'FLUID'
     for obj in model.parts_in(context.scene):
         build.show_shell(obj, net.see_through)
     for part in (p for d in sim.parts.values() for p in d.values()):
@@ -669,72 +697,82 @@ class FLOW_OT_example(ObjectMode, bpy.types.Operator):
         return done
 
 
-def use_style(net, name):
-    """Give the fluid one of the ready-made, pack or saved styles."""
-    found = styles.every().get(name)
+def use_style(now, name):
+    """Give a look one of the ready-made, pack or saved styles."""
+    found = styles.every(domain_of(now)).get(name)
     if found is None:
         raise ValueError(f"There is no style called {name}")
-    look.assign(net.look, found)
-    net.look.style = name
+    look.assign(now, found)
+    now.style = name
 
 
-class FLOW_OT_style(bpy.types.Operator):
+class StyleOperator:
+    """Works on the look of the fluid, or on that of the electricity."""
+    domain: EnumProperty(name="Style Of", default='FLUID', options={'HIDDEN', 'SKIP_SAVE'}, items=(
+        ('FLUID', "Fluid", ""), ('ELECTRIC', "Electricity", "")))
+
+    def look(self, context):
+        net = context.scene.flow_net
+        return net.power_look if self.domain == 'ELECTRIC' else net.look
+
+
+class FLOW_OT_style(StyleOperator, bpy.types.Operator):
     bl_idname = "flow_sim.style"
     bl_label = "Use Style"
-    bl_description = "Change how the fluid looks. Nothing is calculated again"
+    bl_description = "Change how the fluid or the electricity looks. Nothing is calculated again"
     bl_options = {'REGISTER', 'UNDO'}
     name: StringProperty()
 
     def execute(self, context):
         try:
-            use_style(context.scene.flow_net, self.name)
+            use_style(self.look(context), self.name)
         except ValueError as err:
             self.report({'ERROR'}, str(err))
             return {'CANCELLED'}
         return {'FINISHED'}
 
 
-class FLOW_OT_save_style(bpy.types.Operator):
+class FLOW_OT_save_style(StyleOperator, bpy.types.Operator):
     bl_idname = "flow_sim.save_style"
     bl_label = "Save Style"
     bl_description = "Keep the current look under a name, for all your files"
     name: StringProperty(name="Name", default="My Style")
 
     def invoke(self, context, _event):
-        now = context.scene.flow_net.look.style
-        self.name = now if now in styles.saved() else f"My {now}"
+        now = self.look(context).style
+        self.name = now if now in styles.saved(self.domain) else f"My {now}"
         return context.window_manager.invoke_props_dialog(self)
 
     def execute(self, context):
         name = self.name.strip()
         try:
-            now = context.scene.flow_net.look
-            styles.save(name, {**look.values(now), 'picture': styles.picture(now.style)})
+            now = self.look(context)
+            styles.save(name, {**look.values(now),
+                               'picture': styles.picture(now.style, self.domain)}, self.domain)
         except (ValueError, OSError) as err:
             self.report({'ERROR'}, f"Could not save: {err}")
             return {'CANCELLED'}
-        context.scene.flow_net.look.style = name
+        now.style = name
         self.report({'INFO'}, f"Saved {name}")
         return {'FINISHED'}
 
 
-class FLOW_OT_remove_style(bpy.types.Operator):
+class FLOW_OT_remove_style(StyleOperator, bpy.types.Operator):
     bl_idname = "flow_sim.remove_style"
     bl_label = "Delete Saved Style"
     bl_description = "Delete this style from your saved styles. The current look stays"
-
-    @classmethod
-    def poll(cls, context):
-        return context.scene.flow_net.look.style in styles.saved()
 
     def invoke(self, context, event):
         return context.window_manager.invoke_confirm(self, event)
 
     def execute(self, context):
-        now = context.scene.flow_net.look
-        like = styles.picture(now.style)
+        now = self.look(context)
+        if now.style not in styles.saved(self.domain):
+            self.report({'ERROR'}, "Only styles that you saved can be deleted")
+            return {'CANCELLED'}
+        like = styles.picture(now.style, self.domain)
         try:
-            styles.remove(now.style)
+            styles.remove(now.style, self.domain)
         except OSError as err:
             self.report({'ERROR'}, f"Could not save: {err}")
             return {'CANCELLED'}
@@ -742,7 +780,7 @@ class FLOW_OT_remove_style(bpy.types.Operator):
         return {'FINISHED'}
 
 
-class FLOW_OT_next_style(bpy.types.Operator):
+class FLOW_OT_next_style(StyleOperator, bpy.types.Operator):
     bl_idname = "flow_sim.next_style"
     bl_label = "Next Style"
     bl_description = "Go through the styles one by one"
@@ -750,36 +788,139 @@ class FLOW_OT_next_style(bpy.types.Operator):
     step: IntProperty(default=1, options={'HIDDEN'})
 
     def execute(self, context):
-        now, names = context.scene.flow_net.look, list(styles.every())
+        now, names = self.look(context), list(styles.every(self.domain))
         at = names.index(now.style) if now.style in names else 0
-        use_style(context.scene.flow_net, names[(at + self.step) % len(names)])
+        use_style(now, names[(at + self.step) % len(names)])
         return {'FINISHED'}
 
 
-class FLOW_OT_surprise(bpy.types.Operator):
+class FLOW_OT_surprise(StyleOperator, bpy.types.Operator):
     bl_idname = "flow_sim.surprise"
     bl_label = "Surprise Me"
     bl_description = "Make up a new look. Click again for another, and save the ones you like"
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
-        now = context.scene.flow_net.look
-        name, settings = look.surprise(random.Random())
+        now = self.look(context)
+        name, settings = look.surprise(random.Random(), self.domain)
         look.assign(now, settings)
         now.style = name
         return {'FINISHED'}
 
 
-class FLOW_OT_reset_style(bpy.types.Operator):
+class FLOW_OT_reset_style(StyleOperator, bpy.types.Operator):
     bl_idname = "flow_sim.reset_style"
     bl_label = "Undo Changes to Style"
     bl_description = "Put every setting of this style back"
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
-        net = context.scene.flow_net
-        use_style(net, net.look.style)
+        use_style(self.look(context), self.look(context).style)
         return {'FINISHED'}
+
+
+class FLOW_OT_add_model(ObjectMode, bpy.types.Operator):
+    bl_idname = "flow_sim.add_model"
+    bl_label = "Add Sim Part"
+    bl_description = "Add this part with its simple model at the 3D cursor"
+    model: StringProperty(options={'HIDDEN'})
+    size: FloatProperty(name="Size", default=0.4, min=0.001, soft_max=10.0, subtype='DISTANCE')
+
+    def invoke(self, context, _event):
+        role = models.MODELS[self.model][1] if self.model in models.MODELS else self.model
+        self.size = grow.SIZES.get(role, 1.0 if role in model.TUBES else grow.SIZE)
+        return self.execute(context)
+
+    def execute(self, context):
+        if self.model in model.TUBES:
+            role, domain = self.model, 'ELECTRIC' if self.model == 'CABLE' else 'FLUID'
+            obj = examples.tube(context, NAMES[role], role, [(0, 0, 0), (self.size, 0, 0)],
+                                grow.ACROSS[domain] * self.size)
+        elif self.model in models.MODELS:
+            _build, role, shape, _tilts = models.MODELS[self.model]
+            size = [self.size * k for k in shape]
+            obj = examples.add(context, models.NAMES.get(self.model, NAMES[role]),
+                               models.build(self.model, NAMES[role], size), role, {})
+            obj.location = context.scene.cursor.location + Vector((0, 0, size[2] / 2))
+        else:
+            return {'CANCELLED'}
+        for other in context.selected_objects:
+            other.select_set(False)
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        return {'FINISHED'}
+
+
+class FLOW_OT_use_model(ObjectMode, bpy.types.Operator):
+    bl_idname = "flow_sim.use_model"
+    bl_label = "Use Simple Model"
+    bl_description = "Replace the mesh of this part with a simple model of the same size"
+    model: StringProperty(options={'HIDDEN'})
+
+    def execute(self, context):
+        obj = part_object(context)
+        if obj is None or models.MODELS.get(self.model, (0, ''))[1] != obj.flow_part.role:
+            return {'CANCELLED'}
+        spots = [Vector(c) for c in obj.bound_box]
+        low, high = (Vector(f(p[k] for p in spots) for k in range(3)) for f in (min, max))
+        if min(high - low) <= 0:
+            self.report({'ERROR'}, f"{obj.name} is flat, so its size cannot be used")
+            return {'CANCELLED'}
+        before = model.touching(context.scene)
+        build.show_shell(obj, False)
+        mesh = models.build(self.model, obj.data.name, high - low)
+        mesh.transform(Matrix.Translation((low + high) / 2))
+        mesh['flow_port'] = list(Vector(mesh['flow_port']) + (low + high) / 2)
+        obj.data = mesh
+        net = context.scene.flow_net
+        if net.see_through and any(getattr(net, name) for name in RESULTS):
+            build.show_shell(obj, True)
+        context.view_layer.update()
+        # A model fills its box less, so parts that no longer touch it get a link instead.
+        now = {frozenset(pair[:2]) for pair in model.touching(context.scene)}
+        for a, b, end, other in before:
+            if obj in (a, b) and frozenset((a, b)) not in now \
+                    and model.connect_mode(a, net) != 'LINKS' != model.connect_mode(b, net) \
+                    and nodes.find_link(a, b)[0] is None:
+                item = a.flow_part.links.add()
+                item.target, item.end, item.target_end = b, end, other
+                for part in (a, b):
+                    if model.connect_mode(part, net) == 'TOUCH':
+                        part.flow_part.connect = 'BOTH'
+        nodes.refresh(context.scene, True)
+        return {'FINISHED'}
+
+
+class FLOW_MT_models(bpy.types.Menu):
+    bl_idname = "FLOW_MT_models"
+    bl_label = "Simple Model"
+
+    def draw(self, context):
+        obj = part_object(context)
+        for key in models.fitting(obj.flow_part.role) if obj else ():
+            op = self.layout.operator("flow_sim.use_model", icon='MESH_DATA',
+                                      text=models.NAMES.get(key, NAMES[obj.flow_part.role]))
+            op.model = key
+
+
+class FLOW_MT_add_model(bpy.types.Menu):
+    bl_idname = "FLOW_MT_add_model"
+    bl_label = "Sim Part"
+
+    def draw(self, _context):
+        for name, roles in GROUPS:
+            self.layout.label(text=name)
+            for role in roles:
+                for key in models.fitting(role) or (role,):
+                    self.layout.operator("flow_sim.add_model", icon=grow.ICONS[role],
+                                         text=models.NAMES.get(key, NAMES[role])).model = key
+            self.layout.separator()
+
+
+def draw_view_add_menu(self, context):
+    if context.mode == 'OBJECT':
+        self.layout.separator()
+        self.layout.menu("FLOW_MT_add_model", icon='MOD_FLUIDSIM')
 
 
 class FLOW_OT_measure(ObjectMode, bpy.types.Operator):
@@ -913,6 +1054,8 @@ class FLOW_PT_part(FlowPanel, bpy.types.Panel):
             layout.operator("flow_sim.set_role", text="Copy to Other Selected")
         if part.role == 'NONE':
             return
+        if models.fitting(part.role):
+            layout.menu("FLOW_MT_models", icon='MESH_DATA')
         col = layout.column(align=True)
         for key in FIELDS[part.role]:
             col.prop(part, key, text=LABELS.get((part.role, key)))
@@ -1025,11 +1168,13 @@ class LookPanel(FlowPanel):
     bl_category = "Look"
 
 
-def _choices(layout, owner, key, columns=2):
+def _choices(layout, owner, key, columns=2, but=(), names=None):
     """All options of a setting as buttons, with the current one pressed."""
     grid = layout.grid_flow(row_major=True, columns=columns, even_columns=True, align=True)
     for item in owner.bl_rna.properties[key].enum_items:
-        grid.prop_enum(owner, key, item.identifier)
+        if item.identifier not in but:
+            grid.prop_enum(owner, key, item.identifier,
+                           text=(names or {}).get(item.identifier, item.name))
 
 
 def _sliders(layout, owner, *keys):
@@ -1039,52 +1184,63 @@ def _sliders(layout, owner, *keys):
 
 
 class FLOW_PT_look(LookPanel, bpy.types.Panel):
-    bl_label = "Fluid Style"
+    bl_label = "Style"
 
     def draw(self, context):
         layout, net = self.layout, context.scene.flow_net
-        now = net.look
-        if not net.fluid_carriers:
+        layout.row().prop(net, "look_page", expand=True)
+        domain, power = net.look_page, net.look_page == 'ELECTRIC'
+        now = net.power_look if power else net.look
+        result = net.electric_carriers if power else net.fluid_carriers
+        old = result and result.get('flow_kind') == 'CARRIERS'
+        if not result or old:
             box = layout.box()
-            box.label(text="Calculate once to see the fluid", icon='INFO')
+            box.label(text="Calculate again to use the styles" if old else "Calculate once to see "
+                      + ("the electricity" if power else "the fluid"), icon='INFO')
             box.operator("flow_sim.run", icon='PLAY')
         row = layout.row(align=True)
         for step, icon in ((-1, 'TRIA_LEFT'), (0, None), (1, 'TRIA_RIGHT')):
             if step:
                 side = row.column(align=True)
                 side.scale_y = 5.5
-                side.operator("flow_sim.next_style", text="", icon=icon).step = step
+                op = side.operator("flow_sim.next_style", text="", icon=icon)
+                op.step, op.domain = step, domain
             else:
                 row.template_icon_view(now, "gallery", show_labels=True, scale=5.5,
                                        scale_popup=6.0)
-        known = styles.every().get(now.style)
+        known = styles.every(domain).get(now.style)
         changed = known is None or look.differs(now, known)
         row = layout.row(align=True)
         row.label(text=now.style + (" (changed)" if known and changed else ""))
         if known and changed:
-            row.operator("flow_sim.reset_style", text="", icon='LOOP_BACK')
-        row.operator("flow_sim.save_style", text="", icon='ADD')
-        row.operator("flow_sim.remove_style", text="", icon='TRASH')
-        layout.operator("flow_sim.surprise", icon='SHADERFX')
+            row.operator("flow_sim.reset_style", text="", icon='LOOP_BACK').domain = domain
+        row.operator("flow_sim.save_style", text="", icon='ADD').domain = domain
+        if now.style in styles.saved(domain):
+            row.operator("flow_sim.remove_style", text="", icon='TRASH').domain = domain
+        layout.operator("flow_sim.surprise", icon='SHADERFX').domain = domain
 
         col = layout.column(align=True)
-        col.label(text="Inside tanks and pipes")
-        _choices(col, now, "contents")
+        col.label(text="Inside batteries and cables" if power else "Inside tanks and pipes")
+        _choices(col, now, "contents", names={'LIQUID': "Solid Glow"} if power else None)
         col = layout.column(align=True)
         col.label(text="Moving along")
-        _choices(col, now, "movers")
-        _sliders(layout, now, "speed", *(("amount", "size") if now.movers != 'NONE' else ()))
+        _choices(col, now, "movers", but=() if power else ('LIGHTNING', 'WAVES'),
+                 names={'BUBBLES': "Sparks"} if power else None)
+        strands = now.movers in {'LIGHTNING', 'WAVES'}
+        _sliders(layout, now, "speed", *(("amount", "size") if now.movers != 'NONE' else ()),
+                 *(("reach",) if strands else ()), *(("aura",) if power else ()))
 
-        liquid, dots = now.contents == 'LIQUID', now.contents == 'DOTS'
+        solid, dots = now.contents == 'LIQUID', now.contents == 'DOTS'
         for key, title, use, names in (
-                ("surface", "Surface", liquid, ("waves", "foam", "bubbles")),
-                ("pulses", "Pulses in Pipes", liquid, ("pulse", "pulse_spacing", "swell")),
+                ("surface", "Surface", solid and not power, ("waves", "foam", "bubbles")),
+                ("pulses", "Pulses in Cables" if power else "Pulses in Pipes", solid,
+                 ("pulse", "pulse_spacing", "swell")),
                 ("drops", "Dots", dots, ("dot_size", "drift")),
-                ("pieces", "Moving Pieces", now.movers != 'NONE' or not liquid or now.bubbles > 0,
+                ("pieces", "Moving Pieces", now.movers != 'NONE' or not solid or now.bubbles > 0,
                  (("length",) if now.movers == 'STREAKS' else ())
                  + ("piece_opacity", "piece_glow", "softness")),
                 ("material", "Material", True,
-                 ("opacity", "glow", "gloss") if liquid else ("gloss",))):
+                 ("opacity", "glow", "gloss") if solid else ("gloss",))):
             if use:
                 head, body = layout.panel(f"flow_look_{key}", default_closed=True)
                 head.label(text=title)
@@ -1092,11 +1248,24 @@ class FLOW_PT_look(LookPanel, bpy.types.Panel):
                     _sliders(body, now, *names)
 
 
+def _own_color(layout, now):
+    row = layout.row(align=True)
+    row.prop(now, "tint", slider=True)
+    if now.tint:
+        row.prop(now, "tint_color", text="")
+
+
 class FLOW_PT_color(LookPanel, bpy.types.Panel):
     bl_label = "Color"
 
     def draw(self, context):
         layout, net = self.layout, context.scene.flow_net
+        if net.look_page == 'ELECTRIC':
+            col = layout.column(align=True)
+            col.label(text="Electricity shows")
+            _choices(col, net, "electric_color", 3)
+            _own_color(layout, net.power_look)
+            return
         col = layout.column(align=True)
         col.label(text="Fluid shows")
         _choices(col, net, "fluid_color")
@@ -1112,13 +1281,7 @@ class FLOW_PT_color(LookPanel, bpy.types.Panel):
                         row = grid.split(factor=0.6)
                         row.label(text=item.name)
                         row.prop(item, "color", text="")
-        row = layout.row(align=True)
-        row.prop(net.look, "tint", slider=True)
-        if net.look.tint:
-            row.prop(net.look, "tint_color", text="")
-        col = layout.column(align=True)
-        col.label(text="Electricity shows")
-        _choices(col, net, "electric_color", 3)
+        _own_color(layout, net.look)
 
 
 class FLOW_PT_display(LookPanel, bpy.types.Panel):
@@ -1136,7 +1299,6 @@ class FLOW_PT_display(LookPanel, bpy.types.Panel):
         head.label(text="For the Next Calculation")
         if body:
             body.prop(net, "particles")
-            body.prop(net, "particle_speed")
 
 
 class FLOW_PT_examples(FlowPanel, bpy.types.Panel):
@@ -1213,7 +1375,7 @@ def draw_node(node, context, layout):
     if node.part is None:
         col = layout.column(align=True)
         for source, text, icon in (('SELECTED', "Use Selected Mesh", 'RESTRICT_SELECT_OFF'),
-                                   ('NEW', "New Shape", 'ADD')):
+                                   ('NEW', "Simple Model", 'ADD')):
             op = col.operator("flow_sim.node_mesh", text=text, icon=icon)
             op.node, op.source = node.name, source
         return
@@ -1281,7 +1443,8 @@ def draw_add_menu(self, context):
         col = layout.column()
         col.label(text=name)
         for role in roles:
-            col.operator("flow_sim.node_add", text=NAMES[role]).role = role
+            op = col.operator("flow_sim.place", text=NAMES[role], icon=grow.ICONS[role])
+            op.FLOW_SIM_OT_node_add.role = role
         layout.separator()
     layout.menu("FLOW_MT_selected", icon='RESTRICT_SELECT_OFF')
     layout.menu("FLOW_MT_examples")
@@ -1309,9 +1472,10 @@ class FlowPreferences(bpy.types.AddonPreferences):
     add_tab: BoolProperty(name="Add the Sim Tab", default=True,
                           description="Put the Sim workspace in new files and in files with parts")
 
-    auto_mesh: BoolProperty(name="Make Meshes When Dragging", default=True,
-                            description="Give a part that you add by dragging a wire into empty "
-                                        "space its own simple mesh. When off, it waits for yours")
+    auto_mesh: BoolProperty(name="Make Meshes for New Parts", default=True,
+                            description="Give a part that you add from the menu, or by dragging a wire "
+                                        "into empty space, its simple model. When off, it waits "
+                                        "for your mesh")
 
     def draw(self, _context):
         self.layout.prop(self, "add_tab")
@@ -1322,13 +1486,14 @@ CLASSES = (FlowLink, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPa
            FLOW_OT_run,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
-           FLOW_OT_example, FLOW_OT_export, FLOW_OT_measure,
+           FLOW_OT_example, FLOW_OT_export, FLOW_OT_measure, FLOW_OT_add_model, FLOW_OT_use_model,
            FLOW_OT_style, FLOW_OT_save_style, FLOW_OT_remove_style, FLOW_OT_next_style,
            FLOW_OT_surprise, FLOW_OT_reset_style,
            FLOW_PT_network, FLOW_PT_part, FLOW_PT_links,
            FLOW_PT_chemistry, FLOW_PT_examples,
            FLOW_PT_look, FLOW_PT_color, FLOW_PT_display,
-           FLOW_MT_selected, FLOW_MT_examples, FlowPreferences, workspace.FLOW_OT_workspace)
+           FLOW_MT_selected, FLOW_MT_examples, FLOW_MT_models, FLOW_MT_add_model,
+           FlowPreferences, workspace.FLOW_OT_workspace)
 CLASSES += tuple(_twin(c) for c in CLASSES if issubclass(c, FlowPanel))
 CLASSES += (nodes.FlowSocketElectric, nodes.FlowSocketFluid) \
     + nodes.make_nodes(ROLES) + nodes.OPERATORS
@@ -1348,6 +1513,7 @@ def register():
     if not bpy.app.background:
         _handle = bpy.types.SpaceView3D.draw_handler_add(draw_labels, (), 'WINDOW', 'POST_PIXEL')
     bpy.types.NODE_MT_add.append(draw_add_menu)
+    bpy.types.VIEW3D_MT_add.append(draw_view_add_menu)
     bpy.types.NODE_HT_header.append(draw_header)
     nodes.start()
     workspace.start()
@@ -1360,6 +1526,7 @@ def unregister():
     workspace.stop()
     nodes.stop()
     bpy.types.NODE_HT_header.remove(draw_header)
+    bpy.types.VIEW3D_MT_add.remove(draw_view_add_menu)
     bpy.types.NODE_MT_add.remove(draw_add_menu)
     if _handle:
         bpy.types.SpaceView3D.draw_handler_remove(_handle, 'WINDOW')

@@ -714,8 +714,7 @@ class FLOW_OT_node_add(InTree, bpy.types.Operator):
 
     def invoke(self, context, event):
         self.location = _spot(context, event)
-        self.execute(context)
-        return bpy.ops.node.translate_attach_remove_on_cancel('INVOKE_DEFAULT')
+        return self.execute(context)
 
     def execute(self, context):
         if self.role not in NODES:
@@ -728,6 +727,34 @@ class FLOW_OT_node_add(InTree, bpy.types.Operator):
         node.select = True
         tree.nodes.active = node
         return {'FINISHED'}
+
+
+class FLOW_OT_node_fill(bpy.types.Operator):
+    bl_idname = "flow_sim.node_fill"
+    bl_label = "Make Mesh"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, context):
+        node = context.scene.flow_net.tree.nodes.active
+        if auto_mesh(context) and getattr(node, 'part', 0) is None:
+            try:
+                obj = give_mesh(context, node)
+                context.view_layer.update()
+                if len(model.parts_in(context.scene)) == 1:
+                    show_all(context, [obj], tree=False)       # easy to miss otherwise
+            except ValueError as err:
+                self.report({'WARNING'}, f"No mesh was made: {err}")
+            refresh(context.scene, True)
+        return {'FINISHED'}
+
+
+class FLOW_OT_place(bpy.types.Macro):
+    """Add this part: move it with the mouse and click to put it down"""
+    bl_idname = "flow_sim.place"
+    bl_label = "Add Part"
+    bl_options = {'UNDO'}
+
+    poll = InTree.poll
 
 
 class FLOW_OT_node_selected(InTree, bpy.types.Operator):
@@ -755,7 +782,7 @@ class FLOW_OT_node_mesh(bpy.types.Operator):
     bl_label = "Give Mesh"
     bl_options = {'REGISTER', 'UNDO'}
     node: StringProperty()
-    source: EnumProperty(items=(('SELECTED', "Use Selected", ""), ('NEW', "New Shape", "")))
+    source: EnumProperty(items=(('SELECTED', "Use Selected", ""), ('NEW', "Simple Model", "")))
 
     @classmethod
     def poll(cls, context):
@@ -764,7 +791,7 @@ class FLOW_OT_node_mesh(bpy.types.Operator):
     @classmethod
     def description(cls, _context, props):
         return "Use the active mesh of the 3D view for this part" if props.source == 'SELECTED' \
-            else "Make a simple mesh. Wire a pipe or cable first, and it runs between its neighbours"
+            else "Make its simple model. Wire a pipe or cable first, and it runs between its neighbours"
 
     def execute(self, context):
         node = context.scene.flow_net.tree.nodes.get(self.node)
@@ -976,7 +1003,7 @@ class FLOW_OT_arrange(InTree, bpy.types.Operator):
         return {'FINISHED'}
 
 
-def show_all(context, made=()):
+def show_all(context, made=(), tree=True):
     """Fit the tree in every Sim editor on screen, and new objects in the Sim tab's 3D view."""
     names = [obj.name for obj in made]
 
@@ -986,7 +1013,7 @@ def show_all(context, made=()):
                 region = next(r for r in area.regions if r.type == 'WINDOW')
                 space = area.spaces.active
                 with bpy.context.temp_override(window=window, area=area, region=region):
-                    if area.type == 'NODE_EDITOR' and space.tree_type == TREE:
+                    if area.type == 'NODE_EDITOR' and space.tree_type == TREE and tree:
                         bpy.ops.node.view_all()
                     elif area.type == 'VIEW_3D' and names:
                         _look_at(space.region_3d, region,
@@ -1007,10 +1034,11 @@ def _look_at(view, region, objs):
     wide, tall = (max(abs(p[k]) for p in flat) for k in range(2))
     shape = region.width / max(region.height, 1)
     # The sidebar and toolbar lie over the view, so leave room for them.
-    view.view_distance = 3.2 * max(wide / shape * 1.35, tall * 1.1) * max(shape, 1) ** 0.5
+    view.view_distance = max(3.2 * max(wide / shape * 1.35, tall * 1.1) * max(shape, 1) ** 0.5,
+                             8 * (high - low).length if len(objs) == 1 else 0)
 
 
-OPERATORS = (FLOW_OT_node_add, FLOW_OT_node_selected, FLOW_OT_node_mesh, FLOW_OT_arrange,
+OPERATORS = (FLOW_OT_node_add, FLOW_OT_node_fill, FLOW_OT_place, FLOW_OT_node_selected, FLOW_OT_node_mesh, FLOW_OT_arrange,
              FLOW_OT_extend, FLOW_OT_drag_begin, FLOW_OT_drag_end, FLOW_OT_drag)
 _handle = None
 _keys = []
@@ -1020,6 +1048,11 @@ def start():
     global _handle
     for step in ("FLOW_SIM_OT_drag_begin", "NODE_OT_link", "FLOW_SIM_OT_drag_end"):
         FLOW_OT_drag.define(step)
+    FLOW_OT_place.define("FLOW_SIM_OT_node_add")
+    move = FLOW_OT_place.define("TRANSFORM_OT_translate").properties
+    move.view2d_edge_pan = move.remove_on_cancel = True
+    for step in ("NODE_OT_attach", "FLOW_SIM_OT_node_fill"):
+        FLOW_OT_place.define(step)
     bpy.app.handlers.depsgraph_update_post.append(_on_change)
     bpy.app.handlers.load_post.append(_on_load)
     if not bpy.app.background:

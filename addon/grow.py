@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Building outward from a node: which part fits next, and a simple mesh for it."""
-import numpy as np
-from mathutils import Vector
+"""Building outward from a node: which part fits next, and where its model goes."""
+import math
 
-from . import examples, geometry, model
+import numpy as np
+from mathutils import Euler, Vector
+from mathutils.bvhtree import BVHTree
+
+from . import examples, geometry, model, models
 
 ACROSS = {'ELECTRIC': 0.024, 'FLUID': 0.06}     # radius of a plain cable or pipe
 SIZES = {'TANK': 1.0}
@@ -47,15 +50,31 @@ def _clashes(boxes, start, end, wide):
     return sum(bool((low < b).all() and (a < high).all()) for a, b in boxes)
 
 
-def _wall(shape, way, height):
+def _wall(shape, obj, way, height=None):
     """The point where a tube going this way leaves a part."""
-    spot = np.array(shape.centre)
-    if not way[2]:
+    spot = models.port(obj)
+    if spot is None:
+        spot = np.array(shape.centre)
+        height = 0.5 if height is None else height
+    if height is not None and not way[2]:
         spot[2] = shape.low[2] + height * (shape.high[2] - shape.low[2])
     far = float((shape.high - shape.low).max()) * 2
     hit = shape.tree.ray_cast(Vector(spot + way * far), Vector(-way))[0]
     return np.array(hit) if hit else \
         np.where(way > 0, shape.high, np.where(way < 0, shape.low, spot))
+
+
+def _scale(shape, obj, role):
+    """How large a part is next to a new one."""
+    size = models.size_of(obj) or float((shape.high - shape.low).min())
+    return size / SIZES.get(role, SIZE)
+
+
+def _ways(obj, side):
+    """Directions to leave a part in, best first. Models may have been turned."""
+    turn = np.array(obj.matrix_world.to_3x3().normalized()) if models.port(obj) is not None \
+        else np.eye(3)
+    return [turn @ np.array(w, float) for w in TURNS[side]]
 
 
 def _free_end(shape, boxes, side):
@@ -85,75 +104,101 @@ def _free_end(shape, boxes, side):
     return spot, way, radius
 
 
-def _tube(context, name, points, radius):
+def _tube(context, name, role, points, radius):
     cursor = np.array(context.scene.cursor.location)
-    return examples.tube(context, name, 'NONE', [p - cursor for p in points], radius)
+    obj = examples.tube(context, name, role, [p - cursor for p in points], radius)
+    obj.flow_part.role = 'NONE'     # the node sets it
+    return obj
 
 
-def _solid(context, name, role, centre, size):
-    centre = Vector(centre) - context.scene.cursor.location
-    if role == 'TANK':
-        return examples.drum(context, name, 'NONE', centre, size / 2, size)
-    return examples.box(context, name, 'NONE', centre, (size,) * 3)
+def _solid(context, name, role, size, centre=None, end=None, way=None, forward=1, floor=0.0):
+    """The model of a part, in the open or against the end of a tube that goes along way."""
+    key = models.usual(role)
+    mesh = models.build(key, name, [size * k for k in models.MODELS[key][2]])
+    turn = Euler()
+    if way is not None:
+        ahead = way * forward
+        if np.hypot(*way[:2]) > 0.5:
+            turn.z = math.atan2(ahead[1], ahead[0])
+        elif models.MODELS[key][3]:
+            turn.y = -math.copysign(math.pi / 2, ahead[2])
+        inward = turn.to_matrix().inverted() @ Vector(way)
+        spot = Vector(mesh['flow_port'])
+        tree = BVHTree.FromPolygons([v.co for v in mesh.vertices],
+                                    [p.vertices for p in mesh.polygons])
+        hit = tree.ray_cast(spot - inward * 3 * size, inward)[0] or spot
+        centre = end - np.array(turn.to_matrix() @ hit)
+        if role == 'TANK' and abs(way[2]) < 0.5:
+            # Stand on the floor when the tube still meets it.
+            centre[2] = min(max(centre[2], floor + size / 2), end[2] + 0.4 * size)
+    obj = examples.add(context, name, mesh, 'NONE', {})
+    obj.location, obj.rotation_euler = centre, turn
+    return obj
 
 
 def make(context, name, role, near):
-    """A plain mesh for a new part. near: (object, side of it that the wire is on) pairs."""
+    """The mesh of a new part. near: (object, side of it that the wire is on) pairs."""
     depsgraph = context.evaluated_depsgraph_get()
-    shapes = [(geometry.Shape(obj, depsgraph), obj.flow_part.role, side) for obj, side in near]
+    shapes = [(geometry.Shape(obj, depsgraph), obj, side) for obj, side in near]
     boxes = _boxes(context, [obj for obj, _side in near])
     usual = ACROSS[_domain(role)]
     if role in model.TUBES and len(shapes) > 1:
-        return _between(context, name, usual, *shapes[:2])
+        return _between(context, name, role, *shapes[:2])
     if role in model.TUBES:
         if not shapes:
             start = np.array(context.scene.cursor.location)
-            return _tube(context, name, (start, start + (LENGTH, 0, 0)), usual)
-        shape, other, side = shapes[0]
+            if boxes:
+                start[0] = max(float(b[0]) for _a, b in boxes) + 0.4
+            start[2] += 0.2
+            return _tube(context, name, role, (start, start + (LENGTH, 0, 0)), usual)
+        shape, obj, side = shapes[0]
+        other = obj.flow_part.role
         if other in model.TUBES:
             start, way, radius = _free_end(shape, boxes, side)
             ways = [way] + [np.array(w, float) for w in TURNS[side]
                             if abs(np.dot(w, way)) < 0.7]
             starts = [start] * len(ways)
         else:
-            size = float((shape.high - shape.low).min())
-            radius = usual * size / SIZES.get(other, SIZE)
-            ways = [np.array(w, float) for w in TURNS[side]]
-            height = 0.25 if other == 'TANK' else 0.5
-            starts = [_wall(shape, w, height) for w in ways]
+            radius = usual * _scale(shape, obj, other)
+            ways = _ways(obj, side)
+            starts = [_wall(shape, obj, w, 0.25 if other == 'TANK' else None) for w in ways]
         length = LENGTH * radius / usual
         # Take the first way that also leaves room for what comes after the tube.
         best = min(range(len(ways)), key=lambda k: (_clashes(
             boxes, starts[k] + ways[k] * 0.1 * length, starts[k] + ways[k] * 1.8 * length,
             3 * radius), k))
         start, way = starts[best], ways[best]
-        return _tube(context, name, (start - way * 0.3 * radius, start + way * length), radius)
+        return _tube(context, name, role, (start - way * 0.3 * radius, start + way * length),
+                     radius)
     size = SIZES.get(role, SIZE)
     if not shapes:
-        return _solid(context, name, role, _beside(context, boxes, size), size)
-    shape, other, side = shapes[0]
+        return _solid(context, name, role, size, _beside(context, boxes, size))
+    shape, obj, side = shapes[0]
+    other = obj.flow_part.role
     if other not in model.TUBES:
-        return _solid(context, name, role, _beside(context, _boxes(context, ()), size), size)
+        return _solid(context, name, role, size, _beside(context, _boxes(context, ()), size))
     end, way, radius = _free_end(shape, boxes, side)
     size *= radius / ACROSS[_domain(other)]
-    centre = end + way * (size / 2 - 0.3 * radius)
     floor = min([float(shape.low[2]) - radius, *(float(a[2]) for a, _b in boxes)])
-    if role == 'TANK' and abs(way[2]) < 0.5:
-        # Stand on the floor when the tube still meets it.
-        centre[2] = min(max(centre[2], floor + size / 2), end[2] + 0.4 * size)
-    return _solid(context, name, role, centre, size)
+    return _solid(context, name, role, size, end=end - way * 0.3 * radius, way=way,
+                  forward=1 if side == 'OUT' else -1, floor=floor)
 
 
-def _between(context, name, usual, one, two):
+def _between(context, name, role, one, two):
     """A tube from one part to another."""
-    ends, sizes = [], []
-    for (shape, role, side), (other, _role, _side) in ((one, two), (two, one)):
-        if role in model.TUBES:
+    usual, ends, sizes = ACROSS[_domain(role)], [], []
+    for (shape, obj, side), (other, _obj, _side) in ((one, two), (two, one)):
+        if obj.flow_part.role in model.TUBES:
             spot, _way, radius = _free_end(shape, (), side)
             sizes.append(radius)
         else:
-            spot = np.array(shape.tree.find_nearest(Vector(other.centre))[0])
-            sizes.append(usual * float((shape.high - shape.low).min()) / SIZES.get(role, SIZE))
+            port = models.port(obj)
+            if port is None:
+                spot = np.array(shape.tree.find_nearest(Vector(other.centre))[0])
+            else:
+                way = other.centre - port
+                spot = _wall(shape, obj, way / max(float(np.linalg.norm(way)), 1e-9))
+            sizes.append(usual * _scale(shape, obj, obj.flow_part.role))
         ends.append(spot)
     way = ends[1] - ends[0]
     length = float(np.linalg.norm(way))
@@ -162,7 +207,7 @@ def _between(context, name, usual, one, two):
         ends[1] = ends[0] + way
     radius = min(*sizes, 0.2 * length)
     into = way / length * 0.3 * radius      # far enough in to touch
-    return _tube(context, name, (ends[0] - into, ends[1] + into), radius)
+    return _tube(context, name, role, (ends[0] - into, ends[1] + into), radius)
 
 
 def _beside(context, boxes, size):
