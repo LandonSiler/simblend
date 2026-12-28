@@ -1,4 +1,4 @@
-# SimBlend 0.21.0
+# SimBlend 0.22.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,12 +18,29 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.21.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.22.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
 them: the add-on's id `flow_sim`, the ids of its extensions, `flow_api` in Python, and the folder `.flow_network` through which AI apps find Blender.
 JSON files now say `"format": "simblend"`. Files with `flow_network` are read as before, but 0.20.0 and older can't read the new ones.
+
+### Updates
+
+From 0.22.0 on, SimBlend looks for a newer version on GitHub once an hour and gets it. Without the internet it still finds zips in your Downloads
+folder and in one more folder that you can choose. When there is a newer one, the button **Update to ...** appears beside the tabs. It opens the page **Updates** in the Extensions tab, which shows what is new and installs it.
+
+- Nothing is installed before you press the button. Only a whole, newer SimBlend for your Blender is offered.
+- GitHub needs **Allow Online Access** in Blender's preferences, under System. Nothing about you or your file is sent, and Look on GitHub can be turned off.
+- While the repository is private, press **Sign In to GitHub** once. Git for Windows opens its own window for that and keeps the sign-in. Without Git,
+  put a fine-grained access token that can only read this repository into Access Token. A public repository needs neither.
+- In folders, it reads zips whose name begins with `simblend`.
+- With unsaved changes, it asks whether to save your file first.
+- The new version first has to start in a hidden Blender with settings of its own. If it doesn't, nothing changes.
+- Settings, API key, extensions and modules stay. If Blender has to be restarted, the page says so.
+- The version from before is kept, and **Go Back** installs it again.
+
+If you get SimBlend from an online repository in Blender one day, Blender updates it by itself, and this is turned off.
 
 Did you install SimBlend Controller, SimBlend Assistant or the Aquaponics Pack before as separate add-ons? They keep working. To let SimBlend
 manage them, open the **Extensions** tab and press **Move Over** on each. Settings, allowed programs and the compiler come along.

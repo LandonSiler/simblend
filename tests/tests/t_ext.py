@@ -51,12 +51,12 @@ X.allow('my_one'); X.switch('my_one',True); ck('runs 2',bpy.types.WindowManager.
 z=make('h',ab%('1.1.0','1'),code.replace("def register(): ","def register():\n    raise ValueError('boom')\n    "),'',[('other.py','V=3')]); X.install(z); ck('update asks',st()['my_one']=='ASK'); X.allow('my_one'); r=raises(X.switch,'my_one',True); ck('fault','boom' in r and st()['my_one']=='FAULT' and st()['flow_ai']=='ON',r); print(X.fault('my_one')[1][-200:])
 X.remove('my_one'); ck('removed','my_one' not in st() and os.path.exists(fo+'/k'))
 # newer copy of a shipped one
-sh=X.SHIPPED+'/flow_aquaponics'; z=T+'/aq.zip'
+VQ=X.find('flow_aquaponics')['version']; sh=X.SHIPPED+'/flow_aquaponics'; z=T+'/aq.zip'
 def aq(v):
     with zipfile.ZipFile(z,'w') as q:
         for f in os.listdir(sh):
-            if os.path.isfile(sh+'/'+f): q.writestr(f,open(sh+'/'+f).read().replace('version = "0.2.0"',f'version = "{v}"'))
-aq('0.2.0'); ck('same',raises(X.install,z)); aq('0.9.0'); X.install(z); ck('newer asks',st()['flow_aquaponics']=='ASK'); X.allow('flow_aquaponics'); X.switch('flow_aquaponics',True); ck('newer on',X.find('flow_aquaponics')['own'])
+            if os.path.isfile(sh+'/'+f): q.writestr(f,open(sh+'/'+f).read().replace('version = "'+VQ+'"',f'version = "{v}"'))
+aq(VQ); ck('same',raises(X.install,z)); aq('0.9.0'); X.install(z); ck('newer asks',st()['flow_aquaponics']=='ASK'); X.allow('flow_aquaponics'); X.switch('flow_aquaponics',True); ck('newer on',X.find('flow_aquaponics')['own'])
 X.remove('flow_aquaponics'); print(st()); ck('ours back',st()['flow_aquaponics']=='ON' and 'aquaponics' in bpy.types.WindowManager.flow_packs)
 # separate add-ons from before
 X.switch('flow_ai',False); X.switch('flow_controller',False)

@@ -6,13 +6,14 @@ import time
 
 import bpy
 
-from . import extend, field, guide, guide_text
+from . import extend, field, guide, guide_text, updater
 from .canvas import ICONS, Canvas, margins
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _panel, _smooth
 
 EDITOR = 'FlowExtensionTree'
 RED, GREEN, GREY = (0.88, 0.22, 0.24), (0.1, 0.68, 0.5), (0.6, 0.68, 0.76)
-STATES = {'ON': ("ON", GREEN), 'OFF': ("OFF", GREY), 'FAULT': ("STOPPED BY AN ERROR", RED), 'ASK': ("WAITS FOR YOUR YES", WARM), 'SEPARATE': ("SEPARATE ADD-ON", WARM)}
+STATES = {'ON': ("ON", GREEN), 'OFF': ("OFF", GREY), 'FAULT': ("STOPPED BY AN ERROR", RED), 'ASK': ("WAITS FOR YOUR YES", WARM), 'SEPARATE': ("SEPARATE ADD-ON", WARM),
+          'READY': ("UPDATE READY", WARM), 'NEWEST': ("NO NEWER ONE FOUND", GREEN)}
 TONES = {'flow_controller': (0.5, 0.42, 0.95), 'flow_ai': (0.95, 0.5, 0.2), 'flow_aquaponics': (0.1, 0.65, 0.55)}
 RAIL = 196
 
@@ -37,6 +38,20 @@ def places():
 def redraw():
     for _window, area in places():
         area.tag_redraw()
+
+
+def _find(key):
+    """An extension, or the page for updates."""
+    return updater.row() if key == updater.KEY else extend.find(key)
+
+
+def _state(row):
+    return row.get('state') or extend.state(row)
+
+
+def _own(key):
+    """The settings of a page."""
+    return updater.settings() if key == updater.KEY else extend.settings(key)
 
 
 def color_of(row):
@@ -79,6 +94,7 @@ def _rail(pen, x0, y0, x1, y1, ui):
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
     top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "EXTENSIONS", "拡張機能", ui)
     rows = [(None, "All Extensions", CYAN, None)] + [(r['id'], r['name'], color_of(r), extend.state(r)) for r in extend.rows()]
+    rows.append((updater.KEY, "Updates", CYAN, _state(updater.row())))
     tall = min(max((top - y0 - 14 * ui) / len(rows), 20 * ui), 40 * ui)
     a, c = x0 + 14 * ui, x1 - 14 * ui
     for n, (key, title, color, state) in enumerate(rows):
@@ -193,6 +209,8 @@ def _scroll(pen, x1, y0, y1, ui):
 def _buttons(row, state):
     key, color = row['id'], color_of(row)
     out = [("All Extensions", 'BACK', 'PAGE', None, color)]
+    if key == updater.KEY:
+        return out
     if row['own']:
         if state == 'ON':
             out.append(("Load Again", 'STATE', 'RELOAD', key, color))
@@ -208,7 +226,7 @@ def _buttons(row, state):
 def _detail(under, over, body, front, row, room, region, ui):
     x0, y0, x1, y1 = room
     ui *= min(max(min((y1 - y0) / (460 * ui), (x1 - x0) / (1100 * ui)), 1.0), 1.4)
-    age, edge, color, state = now['clock'] - now['opened'], 28 * ui, color_of(row), extend.state(row)
+    age, edge, color, state = now['clock'] - now['opened'], 28 * ui, color_of(row), _state(row)
     left, right, texts = x0 + edge, x1 - edge, _buttons(row, state)
     top, slide, total = y1 - edge - 18 * ui, (1 - _smooth(age / 0.3)) * 30 * ui, _across(over, texts, ui)
     words = left + 62 * ui
@@ -252,7 +270,7 @@ def _detail(under, over, body, front, row, room, region, ui):
 def _blocks(front, row, state, color, width, count, ui, region, view):
     """The panels of a page. Their number decides how wide each is, so they are listed first."""
     size, step = 11 * ui, 16 * ui
-    ink, plans, own = (*_mix(INK, SOFT, 0.35), 1), [], extend.settings(row['id'])
+    ink, plans, own = (*_mix(INK, SOFT, 0.35), 1), [], _own(row['id'])
     fault = extend.fault(row['id'])
     if state == 'SEPARATE':
         plans.append(("Runs as a separate add-on", "移行", 'NEXT', WARM, [
@@ -278,8 +296,12 @@ def _blocks(front, row, state, color, width, count, ui, region, view):
                 part.append(one)
     if row['about']:
         plans.append(("What it does", "機能", 'STATE', color, [('TEXT', t) for t in row['about'].split("\n") if t.strip()]))
-    facts = [("Version", row['version'] or "Unknown"), ("Made by", row['author'] or "Unknown"), ("Where from", "Installed by you" if row['own'] else "Comes with SimBlend")]
-    plans.append(("At a glance", "仕様", 'BOOK', color, [('FACT', *f) for f in facts] + ([('TEXT', "Turn it on to see its settings.")] if state == 'OFF' else [])))
+    if row['id'] == updater.KEY:
+        facts = None
+    else:
+        facts = [("Version", row['version'] or "Unknown"), ("Made by", row['author'] or "Unknown"), ("Where from", "Installed by you" if row['own'] else "Comes with SimBlend")]
+    if facts:
+        plans.append(("At a glance", "仕様", 'BOOK', color, [('FACT', *f) for f in facts] + ([('TEXT', "Turn it on to see its settings.")] if state == 'OFF' else [])))
     wide = width(min(count, len(plans))) - 32 * ui
     out = []
     for title, jp, icon, tone, rows in plans:
@@ -406,7 +428,7 @@ def draw():
     if rail:
         _rail(items, x0, y0, x0 + rail, y1, ui)
     room, box, cards = (x0 + rail, y0, x1, y1), None, None
-    row = extend.find(now['page']) if now['page'] else None
+    row = _find(now['page']) if now['page'] else None
     if row:
         box = _detail(under, over, body, front, row, room, region, ui)
     else:
@@ -429,7 +451,7 @@ def _switched(action, what):
     """Where a switch belongs."""
     if action == 'SWITCH':
         return extend.is_on(what)
-    own = extend.settings(what[0])
+    own = _own(what[0])
     return bool(own and getattr(own, what[1], False))
 
 
@@ -465,7 +487,7 @@ def _animate():
     busy = step(min(at - now['tick'], 0.1))
     now['tick'] = at
     # What an extension tells on its page can change by itself, such as a download
-    own = extend.settings(now['page']) if now['page'] else None
+    own = _own(now['page']) if now['page'] else None
     mark = repr(own.page()) if own is not None and hasattr(own, 'page') else None, tuple((r['id'], extend.state(r)) for r in extend.rows())
     if busy or mark != now['mark']:
         now['mark'] = mark
@@ -484,7 +506,7 @@ def go(page=None):
 
 def put(key, name, value):
     """Change a setting. Returns whether that was possible."""
-    own = extend.settings(key)
+    own = _own(key)
     if own is None:
         return False
     prop = own.bl_rna.properties[name]
@@ -507,7 +529,7 @@ def put(key, name, value):
 
 
 def write(what):
-    own = extend.settings(what[0])
+    own = _own(what[0])
     if own is None:
         return
     key = ('EXTENSION', *what)
@@ -521,7 +543,7 @@ def write(what):
 
 def _store(what):
     text = field.kept.pop(('EXTENSION', *what), None)
-    own = extend.settings(what[0])
+    own = _own(what[0])
     if text is not None and own is not None and text != _shown(own, own.bl_rna.properties[what[1]]):
         put(*what, text)
 
@@ -562,14 +584,14 @@ def click(context, action, what):
         elif action == 'INSTALL':
             bpy.ops.flow_sim.extension_install('INVOKE_DEFAULT')
         elif action == 'FLIP':
-            put(*what, not getattr(extend.settings(what[0]), what[1]))
+            put(*what, not getattr(_own(what[0]), what[1]))
         elif action == 'PICK':
             put(*what)
         elif action == 'WRITE':
             if field.now['key'] != ('EXTENSION', *what):
                 write(what)
         elif action == 'CHOOSE':
-            own = extend.settings(what[0])
+            own = _own(what[0])
             bpy.ops.flow_sim.extension_choose('INVOKE_DEFAULT', key=what[0], name=what[1], filepath=getattr(own, what[1]))
         elif action == 'DO':
             space, _dot, name = what[2].partition(".")
@@ -662,7 +684,7 @@ class FLOW_OT_extension_choose(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def execute(self, _context):
-        own = extend.settings(self.key)
+        own = _own(self.key)
         if own is None:
             return {'CANCELLED'}
         folder = own.bl_rna.properties[self.name].subtype == 'DIR_PATH'

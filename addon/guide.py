@@ -1049,7 +1049,7 @@ class FLOW_MT_tabs(bpy.types.Menu):
 
 def draw_tabs(self, context):
     """The sub tabs, at the left of the header."""
-    from . import bench_view, extend_view, modules_view
+    from . import bench_view, extend_view, modules_view, updater
     kind = context.space_data.tree_type
     if kind not in own() | {nodes.TREE} and not (kind == SCOPE and tabbed(context.area)):
         return
@@ -1061,6 +1061,7 @@ def draw_tabs(self, context):
         row.operator(name, icon=icon, depress=kind == editor)
     if more:
         self.layout.menu("FLOW_MT_tabs")
+    updater.draw_notice(self.layout)
     self.layout.separator(factor=1.2)
     if kind == nodes.TREE:
         self.layout.popover("FLOW_PT_scenery", text="", icon='COLOR')
