@@ -1,0 +1,17 @@
+schema_version = "1.0.0"
+id = "flow_ai"
+version = "0.1.0"
+name = "Flow Assistant"
+tagline = "An AI helper that builds and checks circuits and networks"
+maintainer = "Flow Network"
+type = "add-on"
+blender_version_min = "4.5.0"
+license = ["SPDX:GPL-3.0-or-later"]
+tags = ["Physics", "Development"]
+
+[permissions]
+network = "Send your messages and the network in the scene to the Claude API"
+files = "Tell AI apps on this computer how to reach Blender, only when you turn that on"
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "*.pyc"]
