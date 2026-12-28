@@ -63,8 +63,10 @@ _esp32 = _esp({'IA': (34, 35, 36, 39), 'DUPA': (4, 13, 14, 25, 26, 27, 32, 33), 
                'DUPAS': (0, 2, 12, 15), 'DUPS': (5,)})
 _esp32.update({'VP': (36, 'IA'), 'VN': (39, 'IA'), 'RX0': (3, 'DUPS'), 'TX0': (1, 'DUPS'), 'RX': (3, 'DUPS'),
                'TX': (1, 'DUPS'), 'RX2': (16, 'DUP'), 'TX2': (17, 'DUP')})
-_flash = {f"D{n}": (None, 'F') for n in range(4)}
+_flash = {label: (None, 'F') for label in ("D0", "D1", "D2", "D3", "SD0", "SD1", "SD2", "SD3", "CMD", "CLK")}
+_devkitc = {**_esp32, **_flash}       # Espressif prints D0 to D3 on the pins of the memory chip
 _esp8266 = {'A0': (17, 'IA'), 'D0': (16, 'DP'), 'D1': (5, 'DUP'), 'D2': (4, 'DUP'), 'D3': (0, 'DUPS'), 'D4': (2, 'DUPS'),
+            **{label: fact for label, fact in _flash.items() if label not in {"D0", "D1", "D2", "D3"}},
             'D5': (14, 'DUP'), 'D6': (12, 'DUP'), 'D7': (13, 'DUP'), 'D8': (15, 'DPS'), 'RX': (3, 'DUPS'), 'TX': (1, 'DUPS')}
 _c3 = _esp({'DUPA': (0, 1, 3, 4, 5), 'DUPAS': (2,), 'DUP': (6, 7, 10, 20, 21), 'DUPS': (8, 9)})
 
@@ -80,7 +82,7 @@ BOARDS = {
                + _row("D13 3V3 AREF A0 A1 A2 A3 A4 A5 A6 A7 5V RST GND VIN", 1, 0, _nano)),
         0.5, 0.020, (7.0, 12.0, 20.0), 0.05, 0.020, 0.040, 0.200, 5.5, 'D13', False, 490),
     'MEGA': Board(
-        "Arduino Mega 2560", "Many more pins than a Uno. 5 V pins", "ATmega2560", 5.0, 'V5', False, 41, 21,
+        "Arduino Mega 2560", "Many more pins than a Uno, Rev3. 5 V pins", "ATmega2560", 5.0, 'V5', False, 41, 21,
         _named(_row("SCL SDA AREF GND 13 12 11 10 9 8 - 7 6 5 4 3 2 1 0 - 14 15 16 17 18 19 20 21", 8, 20, _mega)
                + _row("NC IOREF RES 3V3 5V GND GND VIN - A0 A1 A2 A3 A4 A5 A6 A7 - A8 A9 A10 A11 A12 A13 A14 A15", 10, 1, _mega)
                + [Pin(label, 38 + k % 2, 18 - k // 2, *(_mega.get(label, (None, ''))), RAILS.get(label))
@@ -92,9 +94,9 @@ BOARDS = {
                + _row("3V3 GND D15 D2 D4 RX2 TX2 D5 D18 D19 D21 RX0 TX0 D22 D23", 1, 0, _esp32, 'V5')),
         0.5, 0.080, None, 0.6, 0.020, 0.040, 1.2, 3.6, 'D2', False, 5000),
     'ESP32C': Board(
-        "ESP32 DevKitC V4", "Espressif's own board with all 38 pins. 3.3 V pins", "ESP32", 3.3, 'V3', True, 22, 10,
-        _named(_row("5V CMD SD3 SD2 IO13 GND IO12 IO14 IO27 IO26 IO25 IO33 IO32 IO35 IO34 VN VP EN 3V3", 1, 9, _esp32)
-               + _row("CLK SD0 SD1 IO15 IO2 IO0 IO4 IO16 IO17 IO5 IO18 IO19 GND IO21 RX TX IO22 IO23 GND", 1, 0, _esp32)),
+        "ESP32 DevKitC V4", "Espressif's own board with 38 pins, WROOM module. 3.3 V pins", "ESP32", 3.3, 'V3', True, 22, 10,
+        _named(_row("5V CMD D3 D2 IO13 GND IO12 IO14 IO27 IO26 IO25 IO33 IO32 IO35 IO34 VN VP EN 3V3", 1, 9, _devkitc)
+               + _row("CLK D0 D1 IO15 IO2 IO0 IO4 IO16 IO17 IO5 IO18 IO19 GND IO21 RX TX IO22 IO23 GND", 1, 0, _devkitc)),
         0.5, 0.080, None, 0.6, 0.020, 0.040, 1.2, 3.6, None, False, 5000),
     'NODEMCU': Board(
         "NodeMCU ESP8266", "The first cheap Wi-Fi board. 3.3 V pins", "ESP8266", 3.3, 'V3', True, 19, 10,
@@ -102,12 +104,12 @@ BOARDS = {
                + _row("3V3 GND TX RX D8 D7 D6 D5 GND 3V3 D4 D3 D2 D1 D0", 1, 0, _esp8266, 'V5')),
         0.5, 0.075, None, 0.6, 0.012, 0.012, 0.2, 3.6, 'D4', True, 1000),
     'D1MINI': Board(
-        "Wemos D1 Mini", "A small ESP8266 with Wi-Fi. 3.3 V pins", "ESP8266", 3.3, 'V3', True, 12, 10,
+        "Wemos D1 Mini", "A small ESP8266 with Wi-Fi, V3 and V4. 3.3 V pins", "ESP8266", 3.3, 'V3', True, 12, 10,
         _named(_row("3V3 D8 D7 D6 D5 D0 A0 RST", 1, 9, _esp8266)
                + _row("5V GND D4 D3 D2 D1 RX TX", 1, 0, _esp8266)),
         0.5, 0.075, None, 0.5, 0.012, 0.012, 0.2, 3.6, 'D4', True, 1000),
     'C3MINI': Board(
-        "ESP32-C3 SuperMini", "The smallest one, with Wi-Fi. 3.3 V pins", "ESP32-C3", 3.3, 'V3', True, 10, 7,
+        "ESP32-C3 SuperMini", "The smallest one, with Wi-Fi. Clones differ, so check yours. 3.3 V pins", "ESP32-C3", 3.3, 'V3', True, 10, 7,
         _named(_row("5V GND 3V3 4 3 2 1 0", 1, 6, _c3)
                + _row("5 6 7 8 9 10 20 21", 1, 0, _c3)),
         0.5, 0.040, None, 0.5, 0.020, 0.040, 0.5, 3.6, '8', True, 5000),

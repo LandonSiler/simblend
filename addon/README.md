@@ -1,4 +1,4 @@
-# Flow Network 0.16.0
+# Flow Network 0.16.1
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -12,7 +12,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.16.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.16.1.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -69,10 +69,18 @@ The circuit check knows the boards. It warns about too many amps from a pin or f
 range, more than USB or the regulator can give, a supply too low to run, and pins that decide how an ESP starts.
 Suggested fixes can put a resistor or diode into the breadboard.
 
-Where the numbers come from: pin orders from the Arduino Nano manual, the flux.ai page of the 30-pin DOIT DevKit and a public NodeMCU pinout.
-The pin orders of the D1 Mini, C3 SuperMini, DevKitC and Mega, what each board uses itself, and the limits of the ESP
-regulators are partly from memory or my estimates. **Compare with the print on your own board before you wire a real one**, because makers
-change pin orders.
+Pin orders, as seen from the side with the chip:
+
+| Board | Version | Checked against |
+|---|---|---|
+| Mega 2560 | Rev3 | Arduino's [data sheet](https://docs.arduino.cc/resources/datasheets/A000067-datasheet.pdf) and [pinout](https://docs.arduino.cc/resources/pinouts/A000067-full-pinout.pdf) |
+| ESP32 DevKitC | V4 with a WROOM module. A WROVER module keeps IO16 and IO17 for itself | Espressif's [user guide](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32/esp32-devkitc/user_guide.html) |
+| D1 Mini | V3 and V4 | Which pins there are: the maker's [page](https://www.wemos.cc/en/latest/d1/d1_mini_3.1.0.html). Their order: two independent guides ([one](https://solderhub.com/en/articles/wemos-d1-mini-pinout-guide), [two](https://envistiamall.com/blogs/learn/d1-mini-esp8266-wemos-microcontroller-user-guide)), because the maker shows it only as a picture that I could not open |
+| ESP32-C3 SuperMini | The common blue one with 16 pins, not the Plus | Two independent guides ([one](https://www.studiopieters.nl/esp32-c3-super-mini-pinout/), [two](https://projedefteri.com/en/blog/esp32-c3-supermini-pinout-guide/)). There is no official data sheet, and many makers |
+| Nano, ESP32 DevKit V1, NodeMCU | 30 pins each | The Arduino Nano manual, the flux.ai page of the 30-pin DOIT DevKit, and a public NodeMCU pinout |
+
+**The C3 SuperMini has its labels on the back.** Seen from there, both rows trade places. **Compare with the print on your own board
+before you wire a real one**, because clones can differ. What each board uses itself and the limits of the ESP regulators are my estimates.
 
 ## Try the examples
 

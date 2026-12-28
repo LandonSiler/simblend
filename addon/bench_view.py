@@ -524,7 +524,7 @@ def pin_text(obj, k, pins):
         what = {'V5': "Gives 5 V", 'V3': "Gives 3.3 V", 'GND': "Ground, the way back", 'VIN': "Takes the volts of a battery"}[pin.rail]
         return [f"Pin {pin.label}", said, what]
     if pin.gpio is None:
-        return [f"Pin {pin.label}", "Has no use here"]
+        return [f"Pin {pin.label}", "Taken by the memory chip, so leave it alone" if 'F' in pin.caps else "Has no use here"]
     caps = "Only listens" + (", measures volts" if 'A' in pin.caps else "") if 'I' in pin.caps else \
         "Can do " + ", ".join(text for key, text in CAPS if key in pin.caps)
     does = f"Does: {rule_text(rule, board)}" if rule and rule.mode != 'INPUT' else "Does: listens"
