@@ -14,7 +14,10 @@ CHAPTERS = (
     ('SHAPE', "Shaping Current", "素子", (0.56, 0.44, 0.95), ('RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE')),
     ('CONVERT', "Converting", "変換", (0.28, 0.56, 1.0), ('CONVERTER', 'PWM', 'INVERTER', 'RECTIFIER')),
     ('SENSE', "Sensing", "計測", (0.12, 0.74, 0.62), ('SENSOR', 'POTENTIOMETER')),
-    ('BOARD', "Boards", "基板", (0.3, 0.62, 0.2), ('MCU',)),
+    ('BOARD', "Boards", "基板", (0.3, 0.62, 0.2), ('MCU', 'BREADBOARD', 'UNO', 'NANO', 'MEGA', 'ESP32', 'ESP32C', 'NODEMCU', 'D1MINI',
+                                                          'C3MINI')),
+    ('BENCH', "Breadboard Parts", "工作台", (0.92, 0.52, 0.2), ('JUMPER', 'PUSHBUTTON', 'NPN', 'MOSFET', 'BULB', 'TMP36', 'LDR', 'SHARP',
+                                                              'PIR', 'SOIL', 'BENCHSUPPLY', 'BLOCK9V', 'FOURAA', 'LIPO')),
     ('FLUID', "Fluid", "流体", (0.1, 0.7, 0.92), ('SUPPLY', 'TANK', 'PIPE', 'PUMP', 'VALVE', 'DRAIN')),
 )
 
@@ -337,6 +340,226 @@ PAGES = {
         ('TANK', 'VALVE', 'PIPE')),
 }
 
+# Things that only lie on the breadboard. The other parts there share the page of their type, see PAGE_OF.
+PAGES.update({
+    'BREADBOARD': Page(
+        "Joins parts without soldering",
+        "Metal clips under the holes do the wiring. The five holes of a short column are one piece of metal, and so is each long line at the edge.",
+        ("Try out a circuit and change it in seconds", "Carry 5 V and ground along the red and blue lines"),
+        "Right for small electronics. For motors, and for anything that has to last, solder it or use screw terminals.",
+        ("The ditch in the middle separates both halves. Chips and buttons sit across it",
+         "Two legs of one part in the same column are shorted, so the current goes around the part",
+         "Never put the power of a wall outlet on it"),
+        {}, ('JUMPER', 'UNO', 'RESISTOR')),
+    'JUMPER': Page(
+        "Joins two holes",
+        "A thin wire with a pin at each end. Both holes then have the same volts, as if they were one.",
+        ("Bring power from a board to the long lines", "Join columns that lie apart"),
+        "Red for plus and black for ground is a habit that saves you mistakes. The colors change nothing for the current.",
+        ("Thin wires are for small currents, up to about 2 A here", "A wire straight from plus to ground is a short circuit"),
+        {}, ('BREADBOARD', 'CABLE')),
+    'PUSHBUTTON': Page(
+        "Connects while you press it",
+        "Four legs, but only two sides. The legs that face each other across the ditch are always joined. A press joins both pairs.",
+        ("Tell a board that someone pressed", "Switch an LED by hand"),
+        "For a signal. Use a switch or a relay for more than 50 mA.",
+        ("Turned by 90 degrees both of its sides share a column, so it is always on",
+         "A pin that only listens needs a pull-up, or it reads random values while nobody presses",
+         "Real contacts bounce for some milliseconds, so one press can count as several"),
+        {'closed': "Whether it is pressed. A click on it does the same"}, ('SWITCH', 'UNO', 'RESISTOR')),
+    'NPN': Page(
+        "A small current switches a larger one",
+        "A little current into the base opens the way from collector to emitter. About 0.7 V goes to waste at the base.",
+        ("Drive a buzzer, a relay or several LEDs from a pin", "Invert a signal"),
+        "Cheap and fine for small loads. A MOSFET wastes less with motors and lamps.",
+        ("The order of the legs differs between types. Here it is C, B, E with the flat side facing you",
+         "Put about 1,000 ohm in front of the base, or it burns out",
+         "A coil or motor needs a diode across it, against the kick when it turns off"),
+        {}, ('MOSFET', 'RESISTOR', 'DIODE')),
+    'MOSFET': Page(
+        "Volts on its gate open the way for many amps",
+        "The gate takes almost no current. With enough volts on it, the way from drain to source has hardly any resistance.",
+        ("Run a motor, a pump or a strip of LEDs from a pin", "Dim a lamp with PWM"),
+        "The best switch for motors and lamps on DC. For a few milliamps an NPN does as well.",
+        ("Take a logic level type such as the IRLZ44N. Others open only halfway at 3.3 or 5 V and get hot",
+         "The metal tab is joined to the drain, so keep it away from other metal",
+         "Lead the gate to ground through 10k ohm, or it may open by itself while a board starts"),
+        {}, ('NPN', 'MOTOR', 'DIODE')),
+    'BULB': Page(
+        "Glows because its wire gets white hot",
+        "A thin wire in a glass bulb. It works in either direction, on DC or AC.",
+        ("Show that a circuit carries power", "A simple load to test a supply or a MOSFET"),
+        "An LED gives the same light for a tenth of the power. A bulb needs no resistor and forgives mistakes.",
+        ("It takes 0.2 A, ten times what a pin of a board should give",
+         "Above its volts it gets brighter, but it does not last long",
+         "Cold, it draws several times its usual current for a moment"),
+        {'volts': "The volts that it is made for", 'watts': "The power that it takes at those volts"}, ('LED', 'MOSFET', 'LOAD')),
+    'TMP36': Page(
+        "Turns the temperature into volts",
+        "Gives 0.75 V at 25 degrees C, and 0.01 V more for each degree. A board reads that with an analog pin.",
+        ("Watch the water of a fish tank", "Start a fan when it gets hot"),
+        "Easy to read and steady. For water, take one in a sealed metal sleeve.",
+        ("It looks just like a small transistor, so read the print",
+         "The wrong way round it gets hot at once and breaks",
+         "The signal is weak. Keep its wire short"),
+        {'degrees': "The temperature that it feels"}, ('UNO', 'SENSOR', 'LDR')),
+    'LDR': Page(
+        "Gives more volts when it is brighter",
+        "Light lowers the resistance of its red zigzag. With a fixed resistor next to it, that turns into volts.",
+        ("Turn on a lamp when it gets dark", "Follow the sun over a day"),
+        "Cheap and good for bright or dark. It is slow and does not measure exact lux.",
+        ("By itself it has two legs and no direction. The three legs here belong to a small board with a resistor",
+         "Its own lamp can fool it, so point it away",
+         "The order of the pins differs between boards. Go by the print"),
+        {'lux': "How bright it is. A room has about 300, full sun about 100,000"}, ('TMP36', 'RESISTOR', 'NODEMCU')),
+    'SHARP': Page(
+        "Gives more volts when something is closer",
+        "Sends out infrared light and looks at the angle at which it comes back.",
+        ("Watch how full a tank is, from above", "Notice a hand or a wall"),
+        "Works from 4 to 31 inches. Water and glass can confuse it, so float something white on the water.",
+        ("Closer than 4 inches the volts fall again, and it seems far away",
+         "It draws its current in bursts. Put 10 uF or more between plus and ground close to it",
+         "The plug of the real one runs signal, ground, plus. Go by the names and not by the order"),
+        {'inches': "How far away something is"}, ('UNO', 'CAPACITOR', 'SENSOR')),
+    'PIR': Page(
+        "Gives a signal when a warm body moves",
+        "Two warm-sensitive fields behind a white dome. When a person walks past, one sees them before the other.",
+        ("Turn on a light when someone comes in", "Notice a cat at the fish tank"),
+        "For people and animals. It does not see something that holds still.",
+        ("It needs up to a minute after power on before you can trust it",
+         "Sun and warm air from a heater can set it off",
+         "The order of the pins differs between makers. The print is often under the dome"),
+        {'motion': "Whether something moves. A click on it does the same"}, ('NODEMCU', 'RELAY', 'SENSOR')),
+    'SOIL': Page(
+        "Gives fewer volts when the soil is wet",
+        "Two metal areas under paint feel how much water is between them, without touching it.",
+        ("Water a bed only when it is dry", "Watch a grow bed"),
+        "Lasts much longer than the cheap forks with bare metal, which dissolve in weeks.",
+        ("Only the blade may get wet. Keep the electronics at the top dry",
+         "Every one differs. Note its volts in dry air and in water first",
+         "Go by the print. The order of the pins on the plug is not the one here"),
+        {'moisture': "How wet the soil is"}, ('UNO', 'PUMP', 'SENSOR')),
+    'BENCHSUPPLY': Page(
+        "Gives any volts that you set",
+        "The box that stands on every workbench. Set the volts, and set how many amps it may give at most.",
+        ("Try out a motor or sensor at its right volts", "Find out how much something draws"),
+        "The best source while you try things out, because its limit saves parts. Batteries come later.",
+        ("Set the volts before you connect anything", "Join its minus with the ground of your board, or signals have no way back",
+         "Start with a small current limit, such as 0.1 A"),
+        {'volts': "How hard it pushes", 'max_amps': "The most it can give"}, ('GENERATOR', 'FUSE', 'FOURAA')),
+    'BLOCK9V': Page(
+        "Small and handy, but weak",
+        "Six tiny cells in a block. Plenty of volts, but little energy, and they sag as soon as something larger runs.",
+        ("Feed an Uno or Nano through VIN", "Smoke alarms and meters that draw next to nothing"),
+        "For a board with a sensor and an LED. For motors take 4 AA batteries, which hold about three times as much.",
+        ("Never on the 5V or 3V3 pin. Use VIN", "A motor or servo pulls it down so far that the board starts again",
+         "Loose in a pocket with keys it can short and get hot"),
+        {'fill': "The charge at the start"}, ('FOURAA', 'UNO', 'BATTERY')),
+    'FOURAA': Page(
+        "6 V with enough power for a motor",
+        "Four AA cells in a row. Their volts add up, their capacity stays that of one cell.",
+        ("Run small motors and servos", "Feed the 5 V motors while the board has its own supply"),
+        "The easy choice for anything that moves. With rechargeable NiMH cells it gives 4.8 V.",
+        ("6 V is too much for a 5V pin and too little for VIN, which wants 7 V",
+         "Join its minus with the ground of the board", "Never charge alkaline cells"),
+        {'fill': "The charge at the start"}, ('MOTOR', 'MOSFET', 'BLOCK9V')),
+    'LIPO': Page(
+        "Flat, strong and rechargeable",
+        "One lithium cell. It starts at 4.2 V when full and is empty at 3.0 V.",
+        ("Take an ESP board outside", "Store the power of a small solar panel"),
+        "Light and strong. It needs a proper charger and some care.",
+        ("Charge it only with a charger for one lithium cell. Too many volts can set it on fire",
+         "Never pierce, bend or short it",
+         "The small plugs are not wired alike everywhere. Check plus and minus before you plug it in"),
+        {'fill': "The charge at the start"}, ('CONVERTER', 'SOLAR', 'C3MINI')),
+    'UNO': Page(
+        "The board that most lessons use",
+        "Sturdy, with sockets for jumper wires. It lies beside the breadboard. Its pins work with 5 V.",
+        ("First projects with buttons, LEDs and sensors", "Follow a lesson from the web without changes"),
+        "Start with this one. Pick an ESP32 when you need Wi-Fi.",
+        ("A pin gives 20 mA, enough for an LED but not for a motor", "All pins together stand 200 mA",
+         "Pins 0 and 1 also carry the USB, so leave them free"),
+        {}, ('NANO', 'ESP32', 'MOSFET')),
+    'NANO': Page(
+        "A Uno that fits on the breadboard",
+        "The same chip as the Uno on a small board with legs. It has two more pins that measure volts, A6 and A7.",
+        ("Keep a project small", "Plug it in and leave the jumper wires short"),
+        "Everything a Uno does, in much less space.",
+        ("A pin gives 20 mA, enough for an LED but not for a motor", "A6 and A7 only measure. They can't switch anything",
+         "Set it across the ditch, or its two rows are shorted"),
+        {}, ('UNO', 'BREADBOARD', 'MOSFET')),
+    'MEGA': Page(
+        "Many more pins than a Uno",
+        "54 pins to switch or listen and 16 that measure volts, on a longer board.",
+        ("Large projects with many sensors", "Control a whole greenhouse from one place"),
+        "Only when a Uno runs out of pins. Otherwise it takes up space.",
+        ("A pin gives 20 mA, enough for an LED but not for a motor",
+         "More pins do not mean more power. Together they share one limit", "It has no Wi-Fi"),
+        {}, ('UNO', 'RELAY', 'SENSOR')),
+    'ESP32': Page(
+        "Wi-Fi and Bluetooth with 30 pins",
+        "Fast and cheap. Its pins work with 3.3 V.",
+        ("Send readings to your phone", "Control something over the web"),
+        "The best pick when a project needs Wi-Fi and several analog pins.",
+        ("5 V on a pin can destroy it. Bring signals down with two resistors", "D34, D35, VP and VN only listen",
+         "D0, D2, D12 and D15 decide how it starts, so better pick others",
+         "Boards with the same name exist with 30, 36 and 38 pins. Count yours"),
+        {}, ('ESP32C', 'C3MINI', 'MOSFET')),
+    'ESP32C': Page(
+        "The maker's own ESP32 board",
+        "The same chip as the DevKit V1, with 38 pins.",
+        ("Follow the documents of Espressif to the letter", "Use a pin that smaller boards leave out"),
+        "Take it when you want the original. It covers nearly the whole breadboard, which leaves one row of holes free on each side.",
+        ("5 V on a pin can destroy it. Bring signals down with two resistors",
+         "CLK, CMD and D0 to D3 belong to its memory chip. Leave them alone", "IO34, IO35, VP and VN only listen"),
+        {}, ('ESP32', 'C3MINI', 'BREADBOARD')),
+    'NODEMCU': Page(
+        "The first cheap board with Wi-Fi",
+        "An ESP8266 with a USB plug. Its pins work with 3.3 V, and one of them measures volts.",
+        ("A sensor that reports over Wi-Fi", "Switch a relay from your phone"),
+        "Still fine for one sensor. For new projects an ESP32 gives you more for about the same money.",
+        ("A pin gives only 12 mA", "There is one analog pin, A0", "D3, D4 and D8 decide how it starts",
+         "The light on the board is on when D4 is off"),
+        {}, ('D1MINI', 'ESP32', 'LDR')),
+    'D1MINI': Page(
+        "A small ESP8266 with Wi-Fi",
+        "The same chip as the NodeMCU on a smaller board, with the pins that matter.",
+        ("Hide a Wi-Fi sensor in a small case", "Battery projects that sleep most of the time"),
+        "The smallest way to use an ESP8266. The C3 SuperMini is newer and smaller still.",
+        ("A pin gives only 12 mA", "There is one analog pin, A0", "D3, D4 and D8 decide how it starts"),
+        {}, ('NODEMCU', 'C3MINI', 'SOIL')),
+    'C3MINI': Page(
+        "The smallest one, with Wi-Fi",
+        "A newer ESP32 chip on a board as small as a stamp. Its pins work with 3.3 V.",
+        ("Wear it, or hide it in a small case", "Run it from one LiPo cell"),
+        "Take it where space is short. Take an ESP32 DevKit where you need many pins.",
+        ("Many makers copy it, and some change the pins. Go by the print on yours",
+         "The labels are on its back, where both rows trade places", "2, 8 and 9 decide how it starts",
+         "5 V on a pin can destroy it"),
+        {}, ('ESP32', 'LIPO', 'D1MINI')),
+})
+
+# The page of everything on the breadboard. Boards have pages under their own names.
+PAGE_OF = {'WIRE': 'JUMPER', 'BUTTON': 'PUSHBUTTON', 'LAMP': 'BULB', 'TEMPERATURE': 'TMP36', 'LIGHT': 'LDR', 'DISTANCE': 'SHARP', 'MOTION': 'PIR',
+           'MOISTURE': 'SOIL', 'SUPPLY': 'BENCHSUPPLY', 'BOARD': 'BREADBOARD', 'POT': 'POTENTIOMETER', 'CONTROLLER': 'MCU'}
+KIND_OF = {page: kind for kind, page in PAGE_OF.items() if kind != 'CONTROLLER'}
+
+
+def page_of(kind, board=''):
+    """The page of a kind of thing on the breadboard."""
+    return board if kind == 'CONTROLLER' and board else PAGE_OF.get(kind, kind)
+
+
+def bench_kind(page):
+    """(kind, board) that a page is about on the breadboard, or None."""
+    from . import bench, boards
+    if page in boards.BOARDS:
+        return 'CONTROLLER', page
+    if page in KIND_OF:
+        return KIND_OF[page], ''
+    return (page, '') if page in bench.KINDS and page not in PAGE_OF else None
+
+
 _C = _arc(0.5, 0.5, 0.36, 0, 345, 24)       # the round body of many symbols
 
 
@@ -414,3 +637,22 @@ SYMBOLS = {
     'DRAIN': [('LINE', [(0.1, 0.92), (0.1, 0.7), (0.38, 0.56), (0.38, 0.42)]), ('LINE', [(0.9, 0.92), (0.9, 0.7), (0.62, 0.56), (0.62, 0.42)]),
               ('LINE', [(0.5, 0.5), (0.5, 0.2)]), ('FILL', [(0.38, 0.22), (0.62, 0.22), (0.5, 0.02)])],
 }
+
+SYMBOLS.update({
+    'BREADBOARD': [('LOOP', [(0.04, 0.1), (0.96, 0.1), (0.96, 0.9), (0.04, 0.9)]), ('LINE', [(0.04, 0.5), (0.96, 0.5)]),
+                   *[('LINE', [(x, a), (x, b)]) for x in (0.2, 0.4, 0.6, 0.8) for a, b in ((0.2, 0.4), (0.6, 0.8))]],
+    'PUSHBUTTON': [('LINE', [(0, 0.35), (0.28, 0.35)]), ('LINE', [(0.72, 0.35), (1, 0.35)]), ('LINE', [(0.22, 0.58), (0.78, 0.58)]),
+                   ('LINE', [(0.5, 0.58), (0.5, 0.85)]), ('LINE', [(0.36, 0.85), (0.64, 0.85)]),
+                   ('FILL', _arc(0.29, 0.35, 0.06, 0, 330, 10)), ('FILL', _arc(0.71, 0.35, 0.06, 0, 330, 10))],
+    'MOSFET': [('LINE', [(0, 0.3), (0.3, 0.3), (0.3, 0.75)]), ('LINE', [(0.42, 0.2), (0.42, 0.36)]), ('LINE', [(0.42, 0.42), (0.42, 0.58)]),
+               ('LINE', [(0.42, 0.64), (0.42, 0.8)]), ('LINE', [(0.42, 0.72), (0.75, 0.72), (0.75, 1)]),
+               ('LINE', [(0.42, 0.28), (0.75, 0.28), (0.75, 0)]), ('LINE', [(0.42, 0.5), (0.75, 0.5), (0.75, 0.28)]),
+               ('FILL', [(0.43, 0.5), (0.57, 0.43), (0.57, 0.57)])],
+    'LDR': [('LOOP', [(0.2, 0.2), (0.8, 0.2), (0.8, 0.5), (0.2, 0.5)]), ('LINE', [(0, 0.35), (0.2, 0.35)]), ('LINE', [(0.8, 0.35), (1, 0.35)]),
+            ('LINE', [(0.2, 0.98), (0.4, 0.66)]), ('LINE', [(0.5, 0.98), (0.7, 0.66)]),
+            ('FILL', [(0.45, 0.58), (0.44, 0.73), (0.34, 0.67)]), ('FILL', [(0.75, 0.58), (0.74, 0.73), (0.64, 0.67)])],
+})
+SYMBOLS.update({'JUMPER': SYMBOLS['CABLE'], 'NPN': SYMBOLS['TRANSISTOR'], 'BULB': SYMBOLS['LOAD'], 'BENCHSUPPLY': SYMBOLS['GENERATOR'],
+                **{key: SYMBOLS['BATTERY'] for key in ('BLOCK9V', 'FOURAA', 'LIPO')},
+                **{key: SYMBOLS['SENSOR'] for key in ('TMP36', 'SHARP', 'PIR', 'SOIL')},
+                **{key: SYMBOLS['MCU'] for key in ('UNO', 'NANO', 'MEGA', 'ESP32', 'ESP32C', 'NODEMCU', 'D1MINI', 'C3MINI')}})

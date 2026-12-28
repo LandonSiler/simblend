@@ -419,6 +419,14 @@ def body(obj):
     return m
 
 
+def usual(kind, board='UNO'):
+    """The model of a kind of thing with its usual settings, for pictures and for how large it is."""
+    info, usual_ = bench.KINDS[kind], bpy.types.Object.bl_rna.properties['flow_part'].fixed_type.properties
+    s = {k: usual_[k].default for k in ('resistance', 'led_color', 'closed', 'position')}
+    place = SimpleNamespace(kind=kind, x=0, y=0, x2=info.reach, y2=0, turn=0, board=board, tint='RED')
+    return body(SimpleNamespace(flow_bench=place, flow_part=SimpleNamespace(**{**s, **info.settings})))
+
+
 def sample(board):
     """The model of a development board on its own."""
     m = models.Model()

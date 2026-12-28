@@ -1,4 +1,4 @@
-# Flow Network 0.16.1
+# Flow Network 0.17.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -12,7 +12,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.16.1.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.17.0.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -39,16 +39,21 @@ Motor with a MOSFET, and Fading Light with an ESP32.
 
 | To do this | Do that |
 |---|---|
-| Add a part | Drag it out of the list on the left, or click it and click a place. Shift keeps it for more |
+| Add a part | Open a group on the left and drag a part out of it, or click it and click a place. Shift keeps it for more |
+| Grid of 3D models, or a list | The two buttons at the top of the open group. The add-on remembers your choice |
+| Read about a part | Right click, on a part in the group or on the board. **Back to the Breadboard** or Escape returns to the same view |
 | Add a wire | Drag from a hole or pin to another one |
 | Move something | Drag it. A breadboard takes its parts along, and an Uno its wires |
 | Turn or delete | R, or X. Resistors, LEDs and wires turn by dragging an end |
 | Press a button | Click it. Click again to let go |
 | Give a pin a job | Click the pin |
-| Settings | Right click |
-| Look around | Scroll to zoom, middle mouse to move, Home to see everything |
+| Settings | Click the part, then Settings on its card |
+| Look around | Scroll to zoom (over the groups it scrolls them), middle mouse to move, Home to see everything |
 
 Point at a hole, pin or part to see its volts and amps, and which holes are joined to it.
+
+**Which leg is which:** point at a part in the group, or select one on the board, to see its pinout. The legs on the board get the same
+numbers and signs as the diagram, also when the part is turned.
 
 How a breadboard works: the five holes of a short column are joined under the plastic, and so is each long red or blue line
 along the edge. Parts connect when their legs share a column. The ditch in the middle keeps both halves apart.
@@ -223,7 +228,11 @@ drawings and its 3D model, which grows and turns under the mouse.
 - Click a part for its page, and a part under **Goes well with** to go on from there. Escape goes back, and the left and
   right arrow keys turn the pages.
 - **Search** finds parts by any word on their page, such as *heat* or *dim*.
-- **Add to Scene** puts the part at the 3D cursor.
+- **Add to Scene** puts the part at the 3D cursor. **Put on the Breadboard** gives it to you there, ready to be placed.
+- Boards, the breadboard and small parts such as buttons, sensors and batteries have pages too.
+- **Pinout** shows which leg is which and from what side the drawing is seen.
+- **Specs** and **Part numbers** belong to one real part, which is named, because makers differ. **In this simulation** says where the
+  add-on uses another number. The sources are under [Where the specs come from](#where-the-specs-come-from).
 - The pause button stops the models from turning. **Fill Window** gives the guide the whole window.
 - The question mark on a node opens the page of that part.
 
@@ -652,6 +661,36 @@ The core only moves things and lets chemicals react. You add what makes or uses 
 - Chemicals react in tanks and pipes, but sources and extension packs only act in tanks.
 - While an extension pack runs the chemistry, your own reactions do not run in that scene.
 - Particle speed is for looks. The numbers do not depend on it.
+
+## Where the specs come from
+
+The numbers and leg orders in the Parts Guide follow these pages, mostly the makers' own data sheets. **Compare with the sheet of the part you
+really have before you wire it**, because two parts with nearly the same name can have their legs the other way around.
+
+| Part | Source |
+|---|---|
+| LED | [Vishay TLUR5400](https://wwwlegacy.vishay.com/docs/83055/tlur540.pdf), and [SparkFun](https://learn.sparkfun.com/tutorials/polarity/diode-and-led-polarity) for the flat side |
+| Push button | [Omron B3F](https://engineering.purdue.edu/ece477/Archive/2008/Spring/S08-Grp12/datasheets/B3F-1000.pdf), and [Parallax](https://learn.parallax.com/node/2520) for the joined legs |
+| NPN transistor | [onsemi BC547](https://www.onsemi.com/pdf/datasheet/bc546-d.pdf) with a [second guide](https://www.pcbasic.com/blog/bc547_pinout.html) for the side it is seen from, [2N3904](https://www.montana.edu/aolson/ee503/2N3903-D_onsemi.pdf), [2N2222](https://www.bestpcbs.com/blog/2026/08/2n2222-pinout/) |
+| MOSFET | [Infineon IRLZ44N](https://www.infineon.com/assets/row/public/documents/24/49/infineon-irlz44npbf-datasheet-en.pdf) |
+| Temperature sensor | [Analog Devices TMP36](https://dept.aem.umn.edu/~./faculty/flaten/ArduinoIntroSlides/Data%20Sheets/TMP35_36_37.pdf), and [NYU](https://itp.nyu.edu/physcomp/tmp36/) for the flat side |
+| Light sensor | [GL55 series](https://cdn.shopify.com/s/files/1/0699/1344/4452/files/GL55_Series_Photoresistor.pdf) |
+| Distance sensor | [Sharp GP2Y0A21YK0F](https://course.ccs.neu.edu/cs4610/s13/docs/gp2y0a21yk0f.pdf) |
+| Motion sensor | HC-SR501: [guide](https://envistiamall.com/blogs/learn/hc-sr501-pir-motion-detector-sensor-module-user-guide), [sheet](https://cdn.shopify.com/s/files/1/0015/7571/4865/files/datasheet.pdf) |
+| Soil sensor | DFRobot SEN0193: [page](https://wiki.dfrobot.com/sen0193/), [sheet](https://www.brain.rcast.u-tokyo.ac.jp/aad/wp-content/uploads/2024/12/SEN0193_Web.pdf). I could not read the order of its pins there |
+| Relay | [Songle SRD](https://cdn.shopify.com/s/files/1/0695/1347/8453/files/SRDsongle.pdf), and [JLCPCB](https://jlcpcb.com/blog/relay-pinout-guide) for the places of the pins |
+| Diode, rectifier | [onsemi 1N4001](https://www.onsemi.com/pdf/datasheet/1n4001-d.pdf), [bridge](https://www.farnell.com/datasheets/1876698.pdf) |
+| Resistor, knob | [Yageo CFR](https://www.mouser.com/datasheet/2/447/Yageo_LR_CFR_1-1670055.pdf), [Bourns 3386](https://www.farnell.com/datasheets/3360955.pdf) |
+| Capacitor, coil | [Nichicon at RS](https://uk.rs-online.com/web/p/aluminium-capacitors/5200867), [Bourns RLB0914](https://www.farnell.com/datasheets/1647944.pdf) |
+| Fuse, switch | [Littelfuse 217](https://www.farnell.com/datasheets/3097901.pdf), [E-Switch 100](https://www.digikey.com/en/products/detail/e-switch/100SP1T1B1M1QEH/378819) |
+| Buzzer, bulb, motor | [Same Sky](https://www.sameskydevices.com/product/resource/cmi-1295-0585t.pdf), [bulb](https://www.farnell.com/datasheets/3191329.pdf), Pololu ([motor](https://www.pololu.com/catalog/product/1117), [specs](https://pololu.com/product/77/specs)) |
+| Batteries | [Energizer 9 V](https://www-users.york.ac.uk/~mjf5/zergling/Datasheet/E522.pdf), [AA](https://data.energizer.com/pdfs/E91_Max_NA.pdf), [LiPo](https://www.mouser.com/datasheet/2/737/LiIon2000mAh37V-932768.pdf) |
+| Breadboard, jumpers | [BB830](https://ci.mines-stetienne.fr/m-info/iot/docs/Breadboard-BB830.pdf), [Adafruit 758](https://www.adafruit.com/products/758) |
+| Step-down, supply, inverter | [TI LM2596](https://www.ti.com/product/LM2596), [Mean Well LRS-150](https://octopart.com/part/mean-well/LRS-150-12), Victron ([120 V](https://www.solar-electric.com/victron-phoenix-12-500-120v-nema-5-15r-inverter.html), [230 V](https://www.victronenergy.com/upload/documents/Datasheet-Inverter-VE.Direct-250W-1600W-230V-EN.pdf)) |
+| Solar panel, cable | [Renogy 100 W](https://uk.renogy.com/cdn/shop/files/RNG-100D-SS_V2.1.pdf), [Southwire](https://cabletechsupport.southwire.com/tile/3/spec/10003/?country=US) |
+| Pump, pipe, valve, tank | [Shurflo 2088](https://assets.freshwatersystems.com/images/skvxfhchi3wsmu9p29is/2088-554-144.pdf), [pipe](https://images.thdstatic.com/catalog/pdfImages/ab/ab068ab2-9aa3-4a6e-a641-6f4a9304f8d8.pdf), [Spears](https://www.spearsmfg.com/V-4-files/016_Utility%20Ball%20Valves.pdf), [Rubbermaid](https://rubbermaidcommercial.com/material-handling/farm-garden/stock-tanks) |
+
+The legs of the soil sensor, distance sensor and relay stand in a different order on the breadboard here than on the real plug. Their pinouts say so.
 
 ## Data for other tools
 

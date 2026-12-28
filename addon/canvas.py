@@ -4,6 +4,7 @@
 Shapes are collected with their colors and drawn in one go, texts after them.
 """
 import math
+from contextlib import contextmanager
 
 ROUND = 5       # points in each rounded corner
 _widths = {}
@@ -165,7 +166,18 @@ class Canvas:
 
     # ---- drawing
 
-    def draw(self, wide=1.5, shadow=0.0):
+    def cut(self, box):
+        """Forget the places to click outside of a box."""
+        x0, y0, x1, y1 = box
+        self.spots = [(max(a, x0), max(b, y0), min(c, x1), min(d, y1), *rest) for a, b, c, d, *rest in self.spots
+                      if a < x1 and c > x0 and b < y1 and d > y0]
+
+    def draw(self, wide=1.5, shadow=0.0, clip=None):
+        """clip: (x0, y0, x1, y1) that nothing is drawn outside of."""
+        with clipped(clip):
+            self._draw(wide, shadow)
+
+    def _draw(self, wide, shadow):
         import blf
         import gpu
         from gpu_extras.batch import batch_for_shader
@@ -195,6 +207,24 @@ class Canvas:
             if shadow:
                 blf.disable(font, blf.SHADOW)
         gpu.state.blend_set('NONE')
+
+
+@contextmanager
+def clipped(box):
+    """Keep all drawing inside a box of the region."""
+    if box is None:
+        yield
+        return
+    import gpu
+    old = gpu.state.scissor_get()
+    x0, y0 = max(int(box[0]), old[0]), max(int(box[1]), old[1])
+    x1, y1 = min(int(box[2]), old[0] + old[2]), min(int(box[3]), old[1] + old[3])
+    gpu.state.scissor_test_set(True)
+    gpu.state.scissor_set(x0, y0, max(x1 - x0, 1), max(y1 - y0, 1))
+    try:
+        yield
+    finally:
+        gpu.state.scissor_set(*old)
 
 
 def _arc(cx, cy, r, start, stop, count=10):

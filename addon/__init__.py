@@ -1960,9 +1960,14 @@ class FlowPreferences(bpy.types.AddonPreferences):
                                         "into empty space, its simple model. When off, it waits "
                                         "for your mesh")
 
+    parts_view: EnumProperty(name="Breadboard Parts", default='GRID', items=[
+        ('GRID', "Grid", "Show the parts for the breadboard as 3D models"),
+        ('LIST', "List", "Show the parts for the breadboard as a list")])
+
     def draw(self, _context):
         self.layout.prop(self, "add_tab")
         self.layout.prop(self, "auto_mesh")
+        self.layout.row().prop(self, "parts_view", expand=True)
 
 
 CLASSES = (*sun.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
@@ -1991,7 +1996,7 @@ CLASSES += (nodes.FlowNodeTree,)
 def register():
     global _handle
     nodes.draw_node = draw_node
-    guide.names, guide.field_names = NAMES, _field_name
+    guide.fill(ROLES, _field_name)
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Object.flow_part = PointerProperty(type=FlowPart)

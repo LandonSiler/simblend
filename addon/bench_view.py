@@ -12,8 +12,8 @@ import numpy as np
 from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, StringProperty
 
-from . import bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, hover, model, models, nodes, signals
-from .canvas import Canvas, margins
+from . import bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, hover, model, models, nodes, pinout, signals
+from .canvas import Canvas, clipped, margins
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix
 
 EDITOR = 'FlowBenchTree'
@@ -23,13 +23,15 @@ CARDS = {'NPN': "NPN", 'MOSFET': "FET", 'TEMPERATURE': "TEMP", 'LIGHT': "LIGHT",
 GLOWS = {'RED': (1.0, 0.2, 0.12), 'YELLOW': (1.0, 0.78, 0.1), 'GREEN': (0.15, 0.9, 0.3), 'BLUE': (0.2, 0.5, 1.0),
          'WHITE': (0.75, 0.9, 1.0)}
 CAPS = (('D', "on and off"), ('P', "PWM"), ('A', "measures volts"), ('U', "pull-up"))
-RAIL = 172          # width of the list of parts
+RAIL, TILE = 176, 106       # width of the list of groups, and of a part in the grid
 SHORT = {'HIGH': "ON", 'LOW': "OFF", 'BLINK': "BLINK", 'PWM': "PWM", 'FADE': "FADE", 'RULE': "RULE", 'FOLLOW': "FOLLOW",
          'PULLUP': "PULL UP"}
 
 # Where the view is, in steps on the bench, and what the mouse does there
 now = {'x': 31.0, 'y': 2.0, 'zoom': 0.0, 'pick': None, 'mouse': None, 'tool': None, 'turn': 0, 'open': 'BOARDS', 'drag': None,
-       'tick': 0.0, 'note': "", 'region': None}
+       'tick': 0.0, 'note': "", 'region': None,
+       'scroll': 0.0, 'most': 0.0, 'rail': 0.0, 'rail_most': 0.0, 'tray': (0.0, 0.0, 0.0), 'spun': 0.0}
+_spin = {}          # {page: [how far its model in the grid is turned, how lit up it is]}
 _shapes, _bounds, _canvas, _rides = {}, {}, {}, {}
 
 
@@ -69,10 +71,7 @@ def bounds(kind, board='UNO', turn=0):
     """(left, low, right, high) of a model around its first leg, in steps. Not for parts with two free ends."""
     key = kind, board if kind == 'CONTROLLER' else ''
     if key not in _bounds:
-        info, usual = bench.KINDS[kind], bpy.types.Object.bl_rna.properties['flow_part'].fixed_type.properties
-        s = {k: usual[k].default for k in ('resistance', 'led_color', 'closed', 'position')}
-        place = SimpleNamespace(kind=kind, x=0, y=0, x2=info.reach, y2=0, turn=0, board=board, tint='RED')
-        verts = np.array(bench_make.body(SimpleNamespace(flow_bench=place, flow_part=SimpleNamespace(**{**s, **info.settings}))).verts)
+        verts = np.array(bench_make.usual(kind, board).verts)
         _bounds[key] = (*verts[:, :2].min(0), *verts[:, :2].max(0))
         if kind in CARDS:
             _bounds[key] = -1.0, 0.0, 3.0, 4.4
@@ -490,18 +489,25 @@ def _strip(eye, pen, layout, spot, color, strong=1.0):
     pen.circle(*eye.to(*spot), eye.z * 0.42, (*color, 0.9 * strong), 14)
 
 
-def _tip(pen, x, y, lines, room, ui):
-    """A small card beside the mouse. The first line is its title."""
+def _tip(pen, x, y, lines, room, ui, page=None):
+    """A small card beside the mouse. The first line is its title. page: whose pinout stands below."""
     lines = [line for line in lines if line]
-    size = 11.5 * ui
-    wide = max(pen.wide(line, size, 0, k == 0) for k, line in enumerate(lines)) + 22 * ui
-    tall = len(lines) * size * 1.5 + 12 * ui
-    x, y = min(x + 18 * ui, room[2] - wide - 6 * ui), min(max(y + 14 * ui, room[1] + 6 * ui), room[3] - tall - 6 * ui)
-    pen.box(x + 2 * ui, y - 2 * ui, x + wide + 2 * ui, y + tall - 2 * ui, (*INK, 0.12), 6 * ui)
-    pen.box(x, y, x + wide, y + tall, (*WHITE, 0.97), 6 * ui, (*CYAN, 0.9), (*ICE, 0.97))
-    pen.box(x, y + 5 * ui, x + 3 * ui, y + tall - 5 * ui, (*CYAN, 1))
+    size, pad = 11.5 * ui, 14 * ui
+    wide = max(pen.wide(line, size, 0, k == 0) for k, line in enumerate(lines)) + 2 * pad
+    deep = pinout.tall(pen, page, 0, ui, True) + 4 * ui if page else 0
+    tall = len(lines) * size * 1.5 + 18 * ui + deep
+    if tall > room[3] - room[1] - 12 * ui and page:
+        page, tall = None, tall - deep
+    x, y = max(x + 18 * ui, room[0] + 8 * ui if page else 0), y + 14 * ui
+    x, y = min(x, room[2] - wide - 8 * ui), min(max(y, room[1] + 8 * ui), room[3] - tall - 8 * ui)
+    pen.box(x + 2 * ui, y - 2 * ui, x + wide + 2 * ui, y + tall - 2 * ui, (*INK, 0.12), 7 * ui)
+    pen.box(x, y, x + wide, y + tall, (*WHITE, 0.98), 7 * ui, (*CYAN, 0.9), (*ICE, 0.98))
+    pen.box(x, y + 7 * ui, x + 3 * ui, y + tall - 7 * ui, (*CYAN, 1))
     for k, line in enumerate(lines):
-        pen.text(x + 12 * ui, y + tall - (k + 1) * size * 1.5 - 1 * ui, line, size, (*(INK if k < 2 else SOFT), 1), k == 0)
+        pen.text(x + pad, y + tall - 5 * ui - (k + 1) * size * 1.5, line, size, (*(INK if k < 2 else SOFT), 1), k == 0)
+    if page:
+        middle, half = x + wide / 2, min(wide / 2 - pad, 120 * ui)
+        pinout.draw(pen, page, middle - half, y + deep + 2 * ui, middle + half, ui, True)
 
 
 def pin_at(found, spot):
@@ -573,107 +579,252 @@ def _rows_of(group):
     return sorted(out, key=lambda row: row[0][1] != 'BOARD')
 
 
-def _palette(pen, x0, y0, x1, y1, ui):
-    pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.94), low=(*ICE, 0.94))
+def _page(what):
+    """The page in the Parts Guide of a row, such as "CONTROLLER UNO"."""
+    kind, _space, board = what.partition(" ")
+    return guide_text.page_of(kind, board)
+
+
+def _prefs():
+    found = bpy.context.preferences.addons.get(__package__)
+    return found.preferences if found else None
+
+
+def _style():
+    prefs = _prefs()
+    return prefs.parts_view if prefs else 'GRID'
+
+
+def _tray(wide, ui):
+    """(columns, width) of the parts of the open group, for the width of the editor."""
+    if not now['open']:
+        return 0, 0.0
+    count = 3 if wide > 1250 * ui else 2 if wide > 640 * ui else 1
+    if _style() == 'LIST' or now['open'] == 'PLANS':
+        return 1, (290 if count > 1 else 170) * ui
+    return count, (count * TILE + (count - 1) * 12 + 40) * ui
+
+
+def _covered(room, ui):
+    """How much of the left is taken by the list and the parts."""
+    wide = room[2] - room[0]
+    return RAIL * ui + _tray(wide, ui)[1] if wide > 420 * ui else 0.0
+
+
+def _palette(pen, room, ui):
+    """The groups of parts at the left, and the parts of the open one. Returns ((the groups, the box that they
+    stay in), (what lies under the pictures, the pictures, what lies over them, their box) or None)."""
+    x0, y0, y1 = room[0], room[1], room[3]
+    x1 = x0 + RAIL * ui
+    pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.95), low=(*ICE, 0.95))
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
-    left, y = x0 + 16 * ui, y1 - 28 * ui
-    pen.text(left, y, "BREADBOARD", 14 * ui, (*INK, 1), True, apart=1.4 * ui)
-    pen.text(left, y - 15 * ui, "電子工作台", 9 * ui, (*CYAN, 1), apart=4 * ui)
-    pen.line([(left, y - 23 * ui), (x1 - 14 * ui, y - 23 * ui)], (*CYAN, 0.6))
+    top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "BREADBOARD", "電子工作台", ui)
     pen.spot(x0, y0, x1, y1, 'NOTHING')
-    shown = _rows_of(now['open']) if now['open'] else []
-    y -= 28 * ui
-    tall = min(24 * ui, max((y - y0 - 6 * ui) / (len(ROWS) + len(shown)), 13 * ui))
-    text = min(11.5 * ui, tall * 0.6)
-    for key, title, small in ROWS:
-        low, open_, lit = y - tall + 2 * ui, now['open'] == key, now['pick'] == ('GROUP', key, None)
+    room_high = top - y0 - 14 * ui
+    tall = min(max(room_high / len(ROWS), 24 * ui), 38 * ui)
+    now['rail_most'] = max(tall * len(ROWS) - room_high, 0.0)
+    now['rail'] = min(max(now['rail'], 0.0), now['rail_most'])
+    y, menu, rail = top + now['rail'], Canvas(ui), (x0, y0, x1, top + 2 * ui)
+    if now['rail_most'] > 1:
+        size = room_high * room_high / (tall * len(ROWS))
+        at = top - (room_high - size) * now['rail'] / now['rail_most']
+        pen.box(x1 - 7 * ui, at - size, x1 - 4 * ui, at, (*CYAN, 0.6), 1.5 * ui)
+    a, c = x0 + 14 * ui, x1 - 14 * ui
+    for key, title, _small in ROWS:
+        low, open_, lit = y - tall + 5 * ui, now['open'] == key, now['pick'] == ('GROUP', key, None)
         if open_ or lit:
-            pen.fan([(x0 + 8 * ui, low), (x1 - 12 * ui, low), (x1 - 4 * ui, (low + y) / 2), (x1 - 12 * ui, y), (x0 + 8 * ui, y)],
-                    (*CYAN, 0.3 if open_ else 0.16), low=(*CYAN, 0.08))
-        pen.box(x0 + 8 * ui, low, x0 + 11 * ui, y, (*CYAN, 1 if open_ else 0.5))
-        pen.text(x0 + 19 * ui, (low + y) / 2 - text * 0.36, title, text, (*INK, 1), True)
-        pen.text(x1 - 16 * ui - pen.wide(small, text * 0.75), (low + y) / 2 - text * 0.3, small, text * 0.75, (*CYAN, 1))
-        pen.spot(x0, low, x1, y, 'GROUP', key)
+            menu.fan([(a, low), (c - 8 * ui, low), (c, (low + y) / 2), (c - 8 * ui, y), (a, y)], (*CYAN, 0.3 if open_ else 0.16), low=(*CYAN, 0.08))
+        menu.box(a, low, a + (4 if open_ else 3) * ui, y, (*CYAN, 1 if open_ else 0.5))
+        menu.text(a + 14 * ui, (low + y) / 2 - 4 * ui, title, 11.5 * ui, (*INK, 1), open_)
+        menu.icon('NEXT', c - 18 * ui, (low + y) / 2 - 4 * ui, 8 * ui, (*CYAN, 1 if open_ else 0.6))
+        menu.spot(a, low, c, y, 'GROUP', key)
         y -= tall
-        for (action, what), label, _about, role in shown if open_ else ():
-            low = y - tall + 2 * ui
-            lit, held = now['pick'] == (action, what, None), action == 'KIND' and now['tool'] == what
-            if lit or held:
-                pen.box(x0 + 16 * ui, low, x1 - 8 * ui, y, (*(WARM if held else CYAN), 0.3 if held else 0.2), 5 * ui, (*(WARM if held else CYAN), 0.9))
-            sign = guide_text.SYMBOLS.get(role)
+    menu.cut(rail)
+    now['tray'] = x0, x1, x1
+    count, wide = _tray(room[2] - room[0], ui)
+    if not count:
+        return (menu, rail), None
+    # The parts of the group
+    x0, x1 = x1, x1 + wide
+    now['tray'] = *now['tray'][:2], x1
+    pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (*ICE, 0.93), low=(1, 1, 1, 0.93))
+    pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.5))
+    pen.spot(x0, y0, x1, y1, 'NOTHING')
+    title, small = next(row[1:] for row in ROWS if row[0] == now['open'])
+    flat = y1 - y0 < 300 * ui
+    left, right, y = x0 + 20 * ui, x1 - 20 * ui, y1 - (30 if flat else 38) * ui
+    switch = now['open'] != 'PLANS'
+    pen.text(left, y, pen.fit(title, 13 * ui, right - left - (66 * ui if switch else 0), 0, True), 13 * ui, (*INK, 1), True)
+    if not flat:
+        pen.text(left, y - 17 * ui, small, 9 * ui, (*CYAN, 1), apart=4 * ui)
+    if switch:
+        for k, view in enumerate(('GRID', 'LIST')):
+            x, on, lit = right - (56 - 30 * k) * ui, _style() == view, now['pick'] == ('VIEW', view, None)
+            pen.box(x, y - 8 * ui, x + 26 * ui, y + 14 * ui, (*_mix(WHITE, CYAN, 0.75 if on else 0.25 if lit else 0.0), 1), 6 * ui, (*CYAN, 0.8))
+            ink = (*(WHITE if on else INK), 1)
+            for m in range(3):
+                if view == 'LIST':
+                    pen.box(x + 7 * ui, y + (6.5 - 5 * m) * ui, x + 19 * ui, y + (8.5 - 5 * m) * ui, ink)
+                elif m < 2:
+                    for n in range(2):
+                        pen.box(x + (7 + 7 * n) * ui, y + (4 - 7 * m) * ui, x + (12 + 7 * n) * ui, y + (9 - 7 * m) * ui, ink)
+            pen.spot(x, y - 8 * ui, x + 26 * ui, y + 14 * ui, 'VIEW', view)
+    top = y - (13 if flat else 30) * ui
+    pen.line([(left, top + 1 * ui), (right, top + 1 * ui)], (*CYAN, 0.6))
+    under, over, pictures, rows = Canvas(ui), Canvas(ui), [], _rows_of(now['open'])
+    gap, high = 12 * ui, top - 12 * ui
+    size = TILE * ui
+    grid = switch and _style() == 'GRID'
+    each = size + 18 * ui if grid else 46 * ui
+    if not grid:
+        gap = 8 * ui
+    lines = math.ceil(len(rows) / count)
+    now['most'] = max(lines * (each + gap) + 6 * ui - (high - y0), 0.0)
+    now['scroll'] = min(max(now['scroll'], 0.0), now['most'])
+    for k, ((action, what), label, about, role) in enumerate(rows):
+        lit, held = now['pick'] == (action, what, None), action == 'KIND' and now['tool'] == what
+        tone = WARM if held else CYAN
+        y = high - (k // count + 1) * (each + gap) + gap + now['scroll']
+        if y > top or y + each < y0:
+            continue
+        x = left + (k % count) * (size + gap) if grid else left
+        end = x + size if grid else right
+        glow = _spin.get(_page(what), (0, 0))[1] if grid else float(lit)
+        for n in range(3):
+            off = (n + 1) * (1.2 + 1.2 * glow) * ui
+            under.fan(guide._panel(x - off, y - off - 1.5 * ui, end + off, y + each + off - 1.5 * ui, 10 * ui), (*_mix((0.35, 0.55, 0.7), tone, glow), 0.05 + 0.06 * glow))
+        ring = guide._panel(x, y, end, y + each, 10 * ui)
+        under.fan(ring, (1, 1, 1, 0.97), low=(*_mix(ICE, tone, 0.5 if held else 0.08 + 0.2 * glow), 0.97))
+        under.line(ring, (*_mix(_mix(ICE, CYAN, 0.5), tone, max(glow, held)), 0.95), True)
+        if grid:
+            shot = size * (0.9 + 0.08 * glow)
+            pictures.append((what, (x + end) / 2 - shot / 2, y + 30 * ui + (each - 30 * ui - shot) / 2, shot, glow))
+            words = over.wrap(label, 10.5 * ui, size - 14 * ui)
+            words = [over.fit(w, 10.5 * ui, size - 14 * ui) for w in (words if len(words) < 3 else [words[0], " ".join(words[1:])])]
+            for n, word in enumerate(words):
+                over.text((x + end - over.wide(word, 10.5 * ui)) / 2, y + (10 + 12.5 * (len(words) - 1 - n) + (5 if len(words) == 1 else 0)) * ui, word, 10.5 * ui, (*INK, 1))
+        else:
+            sign = guide_text.SYMBOLS.get(_page(what) if action == 'KIND' else '')
             if sign:
-                pen.shape(sign, x0 + 22 * ui, low + 2 * ui, tall - 6 * ui, (*_mix(INK, CYAN, 0.45), 1))
-            elif role == 'BOOK':
-                pen.icon('BOOK', x0 + 23 * ui, low + 3 * ui, tall - 8 * ui, (*_mix(INK, CYAN, 0.45), 1))
-            pen.text(x0 + 46 * ui, (low + y) / 2 - text * 0.36, pen.fit(label, text * 0.95, x1 - x0 - 58 * ui), text * 0.95, (*INK, 1))
-            pen.spot(x0 + 8 * ui, low, x1, y, action, what)
-            y -= tall
+                over.shape(sign, x + 13 * ui, y + 13 * ui, 20 * ui, (*_mix(INK, CYAN, 0.45), 1))
+            else:
+                over.icon('BOOK', x + 14 * ui, y + 15 * ui, 17 * ui, (*_mix(INK, CYAN, 0.45), 1))
+            over.text(x + 46 * ui, y + 26 * ui, over.fit(label, 11.5 * ui, end - x - 58 * ui, 0, True), 11.5 * ui, (*INK, 1), True)
+            over.text(x + 46 * ui, y + 11 * ui, over.fit(about, 9.5 * ui, end - x - 58 * ui), 9.5 * ui, (*SOFT, 1))
+        over.spot(x, y, end, y + each, action, what)
+    box = x0, y0, x1, top
+    over.cut(box)
+    if now['most'] > 1:
+        size = (top - y0 - 12 * ui) * (top - y0) / (top - y0 + now['most'])
+        at = top - 6 * ui - (top - y0 - 12 * ui - size) * now['scroll'] / now['most']
+        pen.box(x1 - 9 * ui, at - size, x1 - 6 * ui, at, (*CYAN, 0.7), 1.5 * ui)
+    return (menu, rail), (under, pictures, over, box)
 
 
-def _info(pen, scene, obj, x1, y0, y1, ui, pins):
-    """The card of the selected part, with what the circuit check says and the fixes it tried."""
-    net, wide, size = scene.flow_net, 250 * ui, 11 * ui
+def _turning():
+    """Turns the model under the mouse in the grid, and the others back."""
+    pick, at = now['pick'], time.perf_counter()
+    seconds, now['spun'] = min(at - now['spun'], 0.1), at
+    page = _page(pick[1]) if pick and pick[0] == 'KIND' and places() else None
+    if page:
+        _spin.setdefault(page, [0.0, 0.0])
+    near = 1 - math.exp(-seconds * 10)
+    for key, (angle, lit) in list(_spin.items()):
+        if key == page:
+            _spin[key] = [angle + (0 if bpy.context.window_manager.flow_guide_still else seconds * 1.5), lit + (1 - lit) * near]
+            continue
+        angle = (angle + math.pi) % (2 * math.pi) - math.pi
+        _spin[key] = [angle * (1 - near * 0.7), lit * (1 - near)]
+        if abs(angle) < 0.004 and lit < 0.01:
+            del _spin[key]
+    redraw()
+    return 1 / 40 if _spin else None
+
+
+def _info(pen, scene, obj, x0, x1, y0, y1, ui, pins):
+    """The card of the selected part, with what the circuit check says and the fixes it tried. Its pinout stands beside it."""
+    net, wide, size, edge = scene.flow_net, 290 * ui, 11 * ui, 18 * ui
+    wide = min(wide, x1 - x0 - 2 * edge)
     rows = [r for r in check.rows(net) if obj is None or r[1] == obj.name]
     if obj is None:
         rows = rows[:3]
         if not rows:
             return
-    x0, pad = x1 - wide - 10 * ui, 12 * ui
+    right, pad = x1 - edge, 16 * ui
+    x0, first = right - wide, x0
     title = obj.name if obj else "Circuit Check"
     lines = display.lines_for(net.electric_field, obj.name, scene.frame_current) if obj and net.electric_field else []
     about = bench.KINDS[obj.flow_bench.kind].text if obj else ""
     if obj and obj.flow_bench.kind == 'CONTROLLER':
         about = boards.BOARDS[obj.flow_bench.board].text
     texts = [(line, INK) for line in lines[:4]] + [(line, SOFT) for line in pen.wrap(about, size * 0.95, wide - 2 * pad)]
-    blocks, tall = [], 30 * ui + len(texts) * size * 1.5 + (28 * ui if obj else 4 * ui)
+    blocks, tall = [], 44 * ui + (40 * ui if obj else 10 * ui)
     for serious, name, text in rows[:3]:
         text = text if obj else f"{name} {text}"
         words, good = pen.wrap(text, size * 0.95, wide - 2 * pad - 18 * ui), fix.offers(name, text if obj else text[len(name) + 1:])[0]
         blocks.append((serious, name, words, good, text if obj else text[len(name) + 1:]))
-        tall += len(words) * size * 1.4 + len(good) * 26 * ui + 8 * ui
-    tall = min(tall, y1 - y0 - 20 * ui)
-    y = y0 + 10 * ui + tall
-    pen.fan(guide._panel(x0, y0 + 10 * ui, x1 - 10 * ui, y, 9 * ui), (*WHITE, 0.96), low=(*ICE, 0.96))
-    pen.line(guide._panel(x0, y0 + 10 * ui, x1 - 10 * ui, y, 9 * ui), (*CYAN, 0.85), True)
-    pen.spot(x0, y0 + 10 * ui, x1 - 10 * ui, y, 'NOTHING')
-    y -= 19 * ui
+        tall += len(words) * size * 1.4 + len(good) * 28 * ui + 10 * ui
+    while texts and tall + len(texts) * size * 1.5 > y1 - y0 - 2 * edge:
+        texts.pop()
+    tall = min(tall + len(texts) * size * 1.5, y1 - y0 - 2 * edge)
+    low, y = y0 + edge, y0 + edge + tall
+    _sheet(pen, x0, low, right, y, ui)
+    page = pinout.of(obj.flow_bench.kind) if obj and obj.flow_bench.kind not in {'CONTROLLER', 'WIRE'} else None
+    if page:
+        broad, deep = 210 * ui, pinout.tall(pen, page, 0, ui, True) + 44 * ui
+        if x0 - 10 * ui - broad > first + 10 * ui and deep < y1 - y0 - 2 * edge:
+            a, c = x0 - 10 * ui - broad, x0 - 10 * ui
+            _sheet(pen, a, low, c, low + deep, ui)
+            pen.text(a + pad, low + deep - 23 * ui, "Pinout", 12 * ui, (*INK, 1), True)
+            pen.text(a + pad + pen.wide("Pinout", 12 * ui, 0, True) + 9 * ui, low + deep - 22.5 * ui, "端子", 8.5 * ui, (*CYAN, 1), apart=2 * ui)
+            pinout.draw(pen, page, a + pad, low + deep - 32 * ui, c - pad, ui, True)
+    y -= 25 * ui
     pen.text(x0 + pad, y, pen.fit(title, 13 * ui, wide - 2 * pad, 0, True), 13 * ui, (*INK, 1), True)
-    pen.line([(x0 + pad, y - 6 * ui), (x1 - 10 * ui - pad, y - 6 * ui)], (*CYAN, 0.5))
-    y -= 8 * ui
+    pen.line([(x0 + pad, y - 8 * ui), (right - pad, y - 8 * ui)], (*CYAN, 0.5))
+    y -= 11 * ui
     for text, tone in texts:
         y -= size * 1.5
         pen.text(x0 + pad, y, text, size if tone == INK else size * 0.95, (*tone, 1))
     for serious, name, words, good, text in blocks:
-        y -= 6 * ui
+        y -= 8 * ui
         tone = (0.9, 0.16, 0.14) if serious else (0.95, 0.62, 0.05)
         pen.icon('WARNING', x0 + pad, y - size * 1.4, size * 1.2, (*tone, 1))
         for line in words:
             y -= size * 1.4
             pen.text(x0 + pad + 18 * ui, y, line, size * 0.95, (*INK, 1))
         for k, idea in enumerate(good):
-            y -= 26 * ui
+            y -= 28 * ui
             _button(pen, x0 + pad, y - 1 * ui, wide - 2 * pad, idea.label, 'FIX', (name, text, k), ui, WARM)
     if obj:
-        y = y0 + 16 * ui
-        each = (wide - 2 * pad - 12 * ui) / 3
-        kind = obj.flow_bench.kind
-        _button(pen, x0 + pad, y, each, "Settings", 'SETTINGS', obj.name, ui)
+        kind, y = obj.flow_bench.kind, low + 13 * ui
+        buttons = [("Settings", 'SETTINGS'), ("Guide", 'READ')]
         if not bench.KINDS[kind].reach and kind != 'BOARD':
-            _button(pen, x0 + pad + each + 6 * ui, y, each, "Turn", 'TURN', obj.name, ui)
-        _button(pen, x0 + pad + 2 * (each + 6 * ui), y, each, "Delete", 'DELETE', obj.name, ui)
+            buttons.append(("Turn", 'TURN'))
+        buttons.append(("Delete", 'DELETE'))
+        each = (wide - 2 * pad - 7 * ui * (len(buttons) - 1)) / len(buttons)
+        for k, (text, action) in enumerate(buttons):
+            _button(pen, x0 + pad + k * (each + 7 * ui), y, each, text, action, obj.name, ui)
+
+
+def _sheet(pen, x0, y0, x1, y1, ui):
+    """The white card that things stand on."""
+    ring = guide._panel(x0, y0, x1, y1, 11 * ui)
+    pen.fan(ring, (*WHITE, 0.97), low=(*ICE, 0.97))
+    pen.line(ring, (*CYAN, 0.85), True)
+    pen.spot(x0, y0, x1, y1, 'NOTHING')
 
 
 def _button(pen, x, y, wide, text, action, what, ui, color=CYAN):
     lit = now['pick'] == (action, what, None)
-    pen.box(x, y, x + wide, y + 20 * ui, (*_mix(WHITE, color, 0.55 if lit else 0.12), 1), 10 * ui, (*color, 0.95), (*_mix(ICE, color, 0.6 if lit else 0.2), 1))
+    pen.box(x, y, x + wide, y + 22 * ui, (*_mix(WHITE, color, 0.55 if lit else 0.12), 1), 11 * ui, (*color, 0.95), (*_mix(ICE, color, 0.6 if lit else 0.2), 1))
     size = 10.5 * ui
     text = pen.fit(text, size, wide - 12 * ui, 0, True)
-    pen.text(x + (wide - pen.wide(text, size, 0, True)) / 2, y + 6 * ui, text, size, (*INK, 1), True)
-    pen.spot(x, y, x + wide, y + 20 * ui, action, what)
+    pen.text(x + (wide - pen.wide(text, size, 0, True)) / 2, y + 7 * ui, text, size, (*INK, 1), True)
+    pen.spot(x, y, x + wide, y + 22 * ui, action, what)
 
 
 HINTS = {None: "Drag from a hole to a hole for a wire. Drag parts to move them. Scroll to zoom, middle mouse to move the view",
-         'PART': "Drag to move, R turns, X deletes, right click for its settings", 'END': "Drag this end to another hole",
+         'PART': "Drag to move, R turns, X deletes, right click opens its page in the Parts Guide", 'END': "Drag this end to another hole",
          'PIN': "Click for a rule, drag for a wire", 'HOLE': "Drag to another hole for a wire", 'BOARD': "Drag to move the breadboard"}
 
 
@@ -688,11 +839,11 @@ def _welcome(pen, room, ui):
         x = cx - wide - 5 * ui if k % 2 else cx + 5 * ui
         if k == 0:
             _button(pen, cx - wide / 2, y, wide, text, action, what, ui, WARM)
-            y -= 32 * ui
+            y -= 36 * ui
             continue
         _button(pen, x, y, wide, text, action, what, ui)
         if k % 2 == 0:
-            y -= 27 * ui
+            y -= 30 * ui
 
 
 def draw():
@@ -766,6 +917,7 @@ def draw():
     mid.draw(1.4)
     _tilted(tilted)
     _wires(eye, top, found, pins, scene, picked)
+    _legs(eye, top, found, picked)
     _ghosts(eye, top, scene, found)
     for obj in found:
         level = check.level(rows, obj.name)
@@ -778,21 +930,63 @@ def draw():
             top.text(x - 1.8 * ui, y + 4.5 * ui, "!", 12 * ui, (*(WHITE if level == 2 else INK), 1), True)
             top.spot(x - 9 * ui, y, x + 9 * ui, y + 18 * ui, 'CHOOSE', obj.name)
     top.draw(1.3)
-    if room[2] - room[0] > 420 * ui:
-        _palette(over, room[0], room[1], room[0] + RAIL * ui, room[3], ui)
-        room = (room[0] + RAIL * ui, *room[1:])
+    tray, menu, covered = None, None, _covered(room, ui)
+    now['tray'] = 0.0, 0.0, 0.0
+    if covered:
+        menu, tray = _palette(over, room, ui)
+        room = (room[0] + covered, *room[1:])
     if not found:
         _welcome(over, room, ui)
     elif not drag:
-        _info(over, scene, chosen(scene), room[2], room[1], room[3], ui, pins)
+        _info(over, scene, chosen(scene), room[0], room[2], room[1], room[3], ui, pins)
     _status(over, scene, found, room, ui)
     over.draw(1.3)
+    if menu:
+        menu[0].draw(1.3, clip=menu[1])
+        over.spots += menu[0].spots
+    if tray:
+        under, pictures, words, box = tray
+        under.draw(1.2, clip=box)
+        words.draw(1.3, clip=box)
+        shots = [(guide._picture("@" + what, _spin.get(_page(what), (0, 0))[0] + guide.START, lit, 2.0), x, y, size) for what, x, y, size, lit in pictures]
+        with clipped(box):
+            for shot in shots:
+                guide._stamp(*shot)
+        over.spots += words.spots
     if now['mouse'] and not drag and now['region'] == region.as_pointer():
         tip = Canvas(ui)
         _hover_tip(tip, scene, found, layout, pins, room, ui)
         tip.draw(1.3)
     over.spots = top.spots + over.spots
     _canvas[region.as_pointer()] = over
+
+
+def _legs(eye, pen, found, picked):
+    """Marks the legs of the part under the mouse and of the selected ones."""
+    for obj in found:
+        b = obj.flow_bench
+        if b.kind in {'WIRE', 'CONTROLLER', 'BOARD'} or obj.name != picked and not obj.select_get():
+            continue
+        legs, marks, size = bench.legs(obj), pinout.marks(b.kind), min(max(eye.z * 0.62, 8 * eye.ui), 12 * eye.ui)
+        x0, y0, x1, y1 = _around(b)
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        level = len({y for _x, y, _s, _l in legs}) == 1
+        for (x, y, _side, _label), (mark, color) in zip(legs, marks):
+            if color == pinout.GRAY:
+                continue
+            px, py = eye.to(x, y)
+            far = max(1.5 * eye.z, eye.z * 0.5 + size)
+            if bench.KINDS[b.kind].reach:       # beyond the ends
+                a = math.atan2(y - cy, x - cx)
+                px, py = px + far * 1.15 * math.cos(a), py + far * 1.15 * math.sin(a)
+            elif len(legs) == 3 or loose(b.kind):       # in front of the row, as it is turned
+                a = math.radians(-90 + 90 * b.turn)
+                px, py = px + far * math.cos(a), py + far * math.sin(a)
+            elif level:
+                py -= far
+            else:
+                py += far if y > cy else -far
+            pinout._tag(pen, px, py, mark, color, size)
 
 
 def _around(b):
@@ -812,11 +1006,11 @@ def _status(pen, scene, found, room, ui):
     elif found and not net.live and not net.electric_field and not now['note']:
         text = "Turn on Live at the top to see it work"
     if text and found or now['tool'] or now['note']:
-        text = pen.fit(text, 11 * ui, room[2] - room[0] - 40 * ui)
-        wide = pen.wide(text, 11 * ui) + 24 * ui
-        x, y = room[0] + 12 * ui, room[3] - 30 * ui
-        pen.box(x, y, x + wide, y + 20 * ui, (*WHITE, 0.92), 10 * ui, (*(WARM if now['note'] else CYAN), 0.7), (*ICE, 0.92))
-        pen.text(x + 12 * ui, y + 6 * ui, text, 11 * ui, (*INK, 1))
+        text = pen.fit(text, 11 * ui, room[2] - room[0] - 64 * ui)
+        wide = pen.wide(text, 11 * ui) + 28 * ui
+        x, y = room[0] + 18 * ui, room[3] - 40 * ui
+        pen.box(x, y, x + wide, y + 24 * ui, (*WHITE, 0.92), 12 * ui, (*(WARM if now['note'] else CYAN), 0.7), (*ICE, 0.92))
+        pen.text(x + 14 * ui, y + 8 * ui, text, 11 * ui, (*INK, 1))
 
 
 def _hover_tip(pen, scene, found, layout, pins, room, ui):
@@ -828,7 +1022,8 @@ def _hover_tip(pen, scene, found, layout, pins, room, ui):
     if kind == 'KIND':
         key = name.split()
         about = boards.BOARDS[key[1]] if len(key) > 1 else bench.KINDS[key[0]]
-        _tip(pen, x, y, [about.label, about.text], room, ui)
+        page = _page(name)
+        _tip(pen, x, y, [about.label, about.text, "Drag it onto the board. Right click to read about it"], room, ui, page if page in pinout.PINS else None)
     elif kind == 'PLAN':
         _tip(pen, x, y, [bench_plans.PLANS[name][0], bench_plans.PLANS[name][1]], room, ui)
     elif kind == 'END' and obj and pin_at(found, bench.legs(obj)[what][:2]):
@@ -874,7 +1069,7 @@ def _ghosts(eye, pen, scene, found):
         pen.circle(*eye.to(x, y), eye.z * 0.34, (*tone, 0.95), 12)
 
 
-PANEL = {'KIND', 'PLAN', 'GROUP', 'NOTHING', 'SETTINGS', 'TURN', 'DELETE', 'FIX', 'START', 'CHOOSE'}
+PANEL = {'KIND', 'PLAN', 'GROUP', 'NOTHING', 'SETTINGS', 'TURN', 'DELETE', 'FIX', 'START', 'CHOOSE', 'READ', 'VIEW'}
 
 
 def _held(scene, found, x, y):
@@ -899,12 +1094,12 @@ def fit(region, room, found, ui):
     """Show everything that is on the bench."""
     boxes = [_around(o.flow_bench) for o in found] or [(-1.2, -1.3, 63.2, 18.3)]
     x0, y0, x1, y1 = min(b[0] for b in boxes) - 2, min(b[1] for b in boxes) - 2, max(b[2] for b in boxes) + 2, max(b[3] for b in boxes) + 2
-    left = room[0] + (RAIL * ui if room[2] - room[0] > 420 * ui else 0)
-    wide, tall = max(room[2] - left, 50), max(room[3] - room[1] - 34 * ui, 50)
+    left = room[0] + _covered(room, ui)
+    wide, tall = max(room[2] - left, 50), max(room[3] - room[1] - 52 * ui, 50)
     z = min(wide / (x1 - x0), tall / (y1 - y0), 26 * ui)
     now['zoom'] = max(z / ui, 1.0)
     now['x'] = (x0 + x1) / 2 - ((left + room[2]) / 2 - region.width / 2) / z
-    now['y'] = (y0 + y1) / 2 - ((room[1] + room[3] - 34 * ui) / 2 - region.height / 2) / z
+    now['y'] = (y0 + y1) / 2 - ((room[1] + room[3] - 52 * ui) / 2 - region.height / 2) / z
 
 
 def show(context, area=None):
@@ -915,13 +1110,20 @@ def show(context, area=None):
         return False
     space = area.spaces.active
     if space.tree_type != EDITOR:
-        if space.tree_type == guide.EDITOR:
-            guide.leave(area)
-        guide._bars[area.as_pointer()] = space.show_region_ui, space.show_region_toolbar
-        space.tree_type = EDITOR
-        space.show_region_ui = space.show_region_toolbar = False
-        now['zoom'] = 0.0
+        guide.turn(area, EDITOR)
     return True
+
+
+def take(what):
+    """Hold a new part, ready to be placed. what: (kind, board)."""
+    now.update(tool=" ".join(what).strip(), turn=0, note="")
+    redraw()
+
+
+def read(context, obj):
+    """Open the page of something on the bench. The view here stays as it is."""
+    now.update(tool=None, mouse=None, pick=None)
+    return guide.show(context, guide_text.page_of(obj.flow_bench.kind, obj.flow_bench.board), context.area)
 
 
 # ---- changes
@@ -1089,6 +1291,9 @@ def look(context, region, x, y):
     hover.point(name, 'BENCH' if name else None)
     if now['pick'] != old:
         now['note'] = ""
+        if what and what[0] == 'KIND' and not bpy.app.timers.is_registered(_turning):
+            now['spun'] = time.perf_counter()
+            bpy.app.timers.register(_turning, first_interval=0.01)
     redraw()
 
 
@@ -1366,15 +1571,35 @@ class FLOW_OT_bench_press(bpy.types.Operator):
             return
         bpy.ops.flow_sim.bench_pin('INVOKE_DEFAULT', name=name, pin=pin.label)
 
+    def _middle(self, context):
+        return _covered(margins(context), self.ui) / 2
+
+    def _stay(self, context, was):
+        """Keep the bench in the middle of what the list leaves free."""
+        if now['zoom']:
+            now['x'] -= (self._middle(context) - was) / Eye(self.region, self.ui).z
+
     def _click(self, context, action, what):
         scene = context.scene
         if action == 'GROUP':
-            now['open'] = None if now['open'] == what else what
+            was = self._middle(context)
+            now['open'], now['scroll'] = None if now['open'] == what else what, 0.0
+            self._stay(context, was)
+        elif action == 'VIEW':
+            was, prefs = self._middle(context), _prefs()
+            if prefs:
+                prefs.parts_view = what
+            now['scroll'] = 0.0
+            self._stay(context, was)
+        elif action == 'READ':
+            read(context, scene.objects[what])
         elif action == 'KIND':
             now['tool'], now['turn'] = (None, 0) if now['tool'] == what else (what, 0)
         elif action == 'PLAN':
             plan(context, what)
+            now['pick'] = None
         elif action == 'START':
+            now['pick'] = None
             bench_plans.empty(scene, 0, 0)
             frame(context)
             now['zoom'] = 0.0
@@ -1414,7 +1639,11 @@ class FLOW_OT_bench_key(bpy.types.Operator):
         scene = context.scene
         picked = [o for o in bench.items(scene) if o.select_get()]
         under = scene.objects.get(now['pick'][1]) if now['pick'] and now['pick'][0] in {'PART', 'END'} else None
-        if do == 'ZOOM':
+        if do in {'ZOOM', 'PAN'} and event.type.startswith(('WHEEL', 'TRACKPADPAN')) and now['tray'][0] <= spot[0] < now['tray'][2]:
+            move = event.mouse_y - event.mouse_prev_y if do == 'PAN' else 70 * ui * (1 if event.type == 'WHEELDOWNMOUSE' else -1)
+            what = 'rail' if spot[0] < now['tray'][1] else 'scroll'
+            now[what] = min(max(now[what] + move, 0.0), now['rail_most' if what == 'rail' else 'most'])
+        elif do == 'ZOOM':
             at = eye.back(*spot)
             closer = event.type in {'WHEELUPMOUSE', 'NUMPAD_PLUS'}
             change = 1.15 if closer else 1 / 1.15
@@ -1449,9 +1678,14 @@ class FLOW_OT_bench_key(bpy.types.Operator):
             now['tool'] = None
             name = now['pick'][1] if now['pick'] and now['pick'][0] in {'PART', 'END', 'PIN', 'BOARD'} else None
             obj = scene.objects.get(name) if name else None
-            if obj:
+            if now['pick'] and now['pick'][0] == 'HOLE' and not now['pick'][1]:
+                now['tool'] = None
+                guide.show(context, 'BREADBOARD', context.area)
+            elif now['pick'] and now['pick'][0] == 'KIND':
+                guide.show(context, _page(now['pick'][1]), context.area)
+            elif obj:
                 select(context, obj)
-                bpy.ops.wm.call_panel(name="FLOW_PT_bench", keep_open=True)
+                read(context, obj)
         redraw()
         return {'FINISHED'}
 

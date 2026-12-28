@@ -6,23 +6,42 @@ import time
 import bpy
 import numpy as np
 
-from . import guide_text, model, models, nodes
-from .canvas import Canvas, margins
+from . import bench, boards, datasheets, guide_text, model, models, nodes, pinout
+from .canvas import Canvas, clipped, margins
 
 EDITOR = 'FlowGuideTree'
 WHITE, ICE = (1.0, 1.0, 1.0), (0.84, 0.925, 0.98)
 CYAN, INK, SOFT, WARM = (0.16, 0.68, 0.92), (0.1, 0.19, 0.3), (0.4, 0.5, 0.61), (1.0, 0.42, 0.18)
 CHAPTER = {role: chapter for chapter in guide_text.CHAPTERS for role in chapter[4]}
 ORDER = [role for chapter in guide_text.CHAPTERS for role in chapter[4]]
+RAIL = 196          # width of the list of chapters
 PICTURE = 384       # pixels of a model's picture
 
 # What is on the screen. hover and the like go from 0 to 1 and follow their goals over a few frames.
 now = {'page': None, 'chapter': 'ALL', 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0,
-       'clock': 0.0, 'tick': 0.0, 'added': None, 'home': 0.0}
+       'clock': 0.0, 'tick': 0.0, 'added': None, 'home': 0.0, 'from': None, 'rail': 0.0, 'rail_most': 0.0, 'side': 0.0}
 _ease = {}          # {what: how far it is lit up}
 _turn = {}          # {role: how far its model is turned}
 _canvas = {}        # {region pointer: Canvas with the places to click}
-names, field_names = {}, None       # filled by __init__
+names, field_names, roles = {}, None, ()       # filled by __init__
+
+
+def fill(rows, field):
+    """Take over the names of all parts."""
+    global field_names, roles
+    names.clear()
+    names.update({role: label for role, label, _text in rows})
+    for page in ORDER:
+        if page not in names:
+            kind, board = guide_text.bench_kind(page)
+            names[page] = boards.BOARDS[board].label if board else bench.KINDS[kind].label
+    field_names, roles = field, rows
+
+
+def _field(page, key):
+    if page in {r[0] for r in roles}:
+        return field_names(page, key)
+    return field_names(bench.KINDS[guide_text.bench_kind(page)[0]].role, key)
 
 
 def _mix(a, b, k):
@@ -58,7 +77,11 @@ def _tube(path, radius, paint, sides=10):
 def _body(role):
     """(vertices, faces, colors by name) of the model that stands for a part."""
     made = models.Model()
-    if role == 'CABLE':
+    if role.startswith('@'):        # as it looks on the breadboard
+        from . import bench_make
+        kind, _space, board = role[1:].partition(" ")
+        made = bench_make.usual(kind, board or 'UNO')
+    elif role == 'CABLE':
         turn = np.linspace(0, 5 * math.pi, 70)
         made._add(*_tube(np.c_[0.62 * np.cos(turn), 0.62 * np.sin(turn), 0.035 * turn - 0.27], 0.075, 'Cable'))
         for z, a in ((-0.27, 0.0), (0.035 * 5 * math.pi - 0.27, math.pi)):
@@ -73,6 +96,9 @@ def _body(role):
     elif role == 'MCU':
         from . import bench_make
         made = bench_make.sample('UNO')
+    elif role not in {r[0] for r in roles}:
+        from . import bench_make
+        made = bench_make.usual(*guide_text.bench_kind(role))
     else:
         key = models.usual(role)
         models.MODELS[key][0](made)
@@ -165,6 +191,26 @@ def _matrices(angle, grow):
     return view, turn
 
 
+def _color(role):
+    if role.startswith('@'):
+        kind, _space, board = role[1:].partition(" ")
+        role = guide_text.page_of(kind, board)
+    return CHAPTER[role][3]
+
+
+def _looks(page):
+    """What picture a page shows. For a reader who comes from the breadboard it is the part as it looks there."""
+    what = guide_text.bench_kind(page) if now['from'] == 'BENCH' else None
+    return "@" + " ".join(what).strip() if what else page
+
+
+def _again():
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == 'NODE_EDITOR':
+                area.tag_redraw()
+
+
 def _picture(role, angle, lit, sweep):
     """The model in a square of its own. It is only drawn again when something about it changed."""
     import gpu
@@ -173,6 +219,9 @@ def _picture(role, angle, lit, sweep):
     found = _pictures.get(role)
     if found and found[1] == state:
         return found[0].texture_color
+    if not found:       # what is drawn right after a new square is made gets lost, so the editor is drawn once more
+        if not bpy.app.timers.is_registered(_again):
+            bpy.app.timers.register(_again, first_interval=0.01)
     canvas = found[0] if found else gpu.types.GPUOffScreen(PICTURE, PICTURE)
     shader = _shader()
     if ('body', role) not in _shaders:
@@ -181,7 +230,7 @@ def _picture(role, angle, lit, sweep):
         _shaders['edges', role] = batch_for_shader(gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR'), 'LINES', {"pos": edges}) \
             if len(edges) else None
     view, turn = _matrices(angle, 0.86 + 0.1 * lit)
-    glow = CHAPTER[role][3]
+    glow = _color(role)
     with canvas.bind():
         gpu.state.active_framebuffer_get().clear(color=(0, 0, 0, 0), depth=1.0)
         gpu.state.depth_test_set('LESS_EQUAL')
@@ -212,14 +261,46 @@ def _picture(role, angle, lit, sweep):
     return canvas.texture_color
 
 
+def _stamper():
+    """Copies a picture as it is. The shader that Blender 4.5 has for this makes the colors pale."""
+    if bpy.app.version >= (5, 0, 0):
+        import gpu
+        return gpu.shader.from_builtin('IMAGE_COLOR')
+    if 'stamp' not in _shaders:
+        import gpu
+        info = gpu.types.GPUShaderCreateInfo()
+        info.push_constant('MAT4', "place")
+        info.push_constant('FLOAT', "fade")
+        info.sampler(0, 'FLOAT_2D', "image")
+        info.vertex_in(0, 'VEC2', "pos")
+        info.vertex_in(1, 'VEC2', "texCoord")
+        between = gpu.types.GPUStageInterfaceInfo("flow_stamp_between")
+        between.smooth('VEC2', "spot")
+        info.vertex_out(between)
+        info.fragment_out(0, 'VEC4', "result")
+        info.vertex_source("void main() { spot = texCoord; gl_Position = place * vec4(pos, 0.0, 1.0); }")
+        info.fragment_source("""void main() {
+            vec4 color = texture(image, spot);
+            color.rgb /= max(color.a, 0.001);
+            color.rgb = mix(color.rgb / 12.92, pow((color.rgb + 0.055) / 1.055, vec3(2.4)), step(0.04045, color.rgb));
+            result = vec4(color.rgb * color.a, color.a) * fade;
+        }""")
+        _shaders['stamp'] = gpu.shader.create_from_info(info)
+    return _shaders['stamp']
+
+
 def _stamp(texture, x, y, size, fade=1.0):
     import gpu
     from gpu_extras.batch import batch_for_shader
-    shader = gpu.shader.from_builtin('IMAGE_COLOR')
+    shader = _stamper()
     gpu.state.blend_set('ALPHA_PREMULT')
     shader.bind()
     shader.uniform_sampler("image", texture)
-    shader.uniform_float("color", (fade, fade, fade, fade))
+    if bpy.app.version >= (5, 0, 0):
+        shader.uniform_float("color", (fade, fade, fade, fade))
+    else:
+        shader.uniform_float("place", gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix())
+        shader.uniform_float("fade", fade)
     batch_for_shader(shader, 'TRI_FAN', {"pos": [(x, y), (x + size, y), (x + size, y + size), (x, y + size)],
                                          "texCoord": [(0, 0), (1, 0), (1, 1), (0, 1)]}).draw(shader)
     gpu.state.blend_set('NONE')
@@ -239,7 +320,9 @@ def shown():
         if now['chapter'] not in {'ALL', CHAPTER[role][0]}:
             continue
         page = guide_text.PAGES[role]
-        words = " ".join((names[role], page.line, page.what, page.niche, *page.uses, *page.caveats)).lower()
+        sheet = datasheets.SHEETS[role]
+        words = " ".join((names[role], page.line, page.what, page.niche, *page.uses, *page.caveats, sheet.part, *sheet.others,
+                          *(text for row in sheet.specs for text in row))).lower()
         if all(w in words for w in wanted.split()):
             out.append(role)
     return out
@@ -274,30 +357,50 @@ def _panel(x0, y0, x1, y1, cut):
     return [(x0, y0), (x1 - cut, y0), (x1, y0 + cut), (x1, y1), (x0 + cut, y1), (x0, y1 - cut)]
 
 
-def _rail(pen, x0, y0, x1, y1, ui):
-    """The list of chapters at the left."""
+def heading(pen, x0, x1, y0, y1, title, small, ui):
+    """The title of a list at the left. Returns where the list starts. A low editor gets a flatter one."""
+    flat = y1 - y0 < 300 * ui
+    y = y1 - (30 if flat else 38) * ui
+    pen.text(x0, y, title, 14 * ui, (*INK, 1), True, apart=1.5 * ui)
+    if not flat:
+        y -= 17 * ui
+        pen.text(x0, y, small, 9 * ui, (*CYAN, 1), apart=4 * ui)
+    pen.line([(x0, y - 12 * ui), (x1, y - 12 * ui)], (*CYAN, 0.6))
+    return y - 23 * ui
+
+
+def _rail(pen, items, x0, y0, x1, y1, ui):
+    """The list of chapters at the left. Returns the box that its rows stay in."""
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.75), low=(1, 1, 1, 0.35))
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
-    left, y = x0 + 16 * ui, y1 - 30 * ui
-    pen.text(left, y, "PARTS GUIDE", 14 * ui, (*INK, 1), True, apart=1.6 * ui)
-    pen.text(left, y - 15 * ui, "部品図鑑", 9 * ui, (*CYAN, 1), apart=4 * ui)
-    pen.line([(left, y - 24 * ui), (x1 - 14 * ui, y - 24 * ui)], (*CYAN, 0.6))
+    top = heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "PARTS GUIDE", "部品図鑑", ui)
     rows = [('ALL', "All Parts", "全部", CYAN, ORDER), *guide_text.CHAPTERS]
-    tall = min((y - 32 * ui - y0) / len(rows), 34 * ui)
-    top = y - 30 * ui
-    for k, (key, title, small, color, roles) in enumerate(rows):
-        high = top - k * tall
-        low, chosen, lit = high - tall + 3 * ui, now['chapter'] == key, _lit(('CHAPTER', key))
+    low_end = y0 + 14 * ui
+    tall = min(max((top - low_end) / len(rows), 30 * ui), 40 * ui)
+    now['rail_most'] = max(tall * len(rows) - (top - low_end), 0.0)
+    now['rail'] = min(max(now['rail'], 0.0), now['rail_most'])
+    now['side'] = x1
+    a, c = x0 + 14 * ui, x1 - 14 * ui
+    for k, (key, title, _small, color, parts) in enumerate(rows):
+        high = top - k * tall + now['rail']
+        low, chosen, lit = high - tall + 5 * ui, now['chapter'] == key, _lit(('CHAPTER', key))
         k = max(lit * 0.6, 1.0 if chosen else 0.0)
         if k > 0.01:
-            pen.fan([(x0 + 8 * ui, low), (x1 - 12 * ui, low), (x1 - 4 * ui, (low + high) / 2), (x1 - 12 * ui, high),
-                     (x0 + 8 * ui, high)], (*color, 0.26 * k), low=(*color, 0.1 * k))
-        pen.box(x0 + 8 * ui, low, x0 + (11 + 2 * k) * ui, high, (*color, 0.55 + 0.45 * k))
+            items.fan([(a, low), (c - 8 * ui, low), (c, (low + high) / 2), (c - 8 * ui, high), (a, high)],
+                      (*color, 0.26 * k), low=(*color, 0.1 * k))
+        items.box(a, low, a + (3 + 2 * k) * ui, high, (*color, 0.55 + 0.45 * k))
         middle = (low + high) / 2 - 4 * ui
-        pen.text(x0 + (20 + 4 * lit) * ui, middle, title, 11.5 * ui, (*_mix(SOFT, INK, 0.45 + 0.55 * k), 1), chosen)
-        count = f"{len(roles):02d}"
-        pen.text(x1 - 20 * ui - pen.wide(count, 9 * ui), middle + 0.5 * ui, count, 9 * ui, (*color, 1))
-        pen.spot(x0, low, x1, high, 'CHAPTER', key)
+        items.text(a + (14 + 4 * lit) * ui, middle, title, 11.5 * ui, (*_mix(SOFT, INK, 0.45 + 0.55 * k), 1), chosen)
+        count = f"{len(parts):02d}"
+        items.text(c - 14 * ui - items.wide(count, 9 * ui), middle + 0.5 * ui, count, 9 * ui, (*color, 1))
+        items.spot(a, low, c, high, 'CHAPTER', key)
+    box = x0, y0, x1, top + 2 * ui
+    items.cut(box)
+    if now['rail_most'] > 1:
+        size = (top - low_end) ** 2 / (tall * len(rows))
+        high = top - (top - low_end - size) * now['rail'] / now['rail_most']
+        pen.box(x1 - 7 * ui, high - size, x1 - 4 * ui, high, (*CYAN, 0.6), 1.5 * ui)
+    return box
 
 
 def _card(under, over, role, x, y, wide, tall, ui, fade):
@@ -313,20 +416,20 @@ def _card(under, over, role, x, y, wide, tall, ui, fade):
     under.fan(ring, (1, 1, 1, 0.94), low=(*_mix(ICE, color, 0.10 + 0.25 * lit), 0.94))
     under.line(ring, (*_mix(_mix(ICE, CYAN, 0.45), color, lit), 0.9), True)
     under.fan([(x1 - 40 * ui, y1), (x1, y1), (x1, y1 - 3 * ui), (x1 - 43 * ui, y1 - 3 * ui)], (*color, 0.9))
-    size = tall - 52 * ui
-    cx, cy = (x0 + x1) / 2, y0 + 44 * ui + (y1 - y0 - 44 * ui) / 2 - 2 * ui
+    size = tall - 64 * ui
+    cx, cy = (x0 + x1) / 2, y0 + 50 * ui + (y1 - y0 - 50 * ui) / 2 - 2 * ui
     for r, thin in ((0.5, 0.5), (0.41, 0.25)):
         under.line([(cx + size * r * (1 + 0.12 * lit) * math.cos(a) * 1.25, cy - size * 0.33 + size * r * 0.3 * math.sin(a))
                     for a in np.linspace(0, 2 * math.pi, 36)], (*color, thin * (0.35 + 0.65 * lit)))
     if lit > 0.02:
         _brackets(over, x0, y0, x1, y1, 5 * ui * lit, 12 * ui, (*color, lit))
-    over.shape(guide_text.SYMBOLS[role], x0 + 14 * ui, y1 - 32 * ui, 19 * ui, (*_mix(INK, color, 0.25 + 0.5 * lit), 0.95))
-    title = over.fit(names[role], 13 * ui, wide - 40 * ui, 0, True)
-    over.text(x0 + 12 * ui, y0 + 25 * ui, title, 13 * ui, (*INK, 1), True)
-    line = over.fit(page.line, 9.5 * ui, x1 - x0 - 24 * ui)
-    over.text(x0 + 12 * ui, y0 + 10 * ui, line, 9.5 * ui, (*SOFT, 1))
+    over.shape(guide_text.SYMBOLS[role], x0 + 16 * ui, y1 - 36 * ui, 19 * ui, (*_mix(INK, color, 0.25 + 0.5 * lit), 0.95))
+    title = over.fit(names[role], 13 * ui, wide - 56 * ui, 0, True)
+    over.text(x0 + 16 * ui, y0 + 32 * ui, title, 13 * ui, (*INK, 1), True)
+    line = over.fit(page.line, 9.5 * ui, x1 - x0 - 36 * ui)
+    over.text(x0 + 16 * ui, y0 + 15 * ui, line, 9.5 * ui, (*SOFT, 1))
     number = f"{ORDER.index(role) + 1:02d}"
-    over.text(x1 - 14 * ui - over.wide(number, 9 * ui), y0 + 26 * ui, number, 9 * ui, (*color, 1))
+    over.text(x1 - 16 * ui - over.wide(number, 9 * ui), y0 + 33 * ui, number, 9 * ui, (*color, 1))
     over.spot(x, y, x + wide, y + tall, 'PART', role)
     under.fade = over.fade = 1.0
     grow = size * (1.02 + 0.2 * lit)
@@ -338,26 +441,26 @@ def _home(under, over, room, ui):
     roles, plain = shown(), ui
     for more in (1.9, 1.7, 1.5, 1.35, 1.2, 1.1, 1.0):       # as large as fits without scrolling
         ui = plain * more
-        gap = 14 * ui
-        inner = x1 - x0 - 2 * gap - 8 * ui
-        count = max(int((inner + gap) / (190 * ui)), 1)
-        wide, tall = (inner - gap * (count - 1)) / count, 158 * ui
+        gap, edge = 20 * ui, 28 * ui
+        inner = x1 - x0 - 2 * edge
+        count = max(int((inner + gap) / (196 * ui)), 1)
+        wide, tall = (inner - gap * (count - 1)) / count, 168 * ui
         rows = math.ceil(len(roles) / count)
-        if rows * (tall + gap) + gap <= y1 - y0:
+        if rows * (tall + gap) - gap + 2 * edge <= y1 - y0:
             break
     wide = min(wide, 250 * ui)
-    now['most'] = max(rows * (tall + gap) + gap - (y1 - y0), 0.0)
+    now['most'] = max(rows * (tall + gap) - gap + 2 * edge - (y1 - y0), 0.0)
     pictures = []
     for k, role in enumerate(roles):
-        x = x0 + gap + (k % count) * (wide + gap)
-        y = y1 - gap - tall - (k // count) * (tall + gap) + now['scroll']
+        x = x0 + edge + (k % count) * (wide + gap)
+        y = y1 - edge - tall - (k // count) * (tall + gap) + now['scroll']
         if y > y1 or y + tall < y0:
             continue
         come = _smooth((now['clock'] - now['home'] - 0.025 * k) / 0.35)
         spot = _card(under, over, role, x, y - (1 - come) * 18 * ui, wide, tall, ui, come)
         pictures.append((role, *spot, come))
     if not roles:
-        over.text(x0 + gap * 2, (y0 + y1) / 2, "Nothing found. Try another word", 13 * ui, (*SOFT, 1))
+        over.text(x0 + gap * 2, (y0 + y1) / 2, "Nothing found. Try another word", 13 * plain, (*SOFT, 1))
     _bar(over, x1, y0, y1, plain)
     return pictures
 
@@ -367,7 +470,7 @@ def _bar(pen, x1, y0, y1, ui):
         tall = y1 - y0
         size = tall * tall / (tall + now['most'])
         high = y1 - (tall - size) * now['scroll'] / now['most']
-        pen.box(x1 - 6 * ui, high - size, x1 - 3 * ui, high, (*CYAN, 0.7), 1.5 * ui)
+        pen.box(x1 - 9 * ui, high - size, x1 - 6 * ui, high, (*CYAN, 0.7), 1.5 * ui)
 
 
 def _button(pen, x, y, text, icon, action, what, ui, color=CYAN, strong=False):
@@ -387,18 +490,36 @@ def _button(pen, x, y, text, icon, action, what, ui, color=CYAN, strong=False):
     return x + wide
 
 
-def _detail(under, over, role, room, ui):
-    """The page of one part."""
+def _actions(role):
+    """The buttons of a page: [(text, icon, action, what)], the most important one last."""
+    kind, added = guide_text.bench_kind(role), now['added'] == role
+    out = [("All Parts", 'BACK', 'HOME', "")]
+    if now['from'] == 'BENCH':
+        out[0] = ("All Parts", 'BOOK', 'HOME', "")
+        out.append(("Back to the Breadboard", 'BACK', 'RETURN', ""))
+    elif role in {r[0] for r in roles} and role != 'MCU':
+        out.append(("Added" if added else "Add to Scene", 'CHECK' if added else 'PLUS', 'ADD', role))
+    if role == 'MCU' and now['from'] != 'BENCH':
+        out.append(("Open the Breadboard", 'NEXT', 'RETURN', ""))
+    elif kind:
+        out.append(("Put on the Breadboard", 'PLUS', 'PUT', role))
+    return out
+
+
+def _detail(under, over, body, front, role, room, ui):
+    """The page of one part. body and front scroll. Returns the pictures, and the box that those two stay in."""
     x0, y0, x1, y1 = room
-    ui *= min(max(min((y1 - y0) / (430 * ui), (x1 - x0) / (1250 * ui)), 1.0), 1.7)     # larger where there is room
+    ui *= min(max(min((y1 - y0) / (460 * ui), (x1 - x0) / (1300 * ui)), 1.0), 1.7)     # larger where there is room
     page, (_key, chapter, small, color, _roles) = guide_text.PAGES[role], CHAPTER[role]
     age, wide, tall = now['clock'] - now['opened'], x1 - x0, y1 - y0
-    stage = min(max(wide * 0.27, 200 * ui), 380 * ui) if wide > 560 * ui else 0
+    edge = 28 * ui          # free on all sides
+    stage = min(max(wide * 0.27, 210 * ui), 380 * ui) if wide > 600 * ui else 0
     come = _smooth(age / 0.45)
     pictures = []
     if stage:
-        cx, cy = x0 + stage / 2 + 6 * ui, y0 + tall * 0.54
-        size = min(stage * 0.98, tall * 0.78)
+        floor, roof = y0 + edge + 44 * ui, y1 - edge       # the symbol lies below the rings
+        size = min(stage - 1.6 * edge, roof - floor) / 1.24
+        cx, cy = x0 + stage / 2 + 4 * ui, (floor + roof) / 2
         beat = now['clock']
         for r, start, long, speed, strong in ((0.55, 0, 100, 25, 0.9), (0.55, 180, 100, 25, 0.9), (0.6, 40, 60, -18, 0.6),
                                               (0.6, 220, 60, -18, 0.6), (0.49, 0, 360, 0, 0.3)):
@@ -412,62 +533,46 @@ def _detail(under, over, role, room, ui):
         for k in range(10, 0, -1):
             under.circle(cx, cy, size * 0.047 * k * come, (*_mix(WHITE, color, 0.3), 0.07), 36)
         lit = _lit(('MODEL', role))
-        grow = size * (0.55 + 0.35 * come + 0.13 * lit)
+        grow = size * (0.5 + 0.35 * come + 0.13 * lit)
         pictures.append((role, cx - grow / 2, cy - grow / 2, grow, come))
         over.spot(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, 'MODEL', role)
-        low = y0 + 12 * ui
-        over.shape(guide_text.SYMBOLS[role], x0 + 16 * ui, low, 30 * ui, (*INK, come))
-        over.text(x0 + 54 * ui, low + 17 * ui, "SYMBOL", 8 * ui, (*color, come), True, apart=1.2 * ui)
-        over.text(x0 + 54 * ui, low + 4 * ui, "In circuit drawings" if CHAPTER[role][0] != 'FLUID' else "In pipe drawings",
+        low = y0 + edge - 4 * ui
+        over.shape(guide_text.SYMBOLS[role], x0 + edge, low, 30 * ui, (*INK, come))
+        over.text(x0 + edge + 42 * ui, low + 18 * ui, "SYMBOL", 8 * ui, (*color, come), True, apart=1.2 * ui)
+        over.text(x0 + edge + 42 * ui, low + 4 * ui, "In pipe drawings" if CHAPTER[role][0] == 'FLUID' else "In circuit drawings" if role != 'BREADBOARD' else "Not part of circuit drawings",
                   9.5 * ui, (*SOFT, come))
-    left = x0 + stage + 22 * ui
-    # Title
-    slide = (1 - _smooth(age / 0.3)) * 30 * ui
-    over.fade = _smooth(age / 0.3)
-    top = y1 - 34 * ui
-    end = over.text(left + slide, top, names[role], 22 * ui, (*INK, 1), True)
-    over.text(end + 12 * ui, top + 1 * ui, f"{chapter.upper()}  {small}", 9 * ui, (*color, 1), True, apart=1 * ui)
-    over.text(left + slide, top - 18 * ui, over.fit(page.line, 12.5 * ui, x1 - left - 20 * ui), 12.5 * ui, (*SOFT, 1))
-    over.fade = 1.0
-    under.line([(left, top - 27 * ui), (left + (x1 - left - 18 * ui) * come, top - 27 * ui)], (*color, 0.8))
-    under.fan([(left, top - 28 * ui), (left + 60 * ui * come, top - 28 * ui), (left + 56 * ui * come, top - 31 * ui),
-               (left, top - 31 * ui)], (*color, 1))
+    left, right = x0 + (stage + 12 * ui if stage else edge), x1 - edge
     # Buttons sit at the right of the title, or below it where there is no room
-    texts = (("Back", 'BACK', 'HOME', ""), ("Open the Breadboard" if role == 'MCU' else "Add to Scene" if now['added'] != role else "Added",
-                                          'PLUS' if now['added'] != role else 'CHECK', 'ADD', role))
-    total = sum(over.wide(t[0], 11.5 * ui, 0, True) + 48 * ui for t in texts)
-    x, y = x1 - total - 10 * ui, y1 - 34 * ui
-    if x < end + 120 * ui:
-        x, y = left, top - 62 * ui
-        top -= 32 * ui
+    slide = (1 - _smooth(age / 0.3)) * 30 * ui
+    top = y1 - edge - 18 * ui
+    texts = _actions(role)
+    total = sum(over.wide(t[0], 11.5 * ui, 0, True) + 50 * ui for t in texts) - 10 * ui
+    name = over.fit(names[role], 22 * ui, right - left, 0, True)
+    ends = left + over.wide(name, 22 * ui, 0, True)
+    x, y, line = right - total, top - 2 * ui, right - left
+    small_too = ends + over.wide(f"{chapter.upper()}  {small}", 9 * ui) + 50 * ui
+    title, free = top, x
+    if x < ends + 24 * ui:
+        x, y, free = left, top - 62 * ui, right
+        top -= 38 * ui
+    over.fade = _smooth(age / 0.3)
+    end = over.text(left + slide, title, name, 22 * ui, (*INK, 1), True)
+    if small_too < free:
+        over.text(end + 14 * ui, title + 1 * ui, f"{chapter.upper()}  {small}", 9 * ui, (*color, 1), True, apart=1 * ui)
+    over.text(left + slide, title - 20 * ui, over.fit(page.line, 12.5 * ui, line), 12.5 * ui, (*SOFT, 1))
+    over.fade = 1.0
+    under.line([(left, top - 32 * ui), (left + (right - left) * come, top - 32 * ui)], (*color, 0.8))
+    under.fan([(left, top - 33 * ui), (left + 60 * ui * come, top - 33 * ui), (left + 56 * ui * come, top - 36 * ui),
+               (left, top - 36 * ui)], (*color, 1))
     for text, icon, action, what in texts:
-        x = _button(over, x, y, text, icon, action, what, ui, color, action == 'ADD') + 8 * ui
-    # Sections
-    sections = [("What it does", "機能", 'STATE', color, [page.what], False),
-                ("Use it for", "用途", 'TARGET', color, page.uses, True),
-                ("Where it fits best", "特徴", 'BOOK', color, [page.niche], False),
-                ("Watch out for", "注意", 'WARNING', WARM, page.caveats, True),
-                ("Settings that matter", "設定", 'TUNE', color,
-                 [(field_names(role, key), text) for key, text in page.settings.items()], True)]
-    low, high = y0 + 8 * ui, top - 42 * ui
-    count = max(min(int((x1 - left) / (250 * ui)), 3), 1)
-    gap = 14 * ui
-    room_wide = (x1 - left - 14 * ui - gap * (count - 1)) / count
-    size, step = 11 * ui, 15 * ui
-    blocks = []
-    for title, jp, icon, tone, texts, dots in sections:
-        if not texts:
-            continue
-        lines = []
-        for text in texts:
-            head, text = text if isinstance(text, tuple) else (None, text)
-            for k, line in enumerate(over.wrap(f"{head}: {text}" if head else text, size, room_wide - (34 if dots else 24) * ui)):
-                lines.append((line, k == 0, len(head) + 1 if head and k == 0 else 0))
-        blocks.append((title, jp, icon, tone, lines, dots, 32 * ui + step * len(lines) + 8 * ui))
-    chips = [(names[r], r) for r in page.related]
-    blocks.append(("Goes well with", "関連", 'LINKS', color, chips, None, 32 * ui + 28 * ui * len(chips) + 9 * ui))
+        x = _button(over, x, y, text, icon, action, what, ui, color, (action, what) == texts[-1][2:]) + 10 * ui
+    low, high = y0, top - 48 * ui
+    count = max(min(int((right - left) / (260 * ui)), 3), 1)
+    gap = 18 * ui
+    room_wide = (right - left - gap * (count - 1)) / count
+    blocks = _blocks(front, body, role, page, color, room_wide, ui)
     # Every split of the blocks into columns, for the one whose longest column is shortest
-    talls, best = [b[6] for b in blocks], None
+    talls, best = [b[4] for b in blocks], None
     cuts = [()] if count == 1 else [(a,) for a in range(1, len(blocks))] if count == 2 else \
         [(a, b) for a in range(1, len(blocks) - 1) for b in range(a + 1, len(blocks))]
     for cut in cuts:
@@ -475,51 +580,105 @@ def _detail(under, over, role, room, ui):
         most = max(sum(talls[a:b]) + gap * (b - a - 1) for a, b in zip(marks, marks[1:]))
         if best is None or most < best[0] - 1:
             best = most, marks
-    now['most'] = max(best[0] - (high - low), 0.0)
+    now['most'] = max(best[0] + edge - (high - low), 0.0)
     order = 0
     for c, (a, b) in enumerate(zip(best[1], best[1][1:])):
         x, y = left + c * (room_wide + gap), high + now['scroll']
-        for title, jp, icon, tone, lines, dots, block in blocks[a:b]:
+        for title, jp, icon, tone, block, fill in blocks[a:b]:
             order += 1
-            k = _smooth((age - 0.06 * order) / 0.35)
-            under.fade = over.fade = k
+            k = _smooth((age - 0.05 * order) / 0.35)
             sx, y_low = x + (1 - k) * 24 * ui, y - block
-            if y_low < high + 2 * ui and y > y0:
-                # Text that scrolled up under the title is left out
-                edge = min(y, high + 8 * ui)
-                ring = _panel(sx, y_low, sx + room_wide, edge, min(10 * ui, max((edge - y_low) / 2, 0)))
-                under.fan(ring, (1, 1, 1, 0.85), low=(*_mix(ICE, tone, 0.1), 0.75))
-                under.line(ring, (*_mix(_mix(ICE, CYAN, 0.4), tone, 0.35), 0.8), True)
-                at = y - 20 * ui
-                if at < high:
-                    over.icon(icon, sx + 12 * ui, at - 1 * ui, 11 * ui, (*tone, 1))
-                    stop = over.text(sx + 30 * ui, at, title, 11.5 * ui, (*INK, 1), True)
-                    over.text(stop + 8 * ui, at + 0.5 * ui, jp, 8.5 * ui, (*tone, 0.9), apart=2 * ui)
-                if dots is None:
-                    at -= 5 * ui
-                    for text, other in lines:
-                        at -= 28 * ui
-                        if at < high - 12 * ui:
-                            _chip(over, sx + 10 * ui, at, room_wide - 20 * ui, text, other, ui)
-                else:
-                    at -= 4 * ui
-                    for line, first, bold in lines:
-                        at -= step
-                        if at > high or at < y0 - step:
-                            continue
-                        tx = sx + 12 * ui
-                        if dots:
-                            if first:
-                                over.fan([(tx, at + 1 * ui), (tx + 5 * ui, at + 4 * ui), (tx, at + 7 * ui)], (*tone, 1))
-                            tx += 11 * ui
-                        if bold:
-                            tx = over.text(tx, at, line[:bold], size, (*INK, 1), True)
-                            line = line[bold:]
-                        over.text(tx, at, line, size, (*_mix(INK, SOFT, 0.35), 1))
+            if y_low < high + 8 * ui and y > y0:
+                body.fade = front.fade = k
+                ring = _panel(sx, y_low, sx + room_wide, y, 12 * ui)
+                body.fan(ring, (1, 1, 1, 0.88), low=(*_mix(ICE, tone, 0.1), 0.8))
+                body.line(ring, (*_mix(_mix(ICE, CYAN, 0.4), tone, 0.35), 0.8), True)
+                at = y - 25 * ui
+                front.icon(icon, sx + 16 * ui, at - 1 * ui, 11 * ui, (*tone, 1))
+                stop = front.text(sx + 35 * ui, at, title, 11.5 * ui, (*INK, 1), True)
+                front.text(stop + 9 * ui, at + 0.5 * ui, jp, 8.5 * ui, (*tone, 0.9), apart=2 * ui)
+                fill(sx + 16 * ui, at - 10 * ui, sx + room_wide - 16 * ui)
             y = y_low - gap
-    under.fade = over.fade = 1.0
-    _bar(over, x1, low, high, ui)
-    return pictures
+    body.fade = front.fade = 1.0
+    box = left - 10 * ui, low, x1, high + 6 * ui
+    front.cut(box)
+    _bar(over, x1, low + 10 * ui, high, ui)
+    return pictures, box
+
+
+def _blocks(front, body, role, page, color, wide, ui):
+    """The panels of a page: [(title, small title, icon, color, height, what fills it from x, y to a right edge)]."""
+    size, step, inner = 11 * ui, 16 * ui, wide - 32 * ui
+    head, foot = 35 * ui, 14 * ui
+    ink = (*_mix(INK, SOFT, 0.35), 1)
+    sheet, out = datasheets.SHEETS[role], []
+
+    def text(title, jp, icon, tone, texts, dots):
+        lines = []
+        for one in texts:
+            name, one = one if isinstance(one, tuple) else (None, one)
+            for k, line in enumerate(front.wrap(f"{name}: {one}" if name else one, size, inner - (12 * ui if dots else 0))):
+                lines.append((line, k == 0, len(name) + 1 if name and k == 0 else 0))
+
+        def fill(x, y, _right):
+            for line, first, bold in lines:
+                y -= step
+                tx = x
+                if dots:
+                    if first:
+                        front.fan([(tx, y + 1 * ui), (tx + 5 * ui, y + 4 * ui), (tx, y + 7 * ui)], (*tone, 1))
+                    tx += 12 * ui
+                if bold:
+                    tx = front.text(tx, y, line[:bold], size, (*INK, 1), True)
+                    line = line[bold:]
+                front.text(tx, y, line, size, ink)
+        if lines:
+            out.append((title, jp, icon, tone, head + step * len(lines) + foot, fill))
+
+    text("What it does", "機能", 'STATE', color, [page.what], False)
+    for key in pinout.rows(role):
+        high = pinout.tall(front, key, inner, ui)
+        out.append(("Pinout" if key == role else f"Pinout: {names[key]}", "端子", 'LINKS', color, head + high + foot,
+                    lambda x, y, right, key=key: pinout.draw(front, key, x, y - 2 * ui, right, ui)))
+    rows = [(name, front.wrap(value, size, inner * 0.6 - 4 * ui)) for name, value in sheet.specs]
+    part = front.wrap(sheet.part, size, inner)
+    note = front.wrap(f"Numbers from {sheet.maker}" if sheet.maker else "", 9 * ui, inner)
+    names_wide = inner * 0.4 - 6 * ui
+    rows = [(front.wrap(name, size, names_wide), value) for name, value in rows]
+
+    def specs(x, y, right):
+        for line in part:
+            y -= step
+            front.text(x, y, line, size, (*color, 1) if sum(color) < 1.6 else (*_mix(color, INK, 0.35), 1), True)
+        y -= 7 * ui
+        for k, (name, value) in enumerate(rows):
+            deep = max(len(name), len(value)) * step + 5 * ui
+            if k % 2 == 0:
+                body.box(x - 7 * ui, y - deep, right + 7 * ui, y, (*color, 0.09), 3 * ui)
+            for n, line in enumerate(name):
+                front.text(x, y - (n + 1) * step + 2 * ui, line, size, (*SOFT, 1))
+            for n, line in enumerate(value):
+                front.text(x + inner * 0.4, y - (n + 1) * step + 2 * ui, line, size, (*INK, 1))
+            y -= deep
+        y -= 3 * ui
+        for line in note:
+            y -= 13 * ui
+            front.text(x, y, line, 9 * ui, (*SOFT, 1))
+    out.append(("Specs", "仕様", 'TUNE', color, head + step * len(part) + 10 * ui + sum(max(len(n), len(v)) * step + 5 * ui for n, v in rows)
+                + 13 * ui * len(note) + foot, specs))
+    text("Part numbers", "型番", 'TARGET', color, sheet.others, True)
+    text("In this simulation", "計算", 'STATE', color, sheet.here, True)
+    text("Use it for", "用途", 'TARGET', color, page.uses, True)
+    text("Where it fits best", "特徴", 'BOOK', color, [page.niche], False)
+    text("Watch out for", "注意", 'WARNING', WARM, page.caveats, True)
+    text("Settings that matter", "設定", 'TUNE', color, [(_field(role, key), one) for key, one in page.settings.items()], True)
+
+    def chips(x, y, right):
+        for other in page.related:
+            y -= 31 * ui
+            _chip(front, x, y, right - x, names[other], other, ui)
+    out.append(("Goes well with", "関連", 'LINKS', color, head + 31 * ui * len(page.related) + foot, chips))
+    return out
 
 
 def _chip(pen, x, y, wide, text, role, ui):
@@ -542,15 +701,20 @@ def draw():
         bpy.app.timers.register(_animate, first_interval=0.02)
     ui, region = context.preferences.system.ui_scale, context.region
     x0, y0, x1, y1 = margins(context)
-    back, under, over = Canvas(ui), Canvas(ui), Canvas(ui)
+    back, under, over, items, body, front = (Canvas(ui) for _ in range(6))
     backdrop(back, 0, 0, region.width, region.height)
-    rail = 172 * ui if x1 - x0 > 420 * ui else 0
+    rail, side, box = RAIL * ui if x1 - x0 > 440 * ui else 0, None, None
+    now['side'] = 0.0
     if rail:
-        _rail(over, x0, y0, x0 + rail, y1, ui)
+        side = _rail(over, items, x0, y0, x0 + rail, y1, ui)
     room = x0 + rail, y0, x1, y1
-    pictures = _detail(under, over, now['page'], room, ui) if now['page'] else _home(under, over, room, ui)
+    if now['page']:
+        pictures, box = _detail(under, over, body, front, now['page'], room, ui)
+    else:
+        pictures = _home(under, over, room, ui)
     back.draw(1.0)
     under.draw(1.2)
+    body.draw(1.2, clip=box)
     for role, x, y, size, fade in pictures:
         lit = _lit(('PART', role)) if not now['page'] else 0.35 + 0.65 * _lit(('MODEL', role))
         sweep = 2.0
@@ -559,8 +723,11 @@ def draw():
             sweep = 1.3 - since * 1.8
         elif lit > 0.01:
             sweep = 1.3 - 2.8 * lit if now['pick'] == ('PART', role) else 2.0
-        _stamp(_picture(role, _turn.get(role, 0.0) + START, lit, max(sweep, -2.0)), x, y, size, fade)
+        _stamp(_picture(_looks(role) if now['page'] else role, _turn.get(role, 0.0) + START, lit, max(sweep, -2.0)), x, y, size, fade)
+    front.draw(1.4, clip=box)
     over.draw(1.4)
+    items.draw(1.4, clip=side)
+    over.spots = front.spots + over.spots + items.spots
     _canvas[region.as_pointer()] = over
 
 
@@ -652,24 +819,32 @@ def show(context, role=None, area=None):
             area = next((a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type.startswith('Flow') and a.spaces.active.tree_type != 'FlowScopeTree'), None)
     if area is None:
         return False
-    space = area.spaces.active
-    if space.tree_type not in {nodes.TREE, EDITOR}:       # the breadboard, which put the bars away already
-        leave(area)
-    if space.tree_type != EDITOR:
-        _bars[area.as_pointer()] = space.show_region_ui, space.show_region_toolbar
-        space.tree_type = EDITOR
-        space.show_region_ui = space.show_region_toolbar = False
+    if area.spaces.active.tree_type != EDITOR:
+        from . import bench_view
+        now['from'] = 'BENCH' if area.spaces.active.tree_type == bench_view.EDITOR else None
+        turn(area, EDITOR)
     turn_to(role)
     return True
 
 
-_bars = {}      # {area: whether its sidebar and toolbar were open before the guide}
+_bars = {}      # {area: whether its sidebar and toolbar were open in the network}
+
+
+def turn(area, editor):
+    """Change what a node editor shows. The guide and the breadboard need no sidebar and no toolbar."""
+    from . import bench_view
+    space, key, own = area.spaces.active, area.as_pointer(), {EDITOR, bench_view.EDITOR}
+    if space.tree_type not in own:
+        _bars[key] = space.show_region_ui, space.show_region_toolbar
+    space.tree_type = editor
+    want = (False, False) if editor in own else _bars.pop(key, (True, False))
+    for name, value in zip(("show_region_ui", "show_region_toolbar"), want):
+        if getattr(space, name) != value:       # setting the same again can open a bar that is about to close
+            setattr(space, name, value)
 
 
 def leave(area):
-    space = area.spaces.active
-    space.tree_type = nodes.TREE
-    space.show_region_ui, space.show_region_toolbar = _bars.pop(area.as_pointer(), (True, False))
+    turn(area, nodes.TREE)
 
 
 class FlowGuideTree(bpy.types.NodeTree):
@@ -763,14 +938,22 @@ class FLOW_OT_guide_watch(bpy.types.Operator):
         kind = event.type
         if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN'}:
             move = 90 * context.preferences.system.ui_scale * (1 if kind == 'WHEELDOWNMOUSE' else -1)
-            now['goal'] += event.mouse_y - event.mouse_prev_y if kind == 'TRACKPADPAN' else move
+            move = event.mouse_y - event.mouse_prev_y if kind == 'TRACKPADPAN' else move
+            if now['rail_most'] and spot[0] < now['side']:
+                now['rail'] = min(max(now['rail'] + move, 0.0), now['rail_most'])
+                self.area.tag_redraw()
+            else:
+                now['goal'] += move
             return {'RUNNING_MODAL'}
         if kind == 'LEFTMOUSE':
             if event.value == 'PRESS' and pick:
                 self._click(context, *pick)
             return {'RUNNING_MODAL'}
         if kind in {'ESC', 'BACK_SPACE', 'BUTTON4MOUSE'} and event.value == 'PRESS' and now['page']:
-            turn_to(None)
+            if now['from'] == 'BENCH':
+                self._click(context, 'RETURN', "")
+            else:
+                turn_to(None)
             return {'RUNNING_MODAL'}
         if kind in {'LEFT_ARROW', 'RIGHT_ARROW'} and event.value == 'PRESS' and now['page']:
             turn_to(ORDER[(ORDER.index(now['page']) + (1 if kind == 'RIGHT_ARROW' else -1)) % len(ORDER)])
@@ -787,14 +970,16 @@ class FLOW_OT_guide_watch(bpy.types.Operator):
             turn_to(None)
         elif action == 'ADD':
             add(context, what)
+        elif action in {'RETURN', 'PUT'}:
+            from . import bench_view
+            bench_view.show(context, self.area)
+            if action == 'PUT':
+                bench_view.take(guide_text.bench_kind(what))
 
 
 def add(context, role):
     """Put a part into the scene from the guide."""
     if context.mode != 'OBJECT':
-        return
-    if role == 'MCU':       # it only works on the breadboard
-        bpy.ops.flow_sim.bench()
         return
     bpy.ops.flow_sim.add_model('INVOKE_DEFAULT', model=role if role in model.TUBES else models.usual(role))
     nodes.schedule(survey=True)
@@ -808,10 +993,13 @@ def draw_tabs(self, context):
     kind = context.space_data.tree_type
     if kind not in {nodes.TREE, EDITOR, bench_view.EDITOR}:
         return
-    row = self.layout.row(align=True)
+    self.layout.separator(factor=0.6)
+    row = self.layout.row(align=False)
+    row.scale_x = 1.12
     row.operator("flow_sim.network", icon='NODETREE', depress=kind == nodes.TREE)
     row.operator("flow_sim.bench", icon='MESH_GRID', depress=kind == bench_view.EDITOR)
     row.operator("flow_sim.guide", icon='HELP', depress=kind == EDITOR)
+    self.layout.separator(factor=1.2)
     if kind == bench_view.EDITOR:
         bench_view.draw_header(self.layout, context)
     if kind == EDITOR:
