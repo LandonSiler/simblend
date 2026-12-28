@@ -365,6 +365,53 @@ def _pwm(m):
     return (0, 0, 0.28)
 
 
+def _sensor(m):
+    """A small green board with a dome that looks out, and three pins."""
+    m.box((-0.45, -0.5, 0), (0.45, 0.5, 0.14), 'Green')
+    m.loft(_ngon(12), [(0.14, 0.34, 'White'), (0.3, 0.34, 'White'), (0.55, 0.28, 'White'), (0.72, 0.12, 'White')])
+    for y in (-0.36, 0.36):
+        m.box((-0.3, y - 0.07, 0.12), (0.3, y + 0.07, 0.24), 'Dark')
+    m.box((-0.5, -0.2, 0.03), (-0.4, 0.2, 0.28), 'Copper')
+    m.box((0.4, -0.2, 0.03), (0.5, 0.2, 0.28), 'Yellow')
+    return (0, 0, 0.12)
+
+
+def _potentiometer(m):
+    m.box((-0.42, -0.45, 0), (0.42, 0.45, 0.4), 'Blue', 0.04)
+    m.rod(0.38, 0.62, 0.2, 'Steel', 'Z', sides=10)
+    m.loft(_ngon(12), [(0.55, 0.34), (0.95, 0.31), (1, 0.28)], paint='Dark')
+    m.box((0.02, -0.03, 0.96), (0.3, 0.03, 1.03), 'White')
+    for side in (-1, 1):
+        m.box((min(side * 0.4, side * 0.5), -0.12, 0.08), (max(side * 0.4, side * 0.5), 0.12, 0.3), 'Copper')
+    return (0, 0, 0.19)
+
+
+def _transistor(m):
+    m.box((-0.36, -0.4, 0.05), (0.36, 0.1, 0.62), 'Dark', 0.04)
+    m.box((-0.4, 0.06, 0), (0.4, 0.2, 1), 'Steel')
+    m.rod(0.04, 0.22, 0.09, 'Dark', 'Y', (0, 0, 0.82), 8)
+    m.box((-0.5, -0.24, 0.12), (-0.34, -0.06, 0.32), 'Copper')
+    m.box((0.34, -0.24, 0.12), (0.5, -0.06, 0.32), 'Copper')
+    m.box((-0.1, -0.5, 0.12), (0.1, -0.38, 0.32), 'Yellow')
+    return (0, 0, 0.22)
+
+
+def _buzzer(m):
+    m.loft(_ngon(14), [(0, 0.5, 'Dark'), (0.8, 0.5, 'Dark'), (0.86, 0.46, 'Dark')])
+    m.rod(0.84, 0.9, 0.15, 'Steel', 'Z', sides=10)
+    m.box((0.2, -0.05, 0.84), (0.36, 0.05, 0.9), 'White')
+    return (0, 0, 0.3)
+
+
+def _button(m):
+    m.box((-0.42, -0.42, 0), (0.42, 0.42, 0.5), 'Dark', 0.05)
+    m.box((-0.36, -0.36, 0.48), (0.36, 0.36, 0.58), 'Steel')
+    m.rod(0.56, 0.95, 0.22, 'Red', 'Z', sides=12)
+    for side in (-1, 1):
+        m.box((min(side * 0.4, side * 0.5), -0.2, 0.08), (max(side * 0.4, side * 0.5), 0.2, 0.34), 'Steel')
+    return (0, 0, 0.21)
+
+
 # key: (builder, role, proportions, may lie on its side to follow a pipe)
 MODELS = {
     'GENERATOR': (_generator, 'GENERATOR', (1, 0.8, 0.9), False),
@@ -391,8 +438,13 @@ MODELS = {
     'INVERTER': (_inverter, 'INVERTER', (1.1, 0.9, 0.6), False),
     'RECTIFIER': (_rectifier, 'RECTIFIER', (0.9, 0.7, 0.5), False),
     'PWM': (_pwm, 'PWM', (0.9, 0.7, 0.5), False),
+    'BUTTON': (_button, 'SWITCH', (0.7, 0.7, 0.6), False),
+    'SENSOR': (_sensor, 'SENSOR', (0.8, 0.7, 0.5), False),
+    'POTENTIOMETER': (_potentiometer, 'POTENTIOMETER', (0.7, 0.7, 0.8), False),
+    'TRANSISTOR': (_transistor, 'TRANSISTOR', (0.7, 0.5, 0.8), False),
+    'BUZZER': (_buzzer, 'BUZZER', (0.6, 0.6, 0.5), False),
 }
-NAMES = {'LAMP': "Lamp", 'HEATER': "Heater", 'TANK': "Round Tank", 'CRATE': "Square Tank"}
+NAMES = {'SWITCH': "Lever Switch", 'BUTTON': "Push Button", 'LAMP': "Lamp", 'HEATER': "Heater", 'TANK': "Round Tank", 'CRATE': "Square Tank"}
 
 
 def usual(role):

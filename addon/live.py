@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from . import build, display, geometry, look, model, nodes, packs, scope, workspace
+from . import build, display, fix, geometry, look, model, nodes, packs, scope, workspace
 
 KEYS = {'ELECTRIC': "electric", 'FLUID': "fluid"}
 # Steps per frame, chemistry steps, steps per wave and settling waves of the oscilloscope
@@ -21,7 +21,7 @@ SHARE = 0.25                # of the time that work ahead may take during playba
 ARRAYS = ('head', 'q', 'table', 'level', 'conc', 'life', 'state', 'energy')
 # Settings that say how a part starts. A change starts that part again.
 STARTS = {'TANK': ("fill", "contents", "behavior"), 'BATTERY': ("fill",), 'CAPACITOR': ("start_volts",)}
-OURS = {'measured'}         # written by the add-on itself
+OURS = {'measured', 'tie_a', 'tie_b'}         # written by the add-on itself
 HOLDING = ("TRANSFORM_OT_", "NODE_OT_", "FLOW_SIM_OT_", "VIEW3D_OT_")
 
 _run = None                 # the Run of the scene in use
@@ -359,7 +359,8 @@ class Run:
         rec, routes, top = self._slice(d, i), self.routes[d], self.tops
         share, moved = routes.follow(rec['q'], top[d, 'push'])
         return look.table(self.points[d].parts, display.levels(self.sim, self.points[d].parts, rec),
-                          rec['table'][:, :, 1], share, self.rides[d][i][None], moved, top[d, 'through'])
+                          rec['table'][:, :, 1], share, self.rides[d][i][None], moved, top[d, 'through'],
+                          rec['table'][:, :, model.COLUMNS.index('warmth')])
 
     def _top(self, d, net):
         """The strongest value of the shown colour so far."""
@@ -639,6 +640,8 @@ def _tick():
             _tell(net, run)
         if changed:
             nodes.redraw()
+        if not (changed or playing or more or closer or _held()):
+            closer = fix.work(bpy.context, IDLE)
         if changed or playing or more or closer:
             _state['calm'] = time.perf_counter()
         calm = time.perf_counter() - _state['calm'] > 1
@@ -693,6 +696,7 @@ def quiet():
 def drop():
     """Forget the run. The objects stay."""
     global _run
+    fix.forget()
     _run = None
     _state['moved'] = True
     display.live.clear()

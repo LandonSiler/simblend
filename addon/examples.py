@@ -286,5 +286,38 @@ def step_down(context):
     return made
 
 
+def motion_light(context):
+    """A motion sensor switches a lamp through a transistor. The resistor in front of the lamp
+    takes half of the volts and glows with heat."""
+    net, start = context.scene.flow_net, context.scene.flow_net.frame_start
+    net.time_scale = 1
+    c, wire = context, dict(diameter=3)
+    made = _row(c, 0.45, 0, 0, [
+        ("Generator", 'GENERATOR', 0.8, dict(volts=12, max_amps=20)), ("Main Cable", 2.4, wire),
+        ("Transistor", 'TRANSISTOR', 0.6, dict(transistor_type='MOSFET')), ("Switched Cable", 0.6, wire),
+        ("Hot Resistor", 'RESISTOR', 0.6, dict(resistance=3.6, max_watts=14)), ("Lamp Cable", 0.6, wire),
+        ("Lamp", 'LAMP', 0.6, dict(volts=6, watts=10))])
+    x = made[0].location.x + 1.1
+    gate = made[2].location.x
+    made.append(tube(c, "Sensor Cable", 'CABLE', [(x, 0, 0.45), (x, -1.3, 0.45), (x + 0.33, -1.3, 0.45)], 0.025,
+                     diameter=1))
+    made += _row(c, 0.45, -1.3, x + 0.3, [("Motion Sensor", 'SENSOR', 0.5, dict(sensor_type='MOTION'))])
+    sensor, end = made[-1], x + 0.3 + 0.5 * models.MODELS['SENSOR'][2][0]
+    made.append(tube(c, "Signal Cable", 'CABLE', [(end - 0.03, -1.3, 0.45), (gate, -1.3, 0.45), (gate, -0.1, 0.45)],
+                     0.025, diameter=1))
+    link = made[-1].flow_part.links.add()
+    link.target, link.target_end = made[2], 'COIL'
+    made[-1].flow_part.connect = 'BOTH'
+    for frame, moves in ((start, False), (start + 24, True), (start + 96, False)):
+        sensor.flow_part.motion = moves
+        sensor.keyframe_insert("flow_part.motion", frame=frame)
+    net.scope.traces.clear()
+    for obj, what in ((sensor, 'VOLTS'), (made[6], 'VOLTS'), (made[4], 'WATTS')):
+        row = net.scope.traces.add()
+        row.part, row.show = obj, what
+    return made
+
+
 BUILD = {'ELECTRICITY': electricity, 'SOLAR POWER': solar, 'AC BACKUP': backup, 'STEP DOWN': step_down,
+         'MOTION LIGHT': motion_light,
          'WATER': water, 'CHEMICALS': chemicals}

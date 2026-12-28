@@ -430,6 +430,12 @@ def _electric_lines(role, row):
         kind = "AC" if role in FROM_AC and hertz else "DC"
         return [f"{volts} out", amps, f"from {_num(row['across'])} V {kind}",
                 f"{_num(row['watts'])} W out, {_num(row['loss'])} W lost"]
+    if role == 'SENSOR':
+        return [f"{volts} signal", f"{_num(row['across'])} V supply", _scaled(row['flow'], "A")]
+    if role == 'POTENTIOMETER':
+        return [f"{volts} out", f"{_num(row['across'])} V in", _scaled(row['flow'], "A")]
+    if role == 'BUZZER':
+        return [volts, _scaled(row['flow'], "A"), "Beeping" if row['fill'] else "Silent"]
     if role in {'GENERATOR', 'BATTERY', 'LOAD', 'PUMP', 'MOTOR', 'SOLAR'}:
         out.append(f"{_num(row['watts'])} W")
     if role in {'CABLE', 'SWITCH', 'GENERATOR', 'BATTERY'}:
@@ -441,7 +447,7 @@ def _electric_lines(role, row):
     return out
 
 
-IN_LINE = {'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'LED', 'FUSE', 'RELAY'}
+IN_LINE = {'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'LED', 'FUSE', 'RELAY', 'TRANSISTOR'}
 CONVERTS = {'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM'}
 FROM_AC = {'RECTIFIER', 'DIODE'}        # their hertz are on the In side
 
@@ -456,6 +462,10 @@ def _extra(role, row):
         return ["Blown" if row['state'] else "Whole"]
     if role == 'RELAY':
         return ["Coil on" if row['state'] else "Coil off"]
+    if role == 'TRANSISTOR':
+        return [f"{_num(row['coil'])} V on its base", _scaled(row['loss'], "W")]
+    if role == 'RESISTOR' and 'warmth' in row:
+        return [_scaled(row['loss'], "W"), f"{_num(77 + 1.8 * row['warmth'])} F"]
     return [_scaled(row['loss'], "W")]
 
 
@@ -513,8 +523,8 @@ def export_rows(obj):
         # What is stored counts in watt-hours for batteries and in joules for the rest.
         head = ["volts", "amps", "watts", "loss_watts", "charge_percent", "stored_wh_or_j",
                 "", "volts_across", "hertz", "state",
-                "coil_volts", "ripple_volts"][:table.shape[2]]
-        scale = np.array((1, 1, 1, 1, 100, 1, 1, 1, 1, 1, 1, 1))[:len(head)]
+                "coil_volts", "ripple_volts", "degrees_c_above_room"][:table.shape[2]]
+        scale = np.array((1, 1, 1, 1, 100, 1, 1, 1, 1, 1, 1, 1, 1))[:len(head)]
     use = [k for k, h in enumerate(head) if h]
     yield ["frame", "seconds", "part", "type", *(h for h in head if h),
            *(f"{c}_g_per_L" for c in chems),

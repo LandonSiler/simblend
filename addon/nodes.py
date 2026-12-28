@@ -14,6 +14,7 @@ import json
 import time
 
 import bpy
+import numpy as np
 from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, PointerProperty, StringProperty
 from mathutils import Euler, Vector
@@ -28,8 +29,11 @@ MARKS = {1: (0.42, 0.33, 0.02), 2: (0.5, 0.06, 0.05)}      # nodes that the circ
 WIDTH, ROW = 200, 60
 SOURCES = {'GENERATOR', 'SUPPLY', 'SOLAR'}
 # These have a fixed In and Out side, so their wires always run from the left to the right.
-DIRECTED = {'PUMP', 'DIODE', 'LED', 'RELAY', 'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM'}
+DIRECTED = {'PUMP', 'DIODE', 'LED', 'RELAY', 'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM', 'SENSOR',
+            'POTENTIOMETER', 'TRANSISTOR'}
 EITHER = {'VALVE', 'SWITCH', 'RESISTOR', 'INDUCTOR', 'FUSE', 'CAPACITOR'}
+# With nothing behind them, the other leg of these leads back to the source.
+ENDS = model.RETURNS | {'LOAD', 'MOTOR', 'BUZZER'}
 SLOW = 1.0          # seconds of measuring after which meshes are only checked on request
 
 _state = {'busy': 0, 'survey': False, 'timer': False, 'node': None, 'object': None, 'slow': False,
@@ -85,6 +89,8 @@ class FlowSocket:
 
     def draw(self, _context, layout, node, text):
         kind = power_kind(node, self) if self.domain == 'ELECTRIC' else None
+        if grounded(node) and self.is_output:
+            text, kind = "To Neutral" if kind == 'AC' else "To Ground", None
         layout.label(text=f"{text} {kind}" if kind else text)
 
     def draw_color(self, _context, node):
@@ -158,8 +164,8 @@ class FlowNode:
         if self.role == 'PUMP':
             self.inputs.new(SOCKETS['ELECTRIC'], "Power", identifier='POWER',
                             use_multi_input=True)
-        if self.role == 'RELAY':
-            self.inputs.new(kind, "Coil", identifier='COIL', use_multi_input=True)
+        if self.role in model.COILED:
+            self.inputs.new(kind, "Coil" if self.role == 'RELAY' else "Base", identifier='COIL', use_multi_input=True)
 
     def copy(self, _original):
         # Two nodes can't be the same mesh, so a copy waits for its own.
@@ -178,6 +184,11 @@ class FlowNode:
 
     def draw_buttons(self, context, layout):
         draw_node(self, context, layout)
+
+
+def grounded(node):
+    """Whether the free Out side of a node stands for the way back to the source."""
+    return getattr(node, 'role', None) in ENDS and not node.outputs[0].is_linked
 
 
 NODES = {}
@@ -457,7 +468,9 @@ def pull(scene, measure=False):
 
 
 def _rewire(tree, want):
-    done = set()
+    done, turned = set(), []
+    flows = _flows(tree, want)
+    backwards = {(two, one) for one, two in flows}
     for link, start, end in _wires(tree):
         if not (start.node.part and end.node.part):
             continue
@@ -465,11 +478,16 @@ def _rewire(tree, want):
         ends = want.get(pair)
         right = ends is not None and pair not in done and all(
             ends[s.node.name] in {'AUTO', _end(s)} or _end(s) == 'AUTO' for s in (start, end))
-        if right or link.is_muted:
+        if right and (start.node.name, end.node.name) in backwards and link.from_node == start.node \
+                and start.bl_idname == SOCKETS['ELECTRIC'] \
+                and not link.is_muted and _end(start) == _end(end) == 'AUTO':
+            tree.links.remove(link)     # between two cables either way means the same, so it follows the current
+            turned.append((end.node, start.node))
+        elif right or link.is_muted:
             done.add(pair)
         else:
             tree.links.remove(link)
-    for one, two in _flows(tree, want):
+    for one, two in flows:
         pair = frozenset((one, two))
         if pair in done:
             continue
@@ -489,6 +507,9 @@ def _rewire(tree, want):
                                          if ends[two.name] == 'COIL' else 'IN'))
         leave.hide = entry.hide = False
         tree.links.new(entry, leave)
+    for one, two in turned:
+        if two.location.x < one.location.x + WIDTH:
+            place(tree, [two])
 
 
 def _swap(tree, node, obj):
@@ -515,30 +536,54 @@ def _heads(tree, want):
     fixed = {}
     for name, node in held.items():
         fixed[name] = {'SUPPLY': 1000.0, 'DRAIN': -1000.0, 'GENERATOR': 1000.0, 'BATTERY': 100.0,
-                       'LOAD': -1000.0, 'PUMP': 0.0, 'SOLAR': 1000.0, 'MOTOR': -1000.0}.get(node.role)
+                       'LOAD': -1000.0, 'PUMP': 0.0, 'SOLAR': 1000.0, 'MOTOR': -1000.0, 'BUZZER': -1000.0}.get(node.role)
         if node.role == 'TANK':
             fixed[name] = node.part.matrix_world.translation.z
         if node.role in model.RETURNS and sum(name in pair for pair in want) == 1:
             fixed[name] = -1000.0       # it leads back to the source
-    head = {n: v or 0.0 for n, v in fixed.items()}
-    for _ in range(200):
-        gather = {}
-        for pair, ends in want.items():
-            for one, two in (tuple(pair), tuple(pair)[::-1]):
-                push_ = {'OUT': 500.0, 'IN': -500.0, 'COIL': -500.0}.get(ends[two]) \
+    # Every other one is the average of its neighbours, so no part of a way has only an end.
+    index = {n: k for k, n in enumerate(held)}
+    a, b = np.eye(len(held)) * 1e-9, np.zeros(len(held))
+    for pair, ends in want.items():
+        for one, two in (tuple(pair), tuple(pair)[::-1]):
+            if fixed[one] is None:
+                push_ = {'OUT': 1000.0, 'IN': -1000.0, 'COIL': -1000.0}.get(ends[two]) \
                     if held[two].role in DIRECTED else None
-                gather.setdefault(one, []).append(head[two] if push_ is None else push_)
-        for name, values in gather.items():
-            if fixed[name] is None:
-                head[name] = sum(values) / len(values)
-    return head
+                a[index[one], index[one]] += 1
+                if push_ is None:
+                    a[index[one], index[two]] -= 1
+                else:
+                    b[index[one]] += push_
+    for name, value in fixed.items():
+        if value is not None:
+            a[index[name]], b[index[name]] = 0, value
+            a[index[name], index[name]] = 1
+    return dict(zip(held, np.linalg.solve(a, b).tolist())) if held else {}
+
+
+def _far(tree, want):
+    """How many wires away from a source each node is."""
+    near = {}
+    for pair in want:
+        one, two = pair
+        near.setdefault(one, []).append(two)
+        near.setdefault(two, []).append(one)
+    row = [n for n in near if tree.nodes[n].role in SOURCES] or \
+        [n for n in near if tree.nodes[n].role in {'BATTERY', 'TANK'}]
+    far = dict.fromkeys(row, 0)
+    for name in row:        # grows on the way
+        for other in near[name]:
+            if other not in far:
+                far[other] = far[name] + 1
+                row.append(other)
+    return far
 
 
 def _flows(tree, want):
     """[(from, to)] for every connection, the way the flow most likely goes."""
-    head, out = _heads(tree, want), []
+    head, far, out = _heads(tree, want), _far(tree, want), []
     for pair, ends in want.items():
-        one, two = sorted(pair, key=lambda n: (-head[n], n))
+        one, two = sorted(pair, key=lambda n: (-round(head[n], 3), far.get(n, 0), n))
         for name in pair:
             other = next(n for n in pair if n != name)
             if tree.nodes[name].role in DIRECTED and ends[name] != 'AUTO':
@@ -630,7 +675,7 @@ def place(tree, nodes, everything=False):
 
 
 def _height(node):
-    return {'BATTERY': 260, 'TANK': 270, 'PUMP': 290, 'CABLE': 230, 'GENERATOR': 260, 'RELAY': 270,
+    return {'BATTERY': 260, 'TANK': 270, 'PUMP': 290, 'CABLE': 230, 'GENERATOR': 260, 'RELAY': 270, 'TRANSISTOR': 270,
             'INVERTER': 280, 'MOTOR': 260}.get(node.role, 220)
 
 
@@ -745,6 +790,40 @@ def _on_draw():
         schedule()
     if not tree.nodes:
         _hint(context)
+    _draw_grounds(context, tree)
+
+
+def _draw_grounds(context, tree):
+    """A ground symbol wherever a leg leads back to the source, as in a circuit diagram."""
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+    view, scale = context.region.view2d, context.preferences.system.ui_scale
+    points = {'DC': [], 'AC': []}
+    for node in tree.nodes:
+        if not getattr(node, 'part', None) or node.role not in ENDS | {'GENERATOR', 'SOLAR', 'BATTERY'}:
+            continue
+        if node.role in ENDS and not grounded(node) or node.role == 'BATTERY' and node.inputs[0].is_linked:
+            continue
+        left, right, low, high = _rect(node, scale)
+        edge, way = (right, 1) if node.role in ENDS else (left, -1)
+        y = (low + high) / 2 if node.hide else high - 34 * scale
+        x = edge + 16 * way * scale
+        lines = [(edge + (5 * scale if way > 0 else 0), y), (x, y), (x, y), (x, y - 14 * scale)]
+        for k, wide in enumerate((8, 5, 2)):
+            lines += [(x - wide * scale, y - (14 + 4 * k) * scale), (x + wide * scale, y - (14 + 4 * k) * scale)]
+        points[power_kind(node, node.outputs[0]) or 'DC'] += lines
+    shader = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
+    shader.bind()
+    shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+    zoom = view.view_to_region(1000, 0, clip=False)[0] - view.view_to_region(0, 0, clip=False)[0]
+    shader.uniform_float("lineWidth", min(max(2.2 * scale * zoom / 1000, 1.0), 6.0))
+    gpu.state.blend_set('ALPHA')
+    for kind, spots in points.items():
+        if spots:
+            shader.uniform_float("color", ALTERNATING if kind == 'AC' else COLORS['ELECTRIC'])
+            batch_for_shader(shader, 'LINES', {"pos": [
+                (*view.view_to_region(*p, clip=False), 0.0) for p in spots]}).draw(shader)
+    gpu.state.blend_set('NONE')
 
 
 def _open():

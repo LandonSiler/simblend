@@ -5,7 +5,7 @@ Works on names and sides only, so the calculation (which knows the meshes) and t
 editor (which knows the wires) get the same answer.
 """
 
-BOTH = {'SWITCH', 'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'LED', 'FUSE', 'RELAY', 'PWM'}  # same kind on both sides
+BOTH = {'SWITCH', 'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'LED', 'FUSE', 'RELAY', 'PWM', 'POTENTIOMETER', 'TRANSISTOR'}  # same kind on both sides
 RECTIFYING = {'DIODE', 'RECTIFIER'}
 POLAR = {'ELECTROLYTIC', 'SUPER'}       # capacitors that alternating current destroys
 IN, OUT, COIL = 0, 1, 2
@@ -17,7 +17,7 @@ def makes(role, s):
     if role == 'GENERATOR':
         return {IN: s.power_type}
     return {'BATTERY': {IN: 'DC'}, 'SOLAR': {IN: 'DC'}, 'CONVERTER': {OUT: 'DC'},
-            'INVERTER': {OUT: 'AC'}}.get(role, {})
+            'INVERTER': {OUT: 'AC'}, 'SENSOR': {OUT: 'DC'}}.get(role, {})
 
 
 def needs(role, s):
@@ -30,7 +30,8 @@ def needs(role, s):
         return {IN: s.motor_type}
     if role == 'CAPACITOR':
         return {IN: 'DC', OUT: 'DC'} if s.capacitor_type in POLAR else {}
-    return {'LED': {IN: 'DC', OUT: 'DC'}, 'CONVERTER': {IN: 'DC', OUT: 'DC'},
+    return {'LED': {IN: 'DC', OUT: 'DC'}, 'SENSOR': {IN: 'DC', OUT: 'DC'}, 'BUZZER': {IN: 'DC'},
+            'TRANSISTOR': {IN: 'DC', OUT: 'DC'}, 'CONVERTER': {IN: 'DC', OUT: 'DC'},
             'PWM': {IN: 'DC', OUT: 'DC'}, 'INVERTER': {IN: 'DC', OUT: 'AC'}, 'DIODE': {OUT: 'DC'},
             'RECTIFIER': {OUT: 'DC'}}.get(role, {})
 

@@ -128,7 +128,7 @@ def place_of(context, obj):
     node = nodes.part_nodes(tree).get(obj)
     if node is None or 'ELECTRIC' not in model.domains(obj):
         return None
-    if node.role in {'LOAD', 'MOTOR', 'LED', 'PUMP', 'CAPACITOR'}:
+    if node.role in {'LOAD', 'MOTOR', 'LED', 'PUMP', 'CAPACITOR', 'BUZZER', 'SENSOR'}:
         near = _before(node)
         node = next((n for n in near if n.role == 'CABLE'), None) or next(iter(near), None)
     return node
@@ -155,7 +155,7 @@ def _loads(node):
         if near is None or near.name in seen:
             continue
         seen.add(near.name)
-        if near.role in {'LOAD', 'MOTOR', 'PUMP', 'LED'}:
+        if near.role in {'LOAD', 'MOTOR', 'PUMP', 'LED', 'BUZZER', 'SENSOR'}:
             out.append((near.role, near.part.flow_part))
         elif near.role in model.WIRES:
             todo += [obj for obj, _side in _after(near)]
@@ -164,7 +164,8 @@ def _loads(node):
 
 def rated_volts(loads):
     """What the most delicate load is made for."""
-    return min((components.LEDS[s.led_color][1] * s.led_count if role == 'LED' else s.volts
+    return min((components.LEDS[s.led_color][1] * s.led_count if role == 'LED'
+                else components.SENSORS[s.sensor_type].high if role == 'SENSOR' else s.volts
                 for role, s in loads), default=0.0)
 
 
@@ -176,6 +177,8 @@ def amps_at(loads, volts):
             total += s.watts / (s.efficiency / 100) / s.volts * min(s.motor_load, 100) / 100
         elif role == 'LED':
             total += s.led_amps
+        elif role == 'SENSOR':
+            total += components.SENSORS[s.sensor_type].amps
         else:
             total += volts * s.watts / s.volts ** 2
     return total

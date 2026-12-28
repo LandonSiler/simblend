@@ -18,19 +18,20 @@ ICONS = {'GENERATOR': 'LIGHT_SUN', 'BATTERY': 'SHADERFX', 'CABLE': 'CURVE_PATH',
          'RESISTOR': 'RNDCURVE', 'CAPACITOR': 'PAUSE', 'INDUCTOR': 'FORCE_MAGNETIC', 'DIODE': 'PLAY',
          'LED': 'OUTLINER_OB_LIGHT', 'FUSE': 'UNLINKED', 'RELAY': 'DECORATE_KEYFRAME', 'MOTOR': 'FORCE_VORTEX',
          'SOLAR': 'LIGHT_AREA', 'CONVERTER': 'ARROW_LEFTRIGHT', 'INVERTER': 'FORCE_HARMONIC',
-         'RECTIFIER': 'IPO_LINEAR', 'PWM': 'IPO_CONSTANT'}
+         'RECTIFIER': 'IPO_LINEAR', 'PWM': 'IPO_CONSTANT', 'SENSOR': 'HIDE_OFF', 'POTENTIOMETER': 'PROP_CON',
+         'TRANSISTOR': 'TRACKING', 'BUZZER': 'OUTLINER_OB_SPEAKER'}
 TURNS = {'OUT': ((1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, 1), (-1, 0, 0)),
          'IN': ((-1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 0)),
          'POWER': ((0, -1, 0), (0, 1, 0), (0, 0, 1), (-1, 0, 0), (1, 0, 0))}
 TURNS['COIL'] = TURNS['POWER']
-INLINE = ('SWITCH', 'FUSE', 'RELAY', 'RESISTOR', 'INDUCTOR', 'DIODE', 'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM')
+INLINE = ('SWITCH', 'FUSE', 'RELAY', 'TRANSISTOR', 'RESISTOR', 'POTENTIOMETER', 'INDUCTOR', 'DIODE', 'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM')
 
 
 def choices(role, side):
     """Parts that can follow a wire dragged off this side of a part, most likely first."""
     if role == 'CABLE':
-        return ('LOAD', 'MOTOR', 'LED', 'PUMP', 'BATTERY', 'CAPACITOR') + INLINE + ('CABLE',) \
-            if side == 'OUT' else ('GENERATOR', 'BATTERY', 'SOLAR') + INLINE + ('CABLE',)
+        return ('LOAD', 'MOTOR', 'LED', 'BUZZER', 'PUMP', 'BATTERY', 'CAPACITOR', 'SENSOR') + INLINE + ('CABLE',) \
+            if side == 'OUT' else ('GENERATOR', 'BATTERY', 'SOLAR', 'SENSOR') + INLINE + ('CABLE',)
     if role == 'PIPE':
         return ('TANK', 'PUMP', 'VALVE', 'DRAIN', 'PIPE') if side == 'OUT' \
             else ('SUPPLY', 'TANK', 'PUMP', 'VALVE', 'PIPE')

@@ -1,11 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Typical values and size limits of electric components. README.md lists the sources."""
 import math
+from collections import namedtuple
 
 import numpy as np
 from mathutils import Vector, geometry
 
 from .batteries import short
+
+Sensor = namedtuple('Sensor', "label low high amps key volts share text")
+
+
+def _daylight(lux):
+    """Share of the supply over the fixed resistor next to a GL5528 light-dependent resistor."""
+    return 1e4 / (1e4 + 1.5e4 * (max(lux, 0.01) / 10) ** -0.7)
+
 
 # label, joules that fit in a litre of outer volume
 CAPACITORS = {'ELECTROLYTIC': ("Electrolytic", 1300.0), 'FILM': ("Film", 300.0),
@@ -21,6 +30,25 @@ CONVERTER = 4300.0                  # W per litre, a bare converter module
 MOTOR = 1000.0                      # W per litre, a servo motor
 MELT = 1.69                         # heat at which a fuse opens, 1 at its rated current
 FUSES = {'FAST': ("Fast", 2.0), 'SLOW': ("Slow", 20.0)}     # seconds to warm up
+SIGNAL_OHMS = 100.0                 # behind the signal of a sensor
+GAIN = 100.0                        # amps that a transistor passes for each amp into its base
+WARMING = 2.0                       # seconds that a resistor takes to warm up
+RISE = 300.0                        # degrees C that a resistor gets hotter than the room at its rated watts
+SENSORS = {
+    # label, volts that it works between, amps that it draws, setting, volts for a setting, and its share of the range
+    'TEMPERATURE': Sensor("Temperature", 2.7, 5.5, 5e-5, "degrees", lambda x: 0.5 + 0.01 * (x - 32) / 1.8,
+                          lambda x: (x + 40) / 297, "Like a TMP36: 0.5 V at 32 F and 0.01 V more for each degree C"),
+    'LIGHT': Sensor("Light", 3.0, 5.5, 3e-4, "lux", lambda x: 3.0 * _daylight(x),
+                    lambda x: _daylight(x), "A light-dependent resistor on a small board. Brighter gives more volts"),
+    'DISTANCE': Sensor("Distance", 4.5, 5.5, 0.03, "inches",
+                       lambda x: (27.86 / min(max(x * 2.54, 10.0), 80.0)) ** (1 / 1.15),
+                       lambda x: x / 31.5, "Like a Sharp GP2Y0A21: from 4 to 31 inches, closer gives more volts"),
+    'MOTION': Sensor("Motion", 4.5, 20.0, 6.5e-5, "motion", lambda x: 3.3 if x else 0.0,
+                     lambda x: float(x), "Like an HC-SR501: 3.3 V while something moves, otherwise 0 V"),
+    'MOISTURE': Sensor("Soil Moisture", 3.3, 5.5, 5e-3, "moisture", lambda x: 2.8 - 1.6 * x / 100,
+                       lambda x: x / 100, "A capacitive probe. Wet soil gives fewer volts than dry soil"),
+}
+TRANSISTORS = {'NPN': ("NPN", 0.6), 'MOSFET': ("MOSFET", 30.0)}      # usual amps: 2N2222 and IRLZ44N
 PULL, DROP = 0.7, 0.3               # share of a relay's coil volts that closes and releases it
 
 
@@ -57,7 +85,7 @@ class Rating:
             self.farads = self._pick(s.microfarads * 1e-6, most, 1e6, "uF")
             self.text = f"Room for {short(most * 1e6)} uF at {short(s.rated_volts)} V"
         elif role == 'RESISTOR':
-            self.watts = RESISTOR_HEAT * shape.area * unit ** 2
+            self.watts = s.max_watts or RESISTOR_HEAT * shape.area * unit ** 2
             self.text = f"Can shed about {short(self.watts)} W of heat"
         elif role == 'SOLAR':
             size = _widest(shape)
@@ -83,6 +111,29 @@ class Rating:
                               "Unrealistic Amounts lifts this")
             return most
         return wanted
+
+
+def signal(s):
+    """Volts that a sensor gives for what it reads now."""
+    kind = SENSORS[s.sensor_type]
+    return kind.volts(getattr(s, kind.key))
+
+
+def reading(s):
+    kind = SENSORS[s.sensor_type]
+    return min(max(kind.share(getattr(s, kind.key)), 0.0), 1.0)
+
+
+def channel_ohms(volts):
+    """Resistance of a logic-level MOSFET at these volts on its gate."""
+    if volts <= 1.8:
+        return 1e8
+    return 0.025 / min((volts - 1.8) / 2.2, 1.0) ** 3
+
+
+def warmth(share):
+    """How much hotter than the room a resistor gets, in degrees C. Hot ones shed heat faster."""
+    return RISE * max(share, 0.0) ** 0.8
 
 
 def diode_drop(s):

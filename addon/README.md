@@ -1,4 +1,4 @@
-# Flow Network 0.10.0
+# Flow Network 0.11.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -12,7 +12,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.10.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.11.0.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -39,6 +39,8 @@ Use a new, empty scene, because every part in a scene belongs to the same networ
   a fan motor. The generator stops at frame 81, and the lamp stays on. The oscilloscope is open.
 - **Step Down:** PWM, a resistor and a capacitor bring 120 V down to 50 V for a lamp. The oscilloscope shows
   the pulses and the ripple that is left.
+- **Motion Light:** a motion sensor switches a lamp through a transistor. The resistor in front of the lamp takes half
+  of the volts, and glows with heat.
 - **Water:** a battery runs a pump that fills a high tank, which drains through a valve.
 - **Chemicals:** an acid and a base meet in a pipe and turn into salt water.
 
@@ -118,6 +120,21 @@ A part that gets the wrong kind says so on its node, even before you calculate, 
 kinds, put a Rectifier (AC to DC) or an Inverter (DC to AC) between them. Volts and amps of AC are RMS
 values, the usual way to give them: 120 V mains peak at 170 V.
 
+### Reading the nodes
+
+- Wires run in the direction of the current, from left to right. A wire between two cables turns around by itself if it
+  was drawn the other way.
+- Every circuit needs a way back to its source. It is worked out for you but not built, to keep the scene simple. The
+  **ground symbol** on a node shows where a leg of that part goes back, and the one on a generator is where all of them
+  arrive. With AC the socket says To Neutral instead of To Ground.
+- So a capacitor at the end of a branch is not a dead end. One leg is on the cable, and the other one goes to ground.
+
+### Cables and pipes follow
+
+The end of a cable or pipe is anchored to the part that it touches. Move, turn or scale that part and the end goes
+along, while the rest of the cable bends and gets longer or shorter. Its resistance or friction follows the new
+length. Move the cable itself to take it off. **Cables Follow Parts**, on the Sim page, turns this off.
+
 ### Using the components
 
 - Current goes from the In side to the Out side of a diode, LED, converter, inverter, rectifier or PWM switch. Without
@@ -150,6 +167,38 @@ circuit. For everything else you get a mark on the node, in the 3D view and in t
 **Check** at the top of the node editor lists everything, with what to do about it. Click a name to select the
 part. A cable counts by its heat over 10 seconds, so a motor that starts does not set it off. The limits
 are common rules of thumb, set by me. They are no replacement for an electrical code.
+
+### Suggested fixes
+
+Under a finding are buttons with what would fix it, such as *Add a 440 ohm resistor*. Each idea was tried on a hidden
+copy of the network first, and a button only shows up when the finding was gone and no new one came up. Press one to
+do it: the parts are placed, wired and given a mesh. One undo takes it all back. If nothing passed, the node says so.
+
+The hidden runs cover up to 1,000 frames and use the time when Blender is idle. Turn them off with **Suggest Fixes** in the
+Circuit Check panel.
+
+### Sensors and small parts
+
+Sensors are stand-ins: you set what they sense, also with keyframes, and they put out the volts that a real one would.
+
+| Sensor | Modeled on | Out |
+| --- | --- | --- |
+| Temperature | [TMP36](https://www.analog.com/media/en/technical-documentation/data-sheets/TMP35_36_37.pdf) | 0.5 V at 32 F, 0.01 V more for each degree C |
+| Light | A GL5528 light-dependent resistor with 10,000 ohm | 0 to 3 V, more when it is brighter |
+| Distance | [Sharp GP2Y0A21](https://global.sharp/products/device/lineup/data/pdf/datasheet/gp2y0a21yk_e.pdf) | About 2.4 V at 4 inches, less further away |
+| Motion | HC-SR501 | 3.3 V while something moves |
+| Soil Moisture | A capacitive probe | 2.8 V when dry, 1.2 V when wet |
+
+The curves are typical ones, and real parts differ. A **Transistor** lets a small signal on its Base switch a large
+current. The MOSFET kind needs almost no current for that, and the NPN kind needs a resistor of about 1,000 ohm before
+its Base. A **Potentiometer** is a dial that gives a share of its volts. **Buzzer** and **Push Button** work as you
+would expect.
+
+### Heat of a resistor
+
+A resistor glows as it warms up, from a faint red shimmer to bright orange, and its node shows its temperature. The
+temperature is a rule of thumb: about 300 degrees C above the room at its full rated watts. **Radiant Heat** on the Look page
+sets how strong it is drawn.
 
 ### Step Down
 
@@ -407,7 +456,7 @@ The core only moves things and lets chemicals react. You add what makes or uses 
 - One fluid per scene, at one temperature. Chemicals do not change its density or thickness.
 - Reactions give no heat. Gases and solids they make stay in the fluid.
 - AC has one phase, and all AC sources in a network swing together. AC motors draw current in step with the
-  voltage. There are no transformers, and a PWM switch is the only transistor.
+  voltage. There are no transformers.
 - PWM switches lose power in their resistance and diode, but not from the switching itself.
 - In the Whole Run, the current into a rectifier is given as if it were a clean sine. Its real pulses, which are
   taller, show in a Close Up. Motor speed, fuses and relays do not change within a Close Up.

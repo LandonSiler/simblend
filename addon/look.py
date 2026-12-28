@@ -17,14 +17,15 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
 from . import build, geometry
-from .model import TUBES
+from .model import COLUMNS, TUBES
 
-TABLE, ROUTE, MOVER, CONTENT, BUBBLE, TANK, CUTTER, SOLID, TUBE, ARC, AURA = range(11)
+TABLE, ROUTE, MOVER, CONTENT, BUBBLE, TANK, CUTTER, SOLID, TUBE, ARC, AURA, HEAT = range(12)
 STEPS = 48          # samples along each route
 MOST = 3            # movers are stored for this many times the wanted number
 FULL = 1e9          # level of parts that are always full
 CONTENTS = ('NONE', 'DOTS', 'LIQUID', 'BLOCKS')
 MOVERS = ('NONE', 'STREAKS', 'ARROWS', 'BLOCKS', 'BUBBLES', 'LIGHTNING', 'WAVES')
+SHELLS = 3          # waves of heat around a hot resistor
 STRANDS = 3         # arcs along each cable
 JAG = 4             # rings of an arc between two of its corners
 STORES = {'TANK', 'BATTERY'}
@@ -34,7 +35,7 @@ DEFAULTS = {
     'length': 3.0, 'dot_size': 1.0, 'drift': 0.3, 'waves': 0.3, 'bubbles': 0.0, 'foam': 0.0,
     'pulse': 0.0, 'pulse_spacing': 4.0, 'swell': 0.0, 'tint': 0.0, 'tint_color': (0.02, 0.3, 0.8),
     'opacity': 0.6, 'gloss': 0.8, 'glow': 0.3, 'piece_opacity': 1.0, 'piece_glow': 1.0,
-    'softness': 0.0, 'reach': 1.0, 'aura': 0.0,
+    'softness': 0.0, 'reach': 1.0, 'aura': 0.0, 'heat': 1.0,
 }
 STYLES = {
     'Particles': {},
@@ -259,16 +260,18 @@ class _Store:
         return mesh
 
 
-def table(parts, level, through, share, ride, moved, top):
+def table(parts, level, through, share, ride, moved, top, warmth):
     """The first points of a look: level, travel, speed and direction of every stretch.
 
-    One row per part, then one per route. top is the strongest current through any part.
+    One row per part, then one per route. top is the strongest current through any part,
+    and warmth how many degrees hotter than the room every part is.
     """
     frames, first = len(level), len(parts)
     rows = first + share.shape[1]
     out = {'a': np.full((frames, rows), FULL), **{k: np.zeros((frames, rows)) for k in 'bcd'}}
     out['a'][:, :first] = level
     out['c'][:, :first] = np.sqrt(np.minimum(through / max(top, 1e-30), 1))
+    out['d'][:, :first] = np.minimum(np.maximum(warmth, 0) / 300, 2) ** 0.7
     out['b'][:, first:], out['c'][:, first:] = ride, np.sqrt(np.minimum(share, 1))
     out['d'][:, first:] = np.sign(moved)
     return out
@@ -287,7 +290,7 @@ def bake(sim, domain, scene, points, field, routes):
     share, moved = routes.follow(rec['q'], float(push.max()) if push.size else 0.0)
     ride = np.concatenate((np.zeros((1, moved.shape[1])), np.cumsum(moved, axis=0)[:-1]))
     rows = table(points.parts, display.levels(sim, points.parts, rec), through, share, ride, moved,
-                 float(through.max()))
+                 float(through.max()), rec['table'][:, :, COLUMNS.index('warmth')])
     mesh = fill(sim, domain, points, routes, rows)
     return make(scene, domain, mesh, field, frames, len(points.parts) + len(routes.paths),
                 sim.net.frame_start)
@@ -334,6 +337,8 @@ def fill(sim, domain, points, routes, rows, mesh=None):
             continue
         if not fluid:
             _add_aura(store, part, k)
+            if part.role == 'RESISTOR':
+                _add_heat(store, part, k)
         if k in machines:
             continue
         points, faces = _body(part.shape, part.role == 'TANK')
@@ -360,7 +365,8 @@ def make(scene, domain, mesh, field, frames, rows, start):
     name = "Fluid" if fluid else "Electric"
     mats = [_material(f"{name} Body", 'BODY'), _material(f"{name} Pieces", 'PIECES')]
     if not fluid:
-        mats += [_material("Electric Arcs", 'ARCS'), _material("Electric Aura", 'AURA')]
+        mats += [_material("Electric Arcs", 'ARCS'), _material("Electric Aura", 'AURA'),
+                 _material("Radiant Heat", 'HEAT')]
     for mat in mats:
         mesh.materials.append(mat)
     obj = bpy.data.objects.new(f"{name} Look", mesh)
@@ -390,17 +396,32 @@ def _add_pipe(store, part, k, first, routes):
                   c=float(row >= first), side=ways)
 
 
-def _add_aura(store, part, k):
-    """A skin around a part, a little larger than its mesh."""
-    verts, tris = part.shape.verts, part.shape.tris
+def _normals(verts, tris):
     a, b, c = (verts[tris[:, i]] for i in range(3))
     normals = np.zeros_like(verts)
     for i in range(3):
         np.add.at(normals, tris[:, i], np.cross(b - a, c - a))
-    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    return normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+
+
+def _add_aura(store, part, k):
+    """A skin around a part, a little larger than its mesh."""
+    verts, tris = part.shape.verts, part.shape.tris
+    normals = _normals(verts, tris)
     size = float((part.shape.high - part.shape.low).min())
     # Straight up from a hard corner is not enough to clear the walls beside it.
     store.add(AURA, verts + normals * 0.05 * size, tris, row=k)
+
+
+def _add_heat(store, part, k):
+    """A glowing skin on a resistor, and shells that leave it one after the other."""
+    verts, tris = part.shape.verts, part.shape.tris
+    # Corners that share a place move together, so the shells stay closed.
+    _, first, same = np.unique(np.round(verts, 6), axis=0, return_index=True, return_inverse=True)
+    verts, tris = verts[first], same.ravel()[tris]
+    normals, size = _normals(verts, tris), float((part.shape.high - part.shape.low).min())
+    for shell in range(SHELLS + 1):
+        store.add(HEAT, verts, tris, row=k, side=normals, b=shell, c=size)
 
 
 def _add_arcs(store, row, path, radius):
@@ -445,7 +466,7 @@ def _add_bubbles(store, k, points, faces, size, rng, count=160):
 # ---- nodes
 
 def _nodes(field, frames, rows, start, mats):
-    body_mat, piece_mat, arc_mat, aura_mat = (*mats, None, None)[:4]
+    body_mat, piece_mat, arc_mat, aura_mat, heat_mat = (*mats, None, None, None)[:5]
     n = build.Nodes(mats[0].name.replace("Body", "Look"))
     link, m, vec, value, compare = n.link, n.math, n.vector, n.value, n.compare
     named, mix = n.named, n.mix
@@ -679,11 +700,28 @@ def _nodes(field, frames, rows, start, mats):
         skin = keep_attribute(skin, "flow_mask", 'FLOAT', m('MULTIPLY', drive, beat_))
         return switch(compare('GREATER_THAN', value("aura", 0.0), 0.001), n.paint(skin, aura_mat))
 
+    def heat():
+        """The glow of hot resistors, with shells that grow, rise and fade away."""
+        warm = m('MULTIPLY', sign, value("heat", 1.0))
+        wave = m('FRACT', m('ADD', m('MULTIPLY', seconds, 0.55), m('DIVIDE', b, SHELLS)))
+        outer = compare('GREATER_THAN', b, 0.5)
+        gone = m('MULTIPLY', wave, outer)
+        out = m('MULTIPLY', c, m('ADD', 0.02, m('MULTIPLY', gone, m('ADD', 0.25, m('MULTIPLY', warm, 0.35)))))
+        up_ = n.join_xyz(0.0, 0.0, m('MULTIPLY', c, m('MULTIPLY', m('MULTIPLY', gone, gone), 0.5)))
+        left = m('POWER', m('SUBTRACT', 1.0, gone), 1.5)
+        skin = keep_attribute(only(HEAT), "flow_warm", 'FLOAT', warm)
+        skin = keep_attribute(skin, "flow_shell", 'FLOAT', outer)
+        skin = keep_attribute(skin, "flow_mask", 'FLOAT', m('MULTIPLY', left, m('MINIMUM', warm, 1.0)))
+        some = n.node("GeometryNodeSeparateGeometry", domain='POINT')
+        link(move(skin, offset=vec('ADD', vec('SCALE', side, out), up_)), some.inputs["Geometry"])
+        link(compare('GREATER_THAN', named('FLOAT', "flow_warm"), 0.04), some.inputs["Selection"])
+        return n.paint(some.outputs["Selection"], heat_mat)
+
     inner = switch(is_(contents, CONTENTS, 'DOTS'), dots)
     inner = switch(is_(contents, CONTENTS, 'BLOCKS'), blocks, inner)
     inner = switch(is_(contents, CONTENTS, 'LIQUID'), liquid, inner)
     if arc_mat:
-        inner = n.join(inner, arcs(), aura())
+        inner = n.join(inner, arcs(), aura(), heat())
     link(n.join(inner, moving), n.node("NodeGroupOutput").inputs[0])
     return n.tree
 
@@ -706,7 +744,20 @@ def _material(name, kind):
     edge = n.node("ShaderNodeLayerWeight")
     edge.inputs["Blend"].default_value = 0.4
     facing = edge.outputs["Facing"]
-    if aura:
+    if kind == 'HEAT':
+        # From a dull red over orange to almost white, as metal does.
+        warm, shell = attribute("flow_warm").outputs["Fac"], attribute("flow_shell").outputs["Fac"]
+        mask = attribute("flow_mask").outputs["Fac"]
+        color = n.mix(m('MINIMUM', m('MULTIPLY', warm, 1.4), 1.0), (0.55, 0.012, 0.0, 1), (1.0, 0.16, 0.01, 1), 'RGBA')
+        color = n.mix(m('MINIMUM', m('MAXIMUM', m('SUBTRACT', m('MULTIPLY', warm, 1.6), 0.9), 0.0), 1.0),
+                      color, (1.0, 0.62, 0.25, 1), 'RGBA')
+        rim = m('MULTIPLY', m('ADD', m('POWER', facing, 2.0), 0.1), 0.6)
+        alpha = m('MINIMUM', m('MULTIPLY', mask, n.mix(shell, 0.85, rim, 'FLOAT')), 1.0)
+        glow = m('ADD', 0.8, m('MULTIPLY', warm, 3.5))
+        mat.surface_render_method = 'BLENDED'
+        mat.use_transparency_overlap = True
+        link(color, skin.inputs["Base Color"])
+    elif aura:
         # Bright where the skin turns away, so the part itself stays easy to see.
         mask = attribute("flow_mask").outputs["Fac"]
         glow = m('MULTIPLY', mask, value("aura", 0.0))

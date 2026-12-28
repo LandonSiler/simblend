@@ -11,7 +11,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import batteries, build, check, chemistry, components, display, examples, geometry, grow, live, look, \
+from . import anchor, batteries, build, check, chemistry, components, display, examples, fix, geometry, grow, live, look, \
     model, models, nodes, packs, scope, stepdown, styles, \
     workspace
 
@@ -43,6 +43,10 @@ ROLES = (
     ('RECTIFIER', "Rectifier", "Turns AC into DC"),
     ('PWM', "PWM Switch", "Turns DC on and off thousands of times a second. The share of the time that it "
                           "is on sets the average voltage. A coil or a resistor with a capacitor smooths it"),
+    ('SENSOR', "Sensor", "A mock sensor. You set what it reads, and it gives the volts that a real one would"),
+    ('POTENTIOMETER', "Potentiometer", "A knob that divides a voltage. Its third leg goes back to the source"),
+    ('TRANSISTOR', "Transistor", "A switch without moving parts. A little power on its base lets much more through"),
+    ('BUZZER', "Buzzer", "Beeps while it gets DC"),
 )
 FIELDS = {
     'GENERATOR': ("running", "power_type", "volts", "hertz", "wave_shape", "max_amps", "inner_ohms"),
@@ -58,7 +62,7 @@ FIELDS = {
     'PUMP': ("running", "axis", "psi", "max_gpm", "powered"),
     'VALVE': ("opened", "diameter"),
     'DRAIN': ("opening",),
-    'RESISTOR': ("resistance", "axis", "unrealistic"),
+    'RESISTOR': ("resistance", "max_watts", "axis", "unrealistic"),
     'CAPACITOR': ("capacitor_type", "microfarads", "rated_volts", "ripple_volts", "start_volts", "axis", "unrealistic"),
     'INDUCTOR': ("millihenries", "coil_ohms", "rating", "axis"),
     'DIODE': ("diode_type", "rating", "axis"),
@@ -72,20 +76,32 @@ FIELDS = {
                  "unrealistic"),
     'RECTIFIER': ("rectifier_type", "smoothing", "diode_type", "rating", "axis"),
     'PWM': ("running", "duty", "khz", "diode_type", "rating", "axis"),
+    'SENSOR': ("sensor_type", "degrees", "lux", "inches", "motion", "moisture", "axis"),
+    'POTENTIOMETER': ("position", "resistance", "axis"),
+    'TRANSISTOR': ("transistor_type", "rating", "axis"),
+    'BUZZER': ("volts", "watts"),
 }
 LABELS = {
     ('BATTERY', "fill"): "Charge (%)", ('TANK', "fill"): "Fill (%)",
     ('GENERATOR', "volts"): "Volts", ('LOAD', "volts"): "Rated Volts",
     ('LOAD', "watts"): "Rated Watts", ('PUMP', "volts"): "Motor Volts",
     ('CABLE', "diameter"): "Wire Diameter (mm)", ('PIPE', "diameter"): "Bore (mm)",
+    ('BUZZER', "volts"): "Rated Volts", ('BUZZER', "watts"): "Rated Watts",
+    ('RESISTOR', "max_watts"): "Rated Watts",
     ('MOTOR', "volts"): "Rated Volts", ('MOTOR', "watts"): "Rated Watts",
     ('PUMP', "axis"): "Pushes Toward", ('SOLAR', "max_watts"): "Watts in Full Sun",
-    **{(role, "rating"): "Rating (A)" for role in ('INDUCTOR', 'DIODE', 'RELAY', 'RECTIFIER', 'PWM')},
+    **{(role, "rating"): "Rating (A)" for role in ('INDUCTOR', 'DIODE', 'RELAY', 'RECTIFIER', 'PWM', 'TRANSISTOR')},
     ('CABLE', "rating"): "Rating (A)", ('PIPE', "rating"): "Rating (psi)",
     ('PUMP', "psi"): "Top Pressure (psi)", ('PUMP', "max_gpm"): "Top Flow (gpm)",
 }
 MEASURED = {'TANK', 'BATTERY', 'PIPE', 'CABLE'} | model.RATED
 RESULTS = ("electric_field", "electric_carriers", "fluid_field", "fluid_carriers")
+
+
+def _chosen(self, context):
+    if self.role == 'BUZZER' and not self.is_property_set("volts"):
+        self.volts, self.watts = 5.0, 0.15
+    _changed(self, context)
 
 
 def _changed(self, _context):
@@ -95,13 +111,19 @@ def _changed(self, _context):
 
 ENDS = (('AUTO', "By Place", "Decided by where the meshes meet"),
         ('IN', "In", "The side that takes in"), ('OUT', "Out", "The side that gives out"),
-        ('COIL', "Coil", "The coil of a relay"))
+        ('COIL', "Coil or Base", "The coil of a relay, or the base of a transistor"))
 
 
 class FlowLink(bpy.types.PropertyGroup):
     target: PointerProperty(name="Part", type=bpy.types.Object, update=_changed)
     end: EnumProperty(name="This End", items=ENDS, default='AUTO')
     target_end: EnumProperty(name="Other End", items=ENDS, default='AUTO')
+
+
+class FlowTie(bpy.types.PropertyGroup):
+    """What one end of a cable or pipe follows, and the spot on it."""
+    part: PointerProperty(type=bpy.types.Object)
+    spot: FloatVectorProperty(size=3)
 
 
 class FlowContent(bpy.types.PropertyGroup):
@@ -139,11 +161,13 @@ KINDS = (('DC', "DC", "Direct current: always the same way"),
 
 
 class FlowPart(bpy.types.PropertyGroup):
-    role: EnumProperty(name="Type", items=ROLES, default='NONE', update=_changed)
+    role: EnumProperty(name="Type", items=ROLES, default='NONE', update=_chosen)
     connect: EnumProperty(name="Connect By", default='SCENE', update=_changed, items=(
         ('SCENE', "Network Setting", "Use the setting of the whole network"),) + CONNECT)
     links: CollectionProperty(type=FlowLink)
     cuts: CollectionProperty(type=FlowLink, description="Touching parts that must not connect")
+    tie_a: PointerProperty(type=FlowTie)
+    tie_b: PointerProperty(type=FlowTie)
     contents: CollectionProperty(type=FlowContent)
     running: BoolProperty(name="Running", default=True)
     volts: FloatProperty(name="Volts", default=120.0, min=0.1, soft_max=1000.0)
@@ -234,6 +258,23 @@ class FlowPart(bpy.types.PropertyGroup):
     khz: FloatProperty(name="Frequency (kHz)", default=20.0, min=0.01, soft_max=1000.0,
                        description="Thousands of pulses in each second. Faster pulses need a smaller "
                                    "capacitor or coil")
+    sensor_type: EnumProperty(name="Senses", default='TEMPERATURE', update=_changed, items=[
+        (key, kind.label, kind.text) for key, kind in components.SENSORS.items()])
+    degrees: FloatProperty(name="Temperature (F)", default=72.0, min=-40.0, max=257.0,
+                           description="What the sensor feels. Can be animated")
+    lux: FloatProperty(name="Light (lux)", default=300.0, min=0.0, soft_max=2000.0, max=100000.0,
+                       description="10 is dusk, 300 a lit room and 10,000 daylight. Can be animated")
+    inches: FloatProperty(name="Distance (in)", default=12.0, min=0.0, soft_max=40.0,
+                          description="How far away the thing in front of it is. Can be animated")
+    motion: BoolProperty(name="Something Moves", default=False, description="Can be animated")
+    moisture: FloatProperty(name="Moisture", default=40.0, min=0.0, max=100.0, subtype='PERCENTAGE',
+                            description="0% is dry soil and 100% is water. Can be animated")
+    position: FloatProperty(name="Turned", default=50.0, min=0.0, max=100.0, subtype='PERCENTAGE',
+                            description="How far the knob is turned up. Can be animated")
+    transistor_type: EnumProperty(name="Kind", default='MOSFET', update=_changed, items=(
+        ('NPN', "NPN", "Passes up to 100 times the current that goes into its base. Needs a resistor before "
+                       "the base"),
+        ('MOSFET', "MOSFET", "Opens fully at about 4 V on its gate and takes no current there")))
     start_volts: FloatProperty(name="Volts at Start", default=0.0)
     millihenries: FloatProperty(name="Inductance (mH)", default=100.0, min=0.0001, precision=3)
     coil_ohms: FloatProperty(name="Wire Resistance (ohm)", default=0.5, min=0.0001, precision=3)
@@ -402,6 +443,7 @@ class FlowLook(bpy.types.PropertyGroup):
     softness: _amount("Soft Edges", 'softness', 1.0)
     reach: _amount("Reach", 'reach', 10.0, "How far lightning and waves swing out, in cable widths",
                    usual=4.0)
+    heat: _amount("Radiant Heat", 'heat', 5.0, "How strongly hot resistors glow and radiate", usual=2.0)
     aura: _amount("Aura", 'aura', 5.0, "A glow around machines, stronger with more current",
                   usual=2.0)
 
@@ -430,6 +472,11 @@ class FlowNet(bpy.types.PropertyGroup):
          'OUTLINER_OB_FORCE_FIELD', 1)))
     tree: PointerProperty(type=bpy.types.NodeTree)
     connect: EnumProperty(name="Connect By", items=CONNECT, default='BOTH', update=_changed)
+    suggest: BoolProperty(name="Suggest Fixes", default=True,
+                          description="Try out fixes for what the circuit check finds, and offer the ones that work")
+    follow: BoolProperty(name="Cables Follow Parts", default=True,
+                         description="Keep the ends of cables and pipes on the parts that they touch when those "
+                                     "move. Their length changes along")
     touch_distance: FloatProperty(name="Touch Distance", default=0.01, min=0.0001, precision=4,
                                   subtype='DISTANCE',
                                   description="Meshes closer than this count as touching")
@@ -1160,6 +1207,7 @@ class FLOW_PT_network(FlowPanel, bpy.types.Panel):
             layout.prop(prefs.preferences, "auto_mesh")
         layout.use_property_split = True
         layout.prop(net, "connect")
+        layout.prop(net, "follow")
         col = layout.column(align=True)
         col.prop(net, "frame_start")
         col.prop(net, "frames")
@@ -1405,7 +1453,7 @@ class FLOW_PT_look(LookPanel, bpy.types.Panel):
                  names={'BUBBLES': "Sparks"} if power else None)
         strands = now.movers in {'LIGHTNING', 'WAVES'}
         _sliders(layout, now, "speed", *(("amount", "size") if now.movers != 'NONE' else ()),
-                 *(("reach",) if strands else ()), *(("aura",) if power else ()))
+                 *(("reach",) if strands else ()), *(("aura", "heat") if power else ()))
 
         solid, dots = now.contents == 'LIQUID', now.contents == 'DOTS'
         for key, title, use, names in (
@@ -1566,7 +1614,8 @@ def draw_labels():
 def fields(part, table):
     """The settings to show. A direct current source has no frequency or wave."""
     return [key for key in table[part.role]
-            if part.role != 'GENERATOR' or part.power_type == 'AC' or key not in {"hertz", "wave_shape"}]
+            if (part.role != 'GENERATOR' or part.power_type == 'AC' or key not in {"hertz", "wave_shape"})
+            and (part.role != 'SENSOR' or key in {"sensor_type", "axis", components.SENSORS[part.sensor_type].key})]
 
 
 NODE_FIELDS = {**FIELDS, 'BATTERY': ("technology", "volts", "fill"),
@@ -1579,7 +1628,9 @@ NODE_FIELDS = {**FIELDS, 'BATTERY': ("technology", "volts", "fill"),
                'CONVERTER': ("running", "out_volts"),
                'INVERTER': ("running", "ac_volts", "hertz", "wave_shape"),
                'RECTIFIER': ("rectifier_type", "smoothing"), 'PWM': ("running", "duty", "khz"),
-               'CABLE': ("metal", "diameter"),
+               'SENSOR': ("sensor_type", "degrees", "lux", "inches", "motion", "moisture"),
+               'POTENTIOMETER': ("position", "resistance"), 'TRANSISTOR': ("transistor_type",),
+               'BUZZER': ("volts",), 'CABLE': ("metal", "diameter"),
                'TANK': ("fill",), 'PIPE': ("pipe_wall", "diameter"),
                'PUMP': ("running", "psi", "max_gpm"), 'VALVE': ("opened",)}
 
@@ -1615,6 +1666,8 @@ def draw_node(node, context, layout):
              if name == node.part.name and text not in texts]
     for serious, text in told:
         paragraph(layout, text, node.width, serious)
+        if (serious, node.part.name, text) in check.rows(context.scene.flow_net):
+            fix.draw(layout, node.part.name, text)
 
 
 def paragraph(layout, text, wide, serious, name=""):
@@ -1646,6 +1699,9 @@ def draw_findings(layout, net, wide):
             head.label(text=f"{title} ({len(found)})", icon='CANCEL' if level else 'ERROR')
         for name, text in found:
             paragraph(layout, text[:1].upper() + text[1:], wide, level, name)
+            if name:
+                fix.draw(layout, name, text)
+    layout.prop(net, "suggest")
 
 
 class FLOW_OT_select_part(bpy.types.Operator):
@@ -1692,8 +1748,9 @@ def _in_tree(context):
     return space.type == 'NODE_EDITOR' and space.tree_type == nodes.TREE
 
 
-GROUPS = (("Electricity", ('GENERATOR', 'BATTERY', 'SOLAR', 'CABLE', 'SWITCH', 'LOAD', 'MOTOR', 'LED')),
-          ("Components", ('RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'FUSE', 'RELAY')),
+GROUPS = (("Electricity", ('GENERATOR', 'BATTERY', 'SOLAR', 'CABLE', 'SWITCH', 'LOAD', 'MOTOR', 'LED', 'BUZZER')),
+          ("Components", ('RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'FUSE', 'RELAY', 'TRANSISTOR', 'POTENTIOMETER')),
+          ("Sensors", ('SENSOR',)),
           ("Conversion", ('CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM')),
           ("Fluid", ('SUPPLY', 'TANK', 'PIPE', 'PUMP', 'VALVE', 'DRAIN')))
 NAMES = {role: label for role, label, _text in ROLES}
@@ -1783,7 +1840,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
         self.layout.prop(self, "auto_mesh")
 
 
-CLASSES = (FlowLink, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
+CLASSES = (FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
            *scope.CLASSES, FlowNet,
            FLOW_OT_run,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
@@ -1791,7 +1848,7 @@ CLASSES = (FlowLink, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPa
            FLOW_OT_example, FLOW_OT_export, FLOW_OT_measure, FLOW_OT_add_model, FLOW_OT_use_model,
            FLOW_OT_style, FLOW_OT_save_style, FLOW_OT_remove_style, FLOW_OT_next_style,
            FLOW_OT_surprise, FLOW_OT_reset_style,
-           FLOW_OT_select_part, FLOW_OT_check, stepdown.FLOW_OT_step_down,
+           FLOW_OT_select_part, FLOW_OT_check, stepdown.FLOW_OT_step_down, fix.FLOW_OT_fix,
            FLOW_PT_network, FLOW_PT_check, FLOW_PT_part, FLOW_PT_links,
            FLOW_PT_chemistry, FLOW_PT_examples,
            FLOW_PT_look, FLOW_PT_color, FLOW_PT_display,
@@ -1819,6 +1876,8 @@ def register():
     bpy.types.VIEW3D_MT_add.append(draw_view_add_menu)
     bpy.types.NODE_HT_header.append(draw_header)
     nodes.start()
+    anchor.start()
+    fix.start()
     live.start()
     scope.start()
     workspace.start()
@@ -1831,6 +1890,8 @@ def unregister():
     workspace.stop()
     scope.stop()
     live.stop()
+    fix.stop()
+    anchor.stop()
     nodes.stop()
     bpy.types.NODE_HT_header.remove(draw_header)
     bpy.types.VIEW3D_MT_add.remove(draw_view_add_menu)

@@ -8,6 +8,7 @@ import math
 
 import numpy as np
 
+from . import components
 from .batteries import short
 
 SERIOUS = "!! "
@@ -26,15 +27,19 @@ def rows(net):
     names = [o.name for o in net.id_data.objects if o.type == 'MESH' and o.flow_part.role != 'NONE']
     key = (net.warnings, tuple(names))
     if _rows['key'] != key:
-        # A name can begin with another name, so the longest one that fits is meant.
-        names.sort(key=len, reverse=True)
-        out = []
-        for line in filter(None, net.warnings.split("\n")):
-            serious, line = line.startswith(SERIOUS), line.removeprefix(SERIOUS)
-            name = next((n for n in names if line.startswith((n + " ", n + ":"))), "")
-            out.append((serious, name, line[len(name) + 1:].strip() if name else line))
-        _rows.update(key=key, rows=sorted(out, key=lambda row: not row[0]))
+        _rows.update(key=key, rows=parse(net.warnings.split("\n"), names))
     return _rows['rows']
+
+
+def parse(lines, names):
+    """[(serious, part name, text)] of warnings, the serious ones first."""
+    # A name can begin with another name, so the longest one that fits is meant.
+    names, out = sorted(names, key=len, reverse=True), []
+    for line in dict.fromkeys(filter(None, lines)):
+        serious, line = line.startswith(SERIOUS), line.removeprefix(SERIOUS)
+        name = next((n for n in names if line.startswith((n + " ", n + ":"))), "")
+        out.append((serious, name, line[len(name) + 1:].strip() if name else line))
+    return sorted(out, key=lambda row: not row[0])
 
 
 def level(found, name):
@@ -49,6 +54,7 @@ class Look:
         self.sim, self.part, self.s, self.name = sim, part, part.obj.flow_part, part.obj.name
         self.rows, self.columns, self.out = rows, columns, []
         self.expected = max(sim.net.frames, 1)
+        self.motors = ()
 
     def get(self, key):
         return np.abs(self.rows[:, self.columns.index(key)])
@@ -211,6 +217,9 @@ def _supply(look):
     limit, volts = look.part.rating.watts, s.ac_volts if look.part.role == 'INVERTER' else s.out_volts
     pot = look.get('pot')
     bent = (watts > 0.02 * limit) & (pot < LOW * volts) & (look.get('flow') > 0.98 * limit / volts)
+    for part, speed in look.motors:     # one that starts takes many times its usual current
+        if part in look.sim.reach(look.name, 1, look.sim.passing):
+            bent &= speed > 0.9 * speed.max()
     if not look.part.charging and look.often(bent):
         look.add(False, f"can't give more than {short(limit)} W, so its output falls to "
                  f"{short(pot[bent].min())} V", bent)
@@ -224,8 +233,8 @@ def _part(look):
         _cable(look)
     elif role in {'GENERATOR', 'BATTERY'}:
         _source(look)
-    elif role in {'LOAD', 'PUMP'}:
-        if s.running:
+    elif role in {'LOAD', 'PUMP', 'BUZZER'}:
+        if s.running or role == 'BUZZER':
             _volts(look, s.volts)
     elif role == 'MOTOR':
         if s.running:       # while it starts, it always pulls the voltage down
@@ -238,16 +247,58 @@ def _part(look):
         _rated(look)
 
 
-ONE = {'RESISTOR': _resistor, 'LED': _led, 'CAPACITOR': _capacitor, 'RELAY': _relay, 'FUSE': _fuse}
+def _sensor(look):
+    kind, volts = components.SENSORS[look.s.sensor_type], look.get('across')
+    if volts.max() > 1.02 * kind.high:
+        look.add(True, f"gets {short(volts.max())} V, but this kind stands {short(kind.high)} V at most",
+                 volts > 1.02 * kind.high)
+    weak = (volts < 0.98 * kind.low) & (volts > 0.05)
+    if look.often(weak):
+        look.add(False, f"gets only {short(volts[weak].min())} V. It needs {short(kind.low)} V to work, so its "
+                 "signal stays at 0 V", weak)
+
+
+def _transistor(look):
+    s, amps, base = look.s, look.get('flow'), look.get('coil')
+    limit = s.rating or components.TRANSISTORS[s.transistor_type][1]
+    if amps.max() > limit:
+        look.add(True, f"carries {short(amps.max())} A, above the {short(limit)} A that it stands", amps > limit)
+    if s.transistor_type == 'NPN':
+        most = float(look.rows[:, look.columns.index('store')].max())
+        if most > 0.2:
+            look.add(True, f"gets {short(most)} A into its base, which burns it out. Put a resistor of about "
+                     "1,000 ohm before the base")
+    elif base.max() > 20:
+        look.add(True, f"gets {short(base.max())} V on its gate, which breaks above 20 V", base > 20)
+    drop, heat = look.get('across'), look.get('loss')
+    half = (heat > 1.0) & (drop > 1.0)
+    if look.often(half):
+        look.add(bool(heat.max() > 2.0), f"is only partly on and turns {short(heat.max())} W into heat. "
+                 "Give its base more, up to about " + ("5 V" if s.transistor_type == 'MOSFET' else
+                                                      f"{short(1000 * amps.max() / components.GAIN)} mA"), half)
+
+
+def _potentiometer(look):
+    heat = look.smooth(look.get('loss'), 3.0)
+    if heat > 0.5 and not look.s.unrealistic:
+        look.add(heat > 1.0, f"turns {short(heat)} W into heat, but a usual one stands 0.5 W. Take one with more "
+                 "ohms")
+
+
+ONE = {'SENSOR': _sensor, 'TRANSISTOR': _transistor, 'POTENTIOMETER': _potentiometer, 'RESISTOR': _resistor,
+       'LED': _led, 'CAPACITOR': _capacitor, 'RELAY': _relay, 'FUSE': _fuse}
 
 
 def inspect(sim, tables, columns):
     """The findings about every part, from tables of (frames, parts, columns)."""
     out = []
     for d, table in tables.items():
+        motors = [(p, np.abs(table[:, k, columns.index('speed')])) for k, p in enumerate(sim.parts[d].values())
+                  if p.role == 'MOTOR']
         for k, part in enumerate(sim.parts[d].values()):
             look = Look(sim, part, table[:, k], columns)
             if d == 'ELECTRIC':
+                look.motors = motors
                 _part(look)
             elif part.role == 'PIPE':
                 _pipe(look)

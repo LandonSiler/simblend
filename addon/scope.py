@@ -224,6 +224,8 @@ def _probe(part, head, q):
     here, amps = head[part.nodes[0]], q[part.main]
     if part.off:
         return here, 0.0, here
+    if len(part.nodes) > 1 and part.role in {'SENSOR', 'POTENTIOMETER'}:
+        return head[part.nodes[1]], amps, here
     if part.role in model.LINKED or part.splits:
         if part.role == 'RECTIFIER' and part.splits and part.second is not None:
             amps = amps - q[part.second]        # what its own capacitor takes stays inside
