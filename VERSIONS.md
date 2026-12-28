@@ -1,0 +1,36 @@
+# Versions
+
+Oldest first, with UTC times. `tools/build_zip.py --ref` takes the names in the first column.
+
+| Name | Commit | Saved | What changed |
+|---|---|---|---|
+| entropy_view-0.1.0 | e1c40eb0d510 | 2026-12-27 21:24 | Entropy View 0.1.0: show entropy inside a medium |
+| v0.1.0 | 10e6ad09f32a | 2026-12-27 21:26 | Flow Network 0.1.0: first version |
+| entropy_view-0.1.1 | 22bd507d11b1 | 2026-12-27 21:33 | Entropy View 0.1.1: read baked frames directly |
+| v0.2.0 | 4266f3882f29 | 2026-12-27 21:59 | Flow Network 0.2.0: a network of many meshes |
+| v0.3.0 | 57b28d6b971b | 2026-12-27 22:28 | Flow Network 0.3.0: movement core and packs |
+| flow_aquaponics-0.1.0 | 73634448e54d | 2026-12-27 23:07 | Aquaponics Pack 0.1.0: fish, biofilters and plants |
+| v0.4.0 | 0bf8811fb1e1 | 2026-12-27 23:07 | Flow Network 0.4.0: animated fluid styles |
+| v0.5.0 | a6c881bae9bd | 2026-12-28 00:58 | Flow Network 0.5.0: Sim tab and nodes |
+| v0.6.0 | 83a720eba07a | 2026-12-28 01:30 | Flow Network 0.6.0: drag off a node to add the next part |
+| v0.7.0 | 81e742f136aa | 2026-12-28 02:04 | Flow Network 0.7.0: power styles and low poly models |
+| v0.8.0 | 67d662299c81 | 2026-12-28 03:36 | Flow Network 0.8.0: DC, AC and an oscilloscope |
+| flow_aquaponics-0.1.1 | 3adcec5674a7 | 2026-12-28 04:06 | Aquaponics Pack 0.1.1: live mode |
+| v0.9.0 | cf18b0c7de20 | 2026-12-28 04:06 | Flow Network 0.9.0: live mode |
+| v0.10.0 | 2bdbb61811da | 2026-12-28 04:42 | Flow Network 0.10.0: circuit check and Step Down |
+| v0.11.0 | 8ceefbf3bdf3 | 2026-12-28 05:45 | Flow Network 0.11.0: suggested fixes and sensors |
+| v0.12.0 | 014af2e565f3 | 2026-12-28 05:58 | Flow Network 0.12.0: slow motion |
+| v0.13.0 | a0623c0685e8 | 2026-12-28 06:15 | Flow Network 0.13.0: Parts Guide and new labels |
+| v0.14.0 | 8fdd7464b93f | 2026-12-28 06:56 | Flow Network 0.14.0: charge displays and sunlight |
+| v0.15.0 | a6b8c3594d70 | 2026-12-28 07:34 | Flow Network 0.15.0: rolling oscilloscope |
+| v0.16.0 | 97f93fba5d2d | 2026-12-28 08:27 | Flow Network 0.16.0: breadboard and boards |
+| v0.16.1 | 3e0b43c0c0fc | 2026-12-28 08:31 | Flow Network 0.16.1: board pins checked |
+| v0.17.0 | 4027fc0d6ced | 2026-12-28 09:54 | Flow Network 0.17.0: parts grid, pinouts and specs |
+| flow_controller-0.1.0 | 04fd7e6c4d9c | 2026-12-28 21:21 | Flow Controller 0.1.0: programs for the boards |
+| flow_ai-0.1.0 | b88d2a8fef30 | 2026-12-28 21:21 | Flow Assistant 0.1.0: AI helper |
+| v0.18.0 | 70fd2f814999 | 2026-12-28 21:21 | Flow Network 0.18.0: one simulation, API and JSON |
+| flow_ai-0.1.1 | ee5dc9f07209 | 2026-12-28 21:54 | Flow Assistant 0.1.1: Connect Claude Desktop button |
+| flow_ai-0.2.0 | e4e44ab40498 | 2026-12-28 22:06 | Flow Assistant 0.2.0: modules |
+| v0.19.0 | 1afd1d980376 | 2026-12-28 22:06 | Flow Network 0.19.0: modules |
+| v0.20.0 | 7305b4c8c243 | 2026-12-28 22:43 | Flow Network 0.20.0: Extensions tab |
+| v0.21.0 | 147ce71d1845 | 2026-12-28 23:20 | SimBlend 0.21.0: new name and Network background |

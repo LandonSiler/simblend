@@ -1,7 +1,7 @@
 """Builds the zip that Blender installs, from any version in this repository.
 
 python tools/build_zip.py                        the files as they are now
-python tools/build_zip.py --ref v0.12.0          a tagged version
+python tools/build_zip.py --ref v0.12.0          a version listed in VERSIONS.md
 python tools/build_zip.py --ref flow_ai-0.1.0    an extension from when it was its own add-on
 python tools/build_zip.py --check released.zip   compare the files inside with a released zip
 
@@ -20,10 +20,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXTENSIONS = "addon/extensions/"
 
 
+def commit(name):
+    """The commit of a version, from its tag or else from VERSIONS.md."""
+    if subprocess.run(["git", "-C", ROOT, "rev-parse", "-q", "--verify", name + "^{commit}"], capture_output=True).returncode == 0:
+        return name
+    with open(os.path.join(ROOT, "VERSIONS.md"), encoding="utf-8") as file:
+        for line in file:
+            cells = [cell.strip() for cell in line.split("|")]
+            if len(cells) > 2 and cells[1] == name:
+                return cells[2]
+    sys.exit(f"There is no version called {name}. VERSIONS.md lists them")
+
+
 def files(ref):
     """Path and content of every tracked file, from a version or from the folder as it is."""
     if ref:
-        data = subprocess.run(["git", "-C", ROOT, "archive", "--format=tar", ref], check=True, capture_output=True).stdout
+        data = subprocess.run(["git", "-C", ROOT, "archive", "--format=tar", commit(ref)], check=True, capture_output=True).stdout
         with tarfile.open(fileobj=io.BytesIO(data)) as tar:
             return {m.name: tar.extractfile(m).read() for m in tar if m.isfile()}
     names = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
@@ -39,8 +51,8 @@ def files(ref):
 
 def main():
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ask.add_argument("--ref", help="a tag or commit, instead of the files as they are now")
-    ask.add_argument("--part", help="folder to build, such as addon or entropy_view. Taken from the tag if left out")
+    ask.add_argument("--ref", help="a version from VERSIONS.md, a tag or a commit, instead of the files as they are now")
+    ask.add_argument("--part", help="folder to build, such as addon or entropy_view. Taken from the version if left out")
     ask.add_argument("--check", metavar="ZIP", help="compare with this zip")
     told = ask.parse_args()
     part = told.part

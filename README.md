@@ -25,7 +25,7 @@ python tools/build_zip.py
 
 The zip appears in `dist/`. Install it in Blender with Edit > Preferences > Add-ons > Install from Disk.
 
-To build an older version, name its tag:
+To build an older version, use its name from [VERSIONS.md](VERSIONS.md):
 
 ```
 python tools/build_zip.py --ref v0.12.0
@@ -35,8 +35,9 @@ Add `--check released.zip` to compare the files inside with a released zip.
 
 ## Versions
 
-Each release is one commit with a tag, such as `v0.21.0`, dated when its zip was saved. Before 0.20.0 the extensions were add-ons with zips of
-their own. Their tags carry their name, such as `flow_ai-0.1.0`. They sit in `addon/extensions/` from the start, so that changes are easy to follow.
+Each release is one commit, dated when its zip was saved. [VERSIONS.md](VERSIONS.md) lists them all. Before 0.20.0 the extensions were
+add-ons with zips of their own, so they have their own lines there, such as `flow_ai-0.1.0`. They sit in `addon/extensions/` from the start, so
+that changes are easy to follow.
 
 ## Run the tests
 
