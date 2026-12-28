@@ -10,8 +10,8 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import batteries, build, chemistry, components, display, examples, geometry, grow, look, model, models, nodes, packs, scope, styles, \
-    workspace
+from . import batteries, build, chemistry, components, display, examples, geometry, grow, live, look, model, \
+    models, nodes, packs, scope, styles, workspace
 
 ROLES = (
     ('NONE', "Not a Part", "This mesh takes no part in the network"),
@@ -290,6 +290,7 @@ def _paint(self, _context):
     for field in (net.electric_field, net.fluid_field):
         if field and 'flow_table' in field:
             display.paint(field, net)
+    live.repaint(self.id_data)
 
 
 def _show_colors(now):
@@ -391,7 +392,21 @@ class FlowLook(bpy.types.PropertyGroup):
                   usual=2.0)
 
 
+def _live(self, context):
+    if not live.quiet():
+        clear(context)
+
+
 class FlowNet(bpy.types.PropertyGroup):
+    live: BoolProperty(name="Live", default=True, update=_live,
+                       description="Run by itself while the timeline plays. Changes take effect at the "
+                                   "current frame. When off, press Calculate instead")
+    live_accuracy: EnumProperty(name="Live Accuracy", default='BALANCED', items=(
+        ('FAST', "Fast", "One step per frame, for large networks"),
+        ('BALANCED', "Balanced", "Two steps per frame"),
+        ('PRECISE', "Precise", "Eight steps per frame, for fast changes")))
+    live_loop: BoolProperty(name="Keep Going When Playback Loops", default=False,
+                            description="Continue at the last frame's state instead of starting over")
     look: PointerProperty(type=FlowLook)
     scope: PointerProperty(type=scope.FlowScope)
     power_look: PointerProperty(type=FlowLook)
@@ -412,6 +427,9 @@ class FlowNet(bpy.types.PropertyGroup):
                               soft_max=604800.0,
                               description="Simulated seconds in each second of playback. "
                                           "60 shows a minute every second, 86400 shows a day")
+    detail: EnumProperty(name="Detail", default='MEDIUM', items=(
+        ('LOW', "Low", "Fewer dots and moving pieces, for slow computers and large networks"),
+        ('MEDIUM', "Medium", ""), ('HIGH', "High", "More dots and moving pieces")))
     substeps: IntProperty(name="Steps per Frame", default=2, min=1, max=50,
                           description="More steps follow fast changes more closely")
     chem_steps: IntProperty(name="Chemistry Steps", default=10, min=1, max=1000,
@@ -467,6 +485,7 @@ def add_colors(net, names):
 
 def clear(context):
     net = context.scene.flow_net
+    live.drop()
     for name in RESULTS:
         build.remove_result(getattr(net, name))
         setattr(net, name, None)
@@ -480,28 +499,30 @@ def measure(obj, shape, unit):
     """Note on the part what its mesh can hold."""
     part = obj.flow_part
     if part.role == 'BATTERY':
-        part.measured = batteries.Limits(part, shape.bulk() * unit ** 3 * 1000).text()
+        text = batteries.Limits(part, shape.bulk() * unit ** 3 * 1000).text()
     elif part.role in model.RATED:
-        part.measured = components.Rating(part, part.role, shape, unit).text
+        text = components.Rating(part, part.role, shape, unit).text
     elif part.role in {'PIPE', 'CABLE'}:
-        path, dia = geometry.tube(shape)
-        hold, flow, conduct = (x * unit for x in geometry.bore(shape, path, dia))
+        path = geometry.tube(shape)[0]
+        hold, flow, conduct = (x * unit for x in geometry.bore(shape))
         length = float(geometry.path_lengths(path)[-1]) * unit
-        part.measured = f"Mesh is {length:.3g} m long, "
+        text = f"Mesh is {length:.3g} m long, "
         if part.role == 'PIPE':
             size = math.pi * hold ** 2 / 4 * length
-            part.measured += (f"flows like a {flow * 1000:.3g} mm bore, "
+            text += (f"flows like a {flow * 1000:.3g} mm bore, "
                               f"holds {batteries.short(size / model.GALLON)} gal")
         else:
             rho = part.resistivity * 1e-8 if part.metal == 'CUSTOM' else \
                 model.RESISTIVITY[part.metal]
             wide = min(part.diameter / 1000, hold) if part.diameter and not part.unrealistic \
                 else part.diameter / 1000 or conduct
-            part.measured += (f"{wide * 1000:.3g} mm wire, safe to about "
+            text += (f"{wide * 1000:.3g} mm wire, safe to about "
                               f"{batteries.short(model.safe_amps(math.pi * wide ** 2 / 4, rho))} A")
     else:
         size = shape.room()[0] * unit ** 3
-        part.measured = f"Mesh holds {batteries.short(size / model.GALLON)} gal ({batteries.short(size * 1000)} L)"
+        text = f"Mesh holds {batteries.short(size / model.GALLON)} gal ({batteries.short(size * 1000)} L)"
+    if part.measured != text:
+        part.measured = text
 
 
 def run(context):
@@ -515,6 +536,7 @@ def run(context):
     finally:
         wm.progress_end()
     clear(context)
+    live.set_live(net, False)
     add_colors(net, sim.mix.names)
     for domain, key in (('ELECTRIC', "electric"), ('FLUID', "fluid")):
         field, carriers = display.bake(sim, domain, context.scene)
@@ -552,11 +574,8 @@ def finish(op, context):
     except ValueError as err:
         op.report({'ERROR'}, str(err))
         return {'CANCELLED'}
-    screen = context.screen
-    for area in (screen.areas if screen else ()):
-        # Solid shading hides the colours.
-        if area.type == 'VIEW_3D' and area.spaces.active.shading.type == 'SOLID':
-            area.spaces.active.shading.type = 'MATERIAL'
+    if context.screen:
+        live.show_colors(context.screen)
     net = context.scene.flow_net
     if net.warnings:
         op.report({'WARNING'}, net.warnings.replace("\n", ". "))
@@ -587,7 +606,8 @@ def part_object(context):
 class FLOW_OT_run(ObjectMode, bpy.types.Operator):
     bl_idname = "flow_sim.run"
     bl_label = "Calculate"
-    bl_description = "Work out the whole network over time, ready to play back"
+    bl_description = "Work out the whole network over time and keep the result in the file. " \
+                     "Turns Live off"
 
     def execute(self, context):
         return finish(self, context)
@@ -779,7 +799,7 @@ class FLOW_OT_save_config(ConfigFile, bpy.types.Operator):
 class FLOW_OT_example(ObjectMode, bpy.types.Operator):
     bl_idname = "flow_sim.example"
     bl_label = "Add Example"
-    bl_description = "Build a ready-made network at the 3D cursor and calculate it"
+    bl_description = "Build a ready-made network at the 3D cursor and run it"
     kind: StringProperty()
 
     def execute(self, context):
@@ -797,7 +817,14 @@ class FLOW_OT_example(ObjectMode, bpy.types.Operator):
         made[0].select_set(True)
         context.view_layer.update()
         nodes.ensure(context.scene)
-        done = finish(self, context)
+        if context.scene.flow_net.live and not bpy.app.background:      # it starts by itself
+            live.drop()
+            if context.screen:
+                live.show_colors(context.screen)
+            self.report({'INFO'}, "Press Space to play")
+            done = {'FINISHED'}
+        else:
+            done = finish(self, context)
         nodes.show_all(context, made)
         return done
 
@@ -1043,7 +1070,7 @@ class FLOW_OT_measure(ObjectMode, bpy.types.Operator):
             return {'CANCELLED'}
         try:
             for obj in found:
-                measure(obj, geometry.Shape(obj, depsgraph), unit)
+                measure(obj, geometry.shape_of(obj, depsgraph), unit)
         except ValueError as err:
             self.report({'ERROR'}, str(err))
             return {'CANCELLED'}
@@ -1125,22 +1152,34 @@ class FLOW_PT_network(FlowPanel, bpy.types.Panel):
             layout.prop(net, "density", text="kg/m3")
             layout.prop(net, "viscosity", text="Pa s")
         head, body = layout.panel("flow_accuracy", default_closed=True)
-        head.label(text="Accuracy")
+        head.label(text="Accuracy and Detail")
         if body:
-            body.prop(net, "substeps", text="Steps")
-            body.prop(net, "chem_steps", text="Chemistry")
-        row = layout.row()
+            body.row().prop(net, "live_accuracy", text="Live", expand=True)
+            body.row().prop(net, "detail", expand=True)
+            body.prop(net, "particles", text="Moving Pieces")
+            body.prop(net, "live_loop", text="Go On When Looping")
+            col = body.column(align=True)
+            col.label(text="For Calculate")
+            col.prop(net, "substeps", text="Steps")
+            col.prop(net, "chem_steps", text="Chemistry")
+        row = layout.row(align=True)
         row.scale_y = 1.4
-        row.operator("flow_sim.run", icon='PLAY')
+        row.prop(net, "live", icon='PLAY', toggle=True)
+        row.operator("flow_sim.run", icon='FILE_TICK')
         if net.summary:
             col = layout.column(align=True)
             for line in net.summary.replace(" connections, ", " connections\n").split("\n"):
                 col.label(text=line)
+            if net.live:
+                col.label(text=live.progress(context.scene))
             for line in filter(None, net.warnings.split("\n")):
                 layout.label(text=line, icon='ERROR')
             row = layout.row(align=True)
             row.operator("flow_sim.export", icon='EXPORT')
-            row.operator("flow_sim.clear", text="", icon='TRASH')
+            if not net.live:
+                row.operator("flow_sim.clear", text="", icon='TRASH')
+        elif net.live and net.warnings:
+            layout.label(text=net.warnings, icon='INFO')
 
 
 class FLOW_PT_part(FlowPanel, bpy.types.Panel):
@@ -1300,9 +1339,10 @@ class FLOW_PT_look(LookPanel, bpy.types.Panel):
         old = result and result.get('flow_kind') == 'CARRIERS'
         if not result or old:
             box = layout.box()
-            box.label(text="Calculate again to use the styles" if old else "Calculate once to see "
-                      + ("the electricity" if power else "the fluid"), icon='INFO')
-            box.operator("flow_sim.run", icon='PLAY')
+            what = "the electricity" if power else "the fluid"
+            box.label(text="Calculate again to use the styles" if old else
+                      f"Connect some parts to see {what}" if net.live else
+                      f"Turn on Live or press Calculate to see {what}", icon='INFO')
         row = layout.row(align=True)
         for step, icon in ((-1, 'TRIA_LEFT'), (0, None), (1, 'TRIA_RIGHT')):
             if step:
@@ -1400,10 +1440,6 @@ class FLOW_PT_display(LookPanel, bpy.types.Panel):
                                 ("show_field", "Contents", 'SNAP_VOLUME'),
                                 ("show_particles", "Moving Pieces", 'PARTICLES')):
             grid.prop(net, key, text=text, icon=icon, toggle=True)
-        head, body = layout.panel("flow_look_next", default_closed=True)
-        head.label(text="For the Next Calculation")
-        if body:
-            body.prop(net, "particles")
 
 
 class FLOW_PT_examples(FlowPanel, bpy.types.Panel):
@@ -1579,7 +1615,8 @@ def draw_add_menu(self, context):
 def draw_header(self, context):
     if _in_tree(context):
         row = self.layout.row(align=True)
-        row.operator("flow_sim.run", icon='PLAY')
+        row.prop(context.scene.flow_net, "live", icon='PLAY', toggle=True)
+        row.operator("flow_sim.run", icon='FILE_TICK')
         row.operator("flow_sim.arrange", icon='SNAP_GRID')
         row.prop(context.scene.flow_net.scope, "show", icon='FORCE_HARMONIC', toggle=True)
 
@@ -1644,6 +1681,7 @@ def register():
     bpy.types.VIEW3D_MT_add.append(draw_view_add_menu)
     bpy.types.NODE_HT_header.append(draw_header)
     nodes.start()
+    live.start()
     scope.start()
     workspace.start()
     styles.start()
@@ -1654,6 +1692,7 @@ def unregister():
     styles.stop()
     workspace.stop()
     scope.stop()
+    live.stop()
     nodes.stop()
     bpy.types.NODE_HT_header.remove(draw_header)
     bpy.types.VIEW3D_MT_add.remove(draw_view_add_menu)

@@ -1,8 +1,9 @@
-# Flow Network 0.8.0
+# Flow Network 0.9.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
-battery, pipe, tank or pump. The add-on calculates electricity, fluids and dissolved
-chemicals moving between the parts in real units, then plays the result on the timeline.
+battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
+chemicals moving between the parts in real units. It runs live: connect some parts, press Space,
+and change things while it plays.
 
 Scenes from earlier versions open, and their nodes are made for you. Batteries saved with 0.2.0 need their largest amps and inner
 resistance set again, because those now come from the technology.
@@ -11,7 +12,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.8.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.9.0.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -24,12 +25,12 @@ You can turn that off in the add-on's preferences. In other files, press Open Si
   connection. Its sidebar is open on **Sim**, with all settings of the network and the selected part.
 - The same two sidebar pages, Sim and Look, are in the 3D view of every other tab too.
 
-Selecting a node selects its mesh, and the other way around. After calculating, each node shows its
-values at the current frame, also during playback.
+Selecting a node selects its mesh, and the other way around. Each node shows its values at the current
+frame, also during playback.
 
 ## Try the examples
 
-Use a new, empty scene, because every part in a scene belongs to the same calculation.
+Use a new, empty scene, because every part in a scene belongs to the same network.
 
 - **Electricity:** a generator and a battery feed a lamp and a heater. A switch closes at frame 41.
 - **Solar Power:** a solar panel charges a battery through a converter, and runs a motor and an LED. A
@@ -47,7 +48,7 @@ Use a new, empty scene, because every part in a scene belongs to the same calcul
    also wire existing nodes together. Blue wires carry fluid, yellow wires carry direct
    current (DC) and purple wires carry alternating current (AC).
 3. Move and scale the models as you like, or use your own meshes. Meshes that touch are wired for you.
-4. Press Calculate, then Space. Calculate again after any change to a part.
+4. Press Space to play. Numbers appear as soon as two parts connect.
 
 You can also work without nodes: use Add > Sim Part in the 3D view, or select any mesh and choose its
 Type in the Sim page of the sidebar.
@@ -83,6 +84,27 @@ All settings can be
 keyframed, for example a switch or a valve. A battery shows negative watts while it charges.
 Type a wire diameter for cables, because a thick-looking cable mesh has almost no resistance.
 
+### Live, or Calculate
+
+**Live** is on in new scenes. There is no button to press:
+
+- Change a setting, a wire or a mesh and it takes effect at the current frame, also during playback. What
+  happened before that frame stays as it was.
+- Back at the start frame, everything starts over with the settings as they are now. **Go On When Looping**
+  keeps it running instead when playback reaches the end.
+- A change to how a part starts, such as the fill of a tank or the charge of a battery, sets that part again at once.
+- While Blender has nothing else to do, the add-on works out the frames ahead up to the end of the timeline.
+  The Sim page shows how far it is. You can play before it is done.
+- Animated settings work. With drivers on settings, frames are only worked out as they are played.
+
+**Accuracy and Detail** in the Sim page trades speed for quality. Fast, Balanced and Precise take 1, 2 or 8
+steps per frame, and set how finely the oscilloscope draws. Low, Medium and High detail set the number
+of dots and moving pieces.
+
+**Calculate** turns Live off, works out every frame of Length with its own number of steps, and stores the
+result in the file. Use it for a final result, for the point data described at the end, or to render on a computer
+without the add-on. A stored result does not change until you press Calculate again or turn Live on.
+
 ### DC and AC
 
 Every electric socket says DC or AC, worked out from the sources that reach it. Generators can be
@@ -117,8 +139,8 @@ Part in the sidebar. Each channel can show volts, amps, watts or the volts on th
 
 - **Whole Run** shows every frame, with a line at the current one. AC appears as RMS values here.
 - **Close Up** shows the true waves. One wave of 60 Hz lasts 1/60 s, far less than most
-  frames, so the add-on works out a few waves again in 320 tiny steps each. Go to a frame and press
-  **Capture at This Frame** to look there. Calculate also makes one when the network has AC.
+  frames, so the add-on works out a few waves again in tiny steps. Live, it follows the playhead by itself.
+  With a calculated result, go to a frame and press **Capture at This Frame** to look there.
 - Next to each signal are its lowest, highest, average and RMS value.
 
 ### Simple models
@@ -254,7 +276,7 @@ a rate, for amounts in mol/L and time in seconds. The starter rates are only ill
 
 The Look page changes how the fluid and the electricity are drawn, each with its own style. Pick Fluid
 or Electricity at the top. Everything there works at once, also during playback and
-without calculating again. The motion still follows the calculated levels, flow and direction.
+without starting over. The motion still follows the calculated levels, flow and direction.
 
 Click the picture to choose a style from the gallery, or use the arrows next to it to go through them.
 
@@ -321,6 +343,10 @@ The core only moves things and lets chemicals react. You add what makes or uses 
 - Pipes use Darcy-Weisbach friction (Swamee-Jain, and laminar flow at low speed). Pumps
   follow a curve from top pressure at no flow to no pressure at top flow.
 - The network solver is the kind used for water supply networks.
+- The numbers are worked out on the processor, and the graphics card draws them. A usual network takes one to five
+  milliseconds per frame, so there is little to gain. Blender's graphics card programs also work with about 7
+  digits. With that precision, a test chain of 1,500 parts was up to 0.5 V off. The Aquaponics pack
+  needs about 80 milliseconds per frame, because of its chemistry.
 
 ## What is simplified
 
@@ -342,9 +368,10 @@ The core only moves things and lets chemicals react. You add what makes or uses 
 
 ## Data for other tools
 
-`Electric Network` and `Fluid Network` (`flow_kind = "FIELD"`) hold every frame in the mesh,
+`Electric Network` and `Fluid Network` (`flow_kind = "FIELD"`) hold every frame in the mesh after Calculate,
 in order, so an attribute reshapes to `(flow_frames, flow_points)`. Geometry nodes keep the
 current frame. Point attributes: `flow_value` (0 to 1, the shown quantity), `flow_potential`
 (V or psi), `flow_rate` (A or gpm), `flow_part` (index into `flow_part_names`), `flow_size`,
 `flow_color`, and `chem_<name>` in g/L.
+Live, they hold the current frame only, without the `chem_` attributes.
 While a pack runs, only its main chemicals and the color chemical become attributes. The CSV has all.

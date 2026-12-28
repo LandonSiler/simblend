@@ -145,7 +145,7 @@ def _solid(context, name, role, size, centre=None, end=None, way=None, forward=1
 def make(context, name, role, near):
     """The mesh of a new part. near: (object, side of it that the wire is on) pairs."""
     depsgraph = context.evaluated_depsgraph_get()
-    shapes = [(geometry.Shape(obj, depsgraph), obj, side) for obj, side in near]
+    shapes = [(geometry.shape_of(obj, depsgraph), obj, side) for obj, side in near]
     boxes = _boxes(context, [obj for obj, _side in near])
     usual = ACROSS[_domain(role)]
     if role in model.TUBES and len(shapes) > 1:

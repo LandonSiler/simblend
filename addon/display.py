@@ -29,31 +29,93 @@ def _gather(obj, key, width=1, kind=np.float32, field="value"):
     return data.reshape(-1, width) if width > 1 else data
 
 
-def _grams(obj, name, owner):
-    """g/L of one chemical at every point, or of the whole part where points do not keep it."""
-    if f"chem_{name}" in obj.data.attributes:
-        return _gather(obj, f"chem_{name}").reshape(owner.shape)
-    mixture = table_of(obj)[1]
-    return mixture[np.arange(len(owner))[:, None], owner, list(obj['flow_chemicals']).index(name)]
+class Stored:
+    """The values behind the colours of a calculated network, read back from its object."""
+
+    def __init__(self, obj):
+        self.obj, self.domain = obj, obj['flow_unit_type']
+        self.chemicals = list(obj.get('flow_chemicals', ()))
+        self.owner = _gather(obj, "flow_part", kind=np.int32).reshape(obj['flow_frames'], -1)
+        self.shown = _gather(obj, "flow_size").reshape(self.owner.shape) > 0
+
+    def grams(self, name):
+        """g/L of one chemical at every point, or of the whole part where points do not keep it."""
+        if f"chem_{name}" in self.obj.data.attributes:
+            return _gather(self.obj, f"chem_{name}").reshape(self.owner.shape)
+        mixture = table_of(self.obj)[1]
+        return mixture[np.arange(len(self.owner))[:, None], self.owner, self.chemicals.index(name)]
+
+    def amount(self, mode):
+        if mode == 'LOSS':
+            return table_of(self.obj)[0][np.arange(len(self.owner))[:, None], self.owner,
+                                         COLUMNS.index('loss')]
+        key = {'POTENTIAL': "flow_potential", 'FLOW': "flow_rate"}[mode]
+        return _gather(self.obj, key).reshape(self.owner.shape)
+
+    def mixed(self):
+        """Colours blended beforehand, where there are too many chemicals to keep each one."""
+        if "flow_mix" not in self.obj.data.attributes:
+            return None
+        return _gather(self.obj, "flow_mix", 4, field="color")[:, :3].reshape(self.owner.shape + (3,))
 
 
-def _mixture(obj, owner, chemicals):
-    """Blend the chemicals' colours by mass over plain water."""
-    names = [n for n in obj.get('flow_chemicals', ()) if n in chemicals]
-    if "flow_mix" in obj.data.attributes:       # too many chemicals to keep each one
-        color = _gather(obj, "flow_mix", 4, field="color")[:, :3].reshape(owner.shape + (3,))
-        return color, np.zeros(owner.shape)
-    if not names:
-        return np.broadcast_to(WATER, owner.shape + (3,)), np.zeros(owner.shape)
-    return blend(np.stack([_grams(obj, n, owner) for n in names], -1),
-                 [chemicals[n].color for n in names])
-
-
-def blend(grams, colors):
+def blend(grams, colors, top=0.0):
+    """Mix colours by mass over plain water. top is the most that was there so far."""
     total = grams.sum(axis=-1)
     own = grams @ np.array([tuple(c) for c in colors]) / np.maximum(total, 1e-12)[..., None]
-    strength = 1 - np.exp(-4 * total / max(float(total.max()), 1e-9))
+    strength = 1 - np.exp(-4 * total / max(float(total.max()), top, 1e-9))
     return WATER + (own - WATER) * strength[..., None], strength
+
+
+def color_of(net, domain):
+    return net.fluid_color if domain == 'FLUID' else net.electric_color
+
+
+def largest(values, net):
+    """The largest value of what the colours show now, which gets the brightest colour."""
+    mode = color_of(net, values.domain)
+    if mode == 'MIXTURE':
+        names = [n for n in values.chemicals if n in net.chemicals]
+        return float(sum(values.grams(n) for n in names).max()) if names else 0.0
+    if mode == 'CHEMICAL':
+        name = net.color_chemical
+        return float(values.grams(name).max()) if name in values.chemicals else 0.0
+    # Empty places do not count, but they get the color that would be there.
+    return float((values.amount(mode) * values.shown).max())
+
+
+def tones(values, net, top):
+    """(colours, values from 0 to 1, note) for every point."""
+    mode, shape, note = color_of(net, values.domain), values.owner.shape, ""
+    plain = np.broadcast_to(WATER, shape + (3,)), np.zeros(shape)
+    if mode == 'MIXTURE':
+        names = [n for n in values.chemicals if n in net.chemicals]
+        mixed = values.mixed()
+        if mixed is not None:
+            color, value = mixed, plain[1]
+        elif names:
+            color, value = blend(np.stack([values.grams(n) for n in names], -1),
+                                 [net.chemicals[n].color for n in names], top)
+        else:
+            color, value = plain
+    elif mode == 'CHEMICAL':
+        name = net.color_chemical
+        if name in values.chemicals and name in net.chemicals:
+            value = np.clip(values.grams(name) / max(top, 1e-12), 0, 1)
+            tint = np.array(tuple(net.chemicals[name].color))
+            color = WATER * 0.4 + (tint - WATER * 0.4) * value[..., None]
+        else:
+            note = f"No part holds {name or 'the chemical to color by'}, " \
+                   "so the fluid shows as plain water"
+            color, value = plain
+    else:
+        value = np.clip(values.amount(mode) / max(top, 1e-12), 0, 1)
+        color = ramp(values.domain, value)
+    return color, value, note
+
+
+def put(mesh, key, field, data):
+    mesh.attributes[key].data.foreach_set(field, np.ascontiguousarray(data, np.float32).ravel())
 
 
 def paint(obj, net):
@@ -61,41 +123,138 @@ def paint(obj, net):
 
     Returns a note when there is nothing to show.
     """
-    fluid = obj['flow_unit_type'] == 'FLUID'
-    mode = net.fluid_color if fluid else net.electric_color
-    owner = _gather(obj, "flow_part", kind=np.int32).reshape(obj['flow_frames'], -1)
-    shown, note = _gather(obj, "flow_size").reshape(owner.shape) > 0, ""
-    if mode == 'MIXTURE':
-        color, value = _mixture(obj, owner, net.chemicals)
-    elif mode == 'CHEMICAL':
-        name = net.color_chemical
-        if name in obj.get('flow_chemicals', ()) and name in net.chemicals:
-            value = _norm(_grams(obj, name, owner), floor=True)
-            tint = np.array(tuple(net.chemicals[name].color))
-            color = WATER * 0.4 + (tint - WATER * 0.4) * value[..., None]
-        else:
-            note = f"No part holds {name or 'the chemical to color by'}, " \
-                   "so the fluid shows as plain water"
-            color, value = np.broadcast_to(WATER, owner.shape + (3,)), np.zeros(owner.shape)
-    else:
-        if mode == 'LOSS':
-            source = table_of(obj)[0][np.arange(len(owner))[:, None], owner, COLUMNS.index('loss')]
-        else:
-            source = _gather(obj, {'POTENTIAL': "flow_potential", 'FLOW': "flow_rate"}[mode])
-        source = source.reshape(owner.shape)
-        # Empty places do not count, but they get the color that would be there.
-        value = np.clip(source / max(float((source * shown).max()), 1e-12), 0, 1)
-        color = ramp(obj['flow_unit_type'], value)
-    for key, field, data in (("flow_value", "value", value), ("flow_color", "color", _rgba(color))):
-        obj.data.attributes[key].data.foreach_set(
-            field, np.ascontiguousarray(data, np.float32).ravel())
+    values = Stored(obj)
+    color, value, note = tones(values, net, largest(values, net))
+    put(obj.data, "flow_value", "value", value)
+    put(obj.data, "flow_color", "color", rgba(color))
     obj.data.update()
     return note
 
 
-def _norm(x, floor=False):
-    lo = 0.0 if floor else float(x.min())
-    return (x - lo) / max(float(x.max()) - lo, 1e-12)
+# ---- where the points are, and what they show at each frame
+
+def levels(sim, parts, rec):
+    """Height of the surface in every tank and battery at each frame, in Blender units."""
+    out = np.full((len(rec['level']), len(parts)), look.FULL)
+    for k, part in enumerate(parts):
+        if part.role == 'TANK':
+            out[:, k] = rec['level'][:, k] / sim.unit
+        elif part.role == 'BATTERY':
+            low, high = part.shape.low[2], part.shape.high[2]
+            out[:, k] = low + rec['level'][:, k] * (high - low)
+    return out
+
+
+class Points:
+    """Points through all parts of one network. They stay in place while their values change."""
+
+    def __init__(self, sim, domain):
+        self.sim, self.domain = sim, domain
+        self.parts = parts = list(sim.parts[domain].values())
+        self.contents = []      # the same points for the looks: (part, points, jitter, spacing)
+        self.chemicals = list(sim.mix.names) if domain == 'FLUID' else []
+        fluid = domain == 'FLUID'
+        rows = []       # position, part, radius, node, node, share, flow column, cell, gap
+        branches, idle = len(sim.record[domain]['q'][0]), -1
+        finer = {'LOW': 0.6, 'MEDIUM': 1.0, 'HIGH': 1.6}[sim.net.detail]
+
+        def add(points, k, r, nodes, flow, cell, share=0.0, jitter=0.0, spacing=0.0, gap=0.0):
+            n = len(points)
+            self.contents.append((k, points, np.broadcast_to(jitter, points.shape), spacing or 2 * r))
+            rows.append((points + jitter, *(np.broadcast_to(x, n) for x in (
+                k, r, nodes[0], nodes[1], share, flow, cell, gap))))
+
+        for k, part in enumerate(parts):
+            if part.role in TUBES:
+                total = float(geometry.path_lengths(part.path)[-1])
+                r = 0.45 * part.mesh_radius
+                stops = part.stops or [0.5]
+                for seg, (b, na, nb, p, s) in enumerate(part.segments):
+                    row = sim.pipe_cells[(part.obj.name, seg)] if fluid else None
+                    n = int(np.clip((s - p) * total * finer / (1.6 * part.mesh_radius), 3, 60 * finer))
+                    t = (np.arange(n) + 0.5) / n
+                    cell = np.array(row)[(t * len(row)).astype(int)] if fluid else 0
+                    add(geometry.along(part.path, (p + t * (s - p)) * total), k, r, (na, nb), b, cell, t)
+                # Stretches past the last connection carry nothing.
+                for p, s, node in ((0, stops[0], part.nodes[0]), (stops[-1], 1, part.nodes[-1])):
+                    if (s - p) * total > 2 * part.mesh_radius:
+                        n = int(np.clip((s - p) * total * finer / (1.6 * part.mesh_radius), 1,
+                                        60 * finer))
+                        t = (np.arange(n) + 0.5) / n
+                        add(geometry.along(part.path, (p + t * (s - p)) * total), k, r * 0.6,
+                            (node, node), idle, node)
+                continue
+            store = part.role in {'TANK', 'BATTERY'}
+            points, spacing = part.shape.fill_points(round((10 if store else 5) * finer),
+                                                     part.role == 'TANK')
+            jitter = np.random.default_rng(k).uniform(-0.25, 0.25, points.shape) * spacing
+            node = part.nodes[0]
+            add(points, k, spacing * (0.2 if store else 0.14), (node, node), branches + k, node,
+                jitter=jitter, spacing=spacing, gap=spacing if store else 0.0)
+        columns = [np.concatenate(x) for x in zip(*rows)]
+        self.place, self.owner, self.radius = columns[0], columns[1].astype(int), columns[2]
+        self.nodes = columns[3].astype(int), columns[4].astype(int)
+        self.share, self.flow, self.cell = columns[5], columns[6].astype(int), columns[7].astype(int)
+        self.stored = np.nonzero(columns[8])[0]     # points that a falling level can uncover
+        self.gap = columns[8][self.stored]
+
+    def values(self, rec):
+        return Values(self, rec)
+
+
+class Values:
+    """What every point shows at each frame of a record."""
+
+    def __init__(self, points, rec):
+        self.points, self.rec, self.domain = points, rec, points.domain
+        self.chemicals = points.chemicals
+        frames = len(rec['q'])
+        self.owner = np.broadcast_to(points.owner, (frames, len(points.owner)))
+        self.shown = np.ones(self.owner.shape)
+        level = levels(points.sim, points.parts, rec)
+        at = points.stored
+        self.shown[:, at] = np.clip((level[:, points.owner[at]] - points.place[at, 2]) / points.gap
+                                    + 0.5, 0, 1)
+
+    def amount(self, mode):
+        points, rec, sim = self.points, self.rec, self.points.sim
+        if mode == 'LOSS':
+            return rec['table'][:, points.owner, COLUMNS.index('loss')]
+        fluid = self.domain == 'FLUID'
+        if mode == 'FLOW':
+            flows = np.concatenate((np.abs(rec['q']), rec['table'][:, :, 1],
+                                    np.zeros((len(rec['q']), 1))), axis=1)
+            return flows[:, points.flow] / (GPM if fluid else 1.0)
+        head, (a, b) = rec['head'], points.nodes
+        pots = head[:, a] * (1 - points.share) + head[:, b] * points.share
+        if fluid:
+            pots = (pots - sim.weight * sim.unit * points.place[:, 2]) / PSI
+        return pots
+
+    def grams(self, name):
+        k = self.chemicals.index(name)
+        return self.rec['conc'][:, self.points.cell, k] * self.points.sim.mix.mass[k]
+
+    def mixed(self):
+        return None
+
+
+def describe(sim, domain, parts):
+    """What the numbers of a network belong to, kept with its object."""
+    props = {'flow_unit_type': domain, 'flow_part_names': [p.obj.name for p in parts],
+             'flow_part_roles': [p.role for p in parts], 'flow_columns': list(COLUMNS),
+             'flow_seconds_per_frame': sim.step_seconds}
+    if domain == 'FLUID' and sim.mix.names:
+        props['flow_chemicals'] = list(sim.mix.names)
+        if sim.engine:
+            props['flow_readouts'] = ['|'.join(r) for r in sim.engine.readouts]
+            props['flow_main'] = list(sim.engine.main)
+    return props
+
+
+def mixtures(sim, parts, conc):
+    """g/L of each chemical in each part, at one frame."""
+    return np.stack([conc[sim.cells_of(p)].mean(axis=0) for p in parts]) * sim.mix.mass
 
 
 def bake(sim, domain, scene):
@@ -103,126 +262,60 @@ def bake(sim, domain, scene):
     parts = list(sim.parts[domain].values())
     if not parts or not sim.joints[domain]:
         return None, None
-    net, rec, u = sim.net, sim.record[domain], sim.unit
-    frames = len(rec['q'])
-    head, q, table = rec['head'], rec['q'], rec['table']
-    fluid = domain == 'FLUID'
-    pos, owner, radius, pots, flows, cells, shown = [], [], [], [], [], [], []
-    contents = []       # the same points for the looks: (part, points, jitter, spacing)
-
-    def add(points, k, r, pot, flow, cell, show=None, jitter=0.0, spacing=0.0):
-        n = len(points)
-        contents.append((k, points, np.broadcast_to(jitter, points.shape), spacing or 2 * r))
-        points = points + jitter
-        pos.append(points)
-        owner.append(np.full(n, k))
-        radius.append(np.full(n, r))
-        pots.append(np.broadcast_to(pot, (frames, n)))
-        flows.append(np.broadcast_to(flow, (frames, n)))
-        cells.append(np.broadcast_to(cell, n))
-        shown.append(np.ones((frames, n)) if show is None else show)
-
-    for k, part in enumerate(parts):
-        if part.role in TUBES:
-            total = float(geometry.path_lengths(part.path)[-1])
-            r = 0.45 * part.mesh_radius
-            stops = part.stops or [0.5]
-            for seg, (b, na, nb, p, s) in enumerate(part.segments):
-                row = sim.pipe_cells[(part.obj.name, seg)] if fluid else None
-                n = int(np.clip((s - p) * total / (1.6 * part.mesh_radius), 3, 60))
-                t = (np.arange(n) + 0.5) / n
-                cell = np.array(row)[(t * len(row)).astype(int)] if fluid else 0
-                add(geometry.along(part.path, (p + t * (s - p)) * total), k, r,
-                    head[:, [na]] * (1 - t) + head[:, [nb]] * t, np.abs(q[:, [b]]), cell)
-            # Stretches past the last connection carry nothing.
-            for p, s, node in ((0, stops[0], part.nodes[0]), (stops[-1], 1, part.nodes[-1])):
-                if (s - p) * total > 2 * part.mesh_radius:
-                    n = int(np.clip((s - p) * total / (1.6 * part.mesh_radius), 1, 60))
-                    t = (np.arange(n) + 0.5) / n
-                    add(geometry.along(part.path, (p + t * (s - p)) * total), k, r * 0.6,
-                        head[:, [node]], np.zeros((frames, 1)), node)
-            continue
-        store = part.role in {'TANK', 'BATTERY'}
-        points, spacing = part.shape.fill_points(10 if store else 5, part.role == 'TANK')
-        jitter = np.random.default_rng(k).uniform(-0.25, 0.25, points.shape) * spacing
-        height = points[:, 2] + jitter[:, 2]
-        show = None
-        if part.role == 'TANK':
-            level = rec['level'][:, k] / u
-            show = np.clip((level[:, None] - height) / spacing + 0.5, 0, 1)
-        elif part.role == 'BATTERY':
-            low, high = part.shape.low[2], part.shape.high[2]
-            level = low + rec['level'][:, k] * (high - low)
-            show = np.clip((level[:, None] - height) / spacing + 0.5, 0, 1)
-        node = part.nodes[0]
-        add(points, k, spacing * (0.2 if store else 0.14), head[:, [node]],
-            table[:, [k], 1], node, show, jitter, spacing)
-
-    pos, owner, radius = np.concatenate(pos), np.concatenate(owner), np.concatenate(radius)
-    pots, flows = np.concatenate(pots, axis=1), np.concatenate(flows, axis=1)
-    cells, shown = np.concatenate(cells), np.concatenate(shown, axis=1)
-    if fluid:
-        pots = pots - sim.weight * u * pos[:, 2]
-    unit_pot, unit_flow = (PSI, GPM) if fluid else (1.0, 1.0)
+    net, rec = sim.net, sim.record[domain]
+    frames, table, fluid = len(rec['q']), rec['table'], domain == 'FLUID'
+    points = Points(sim, domain)
+    now = points.values(rec)
+    shown = now.shown
     attrs = [
-        ("flow_value", 'FLOAT', np.zeros_like(shown)), ("flow_size", 'FLOAT', radius * shown),
-        ("flow_color", 'BYTE_COLOR', _rgba(np.zeros(shown.shape + (3,)))),
-        ("flow_potential", 'FLOAT', pots / unit_pot), ("flow_rate", 'FLOAT', flows / unit_flow),
-        ("flow_part", 'INT', np.tile(owner, frames)),
+        ("flow_value", 'FLOAT', np.zeros_like(shown)),
+        ("flow_size", 'FLOAT', points.radius * shown),
+        ("flow_color", 'BYTE_COLOR', rgba(np.zeros(shown.shape + (3,)))),
+        ("flow_potential", 'FLOAT', now.amount('POTENTIAL')),
+        ("flow_rate", 'FLOAT', now.amount('FLOW')), ("flow_part", 'INT', now.owner),
     ]
     if fluid:
         if sim.engine:
             colors = [net.chemicals[n].color for n in sim.mix.names]
-            mixed = blend(rec['conc'][:, cells] * sim.mix.mass, colors)[0]
-            attrs.append(("flow_mix", 'BYTE_COLOR', _rgba(mixed)))
-        for i, name in enumerate(sim.mix.names):
+            mixed = blend(rec['conc'][:, points.cell] * sim.mix.mass, colors)[0]
+            attrs.append(("flow_mix", 'BYTE_COLOR', rgba(mixed)))
+        for name in sim.mix.names:
             if sim.engine and name not in {*sim.engine.main, net.color_chemical}:
                 continue        # fifty substances per point would make huge files
-            attrs.append((f"chem_{name}", 'FLOAT',
-                          rec['conc'][:, cells, i] * sim.mix.mass[i]))
+            attrs.append((f"chem_{name}", 'FLOAT', now.grams(name)))
     label = "Fluid" if fluid else "Electric"
-    names = [p.obj.name for p in parts]
     props = {
-        'flow_unit_type': domain, 'flow_frames': frames, 'flow_frame_start': net.frame_start,
-        'flow_part_names': names, 'flow_part_roles': [p.role for p in parts],
-        'flow_columns': list(COLUMNS), 'flow_seconds_per_frame': sim.step_seconds,
+        **describe(sim, domain, parts), 'flow_frames': frames, 'flow_frame_start': net.frame_start,
         'flow_table': table.astype(float).ravel().tolist(),
     }
     if not fluid:       # where the oscilloscope can start from
         props['flow_states'] = np.concatenate(
-            (rec['state'], np.array(sim.energy)[:, :, None]), axis=2).ravel().tolist()
+            (rec['state'], rec['energy'][:, :, None]), axis=2).ravel().tolist()
     if fluid and sim.mix.names:
-        props['flow_chemicals'] = list(sim.mix.names)
-        amount = np.stack([(rec['conc'][:, sim.cells_of(p)]).mean(axis=1) * sim.mix.mass
-                           for p in parts], axis=1)
-        props['flow_mixture'] = amount.astype(float).ravel().tolist()
+        props['flow_mixture'] = np.array([mixtures(sim, parts, c) for c in rec['conc']]).ravel().tolist()
         if sim.engine:
-            props['flow_readouts'] = ['|'.join(r) for r in sim.engine.readouts]
-            props['flow_main'] = list(sim.engine.main)
             props['flow_life'] = np.nan_to_num(rec['life'], nan=-1.0).ravel().tolist()
     field = build.playback_object(
-        scene, f"{label} Network", np.broadcast_to(pos, (frames,) + pos.shape), attrs, 0,
+        scene, f"{label} Network", np.broadcast_to(points.place, (frames,) + points.place.shape), attrs, 0,
         net.frame_start, 0.55, False,
         {**props, 'flow_kind': 'FIELD'})
     note = paint(field, net)
     if note:
         sim.notes.append(note)
-    routes = Routes(sim, domain, parts)
-    return field, look.bake(sim, domain, scene, parts, field, contents, routes)
+    return field, look.bake(sim, domain, scene, points, field, Routes(sim, domain, parts))
 
 
-def _rgba(color):
+def rgba(color):
     flat = np.ones(color.shape[:-1] + (4,), np.float32)
     flat[..., :3] = color
     return flat
 
 
 class Routes:
-    """The paths that something moves along, and how far it has come at every frame."""
+    """The paths that something moves along."""
 
     def __init__(self, sim, domain, parts):
-        net, q = sim.net, sim.record[domain]['q']
-        routes = []         # (path, branch, sign, radius, part)
+        net, routes = sim.net, []       # (path, branch, sign, radius, part)
         for k, part in enumerate(parts):
             if part.role in TUBES:
                 for b, _na, _nb, p, s in part.segments:
@@ -238,22 +331,27 @@ class Routes:
                 routes.append((np.array((a['point'], b['point'])), a['branch'], 1,
                                0.02 * net.touch_distance + 0.01, parts.index(one)))
         self.paths = [r[0] for r in routes]
+        self.branches = np.array([r[1] for r in routes], int)
+        self.signs = np.array([r[2] for r in routes], float)
         self.radii, self.owners = [r[3] for r in routes], [r[4] for r in routes]
         self.lengths = np.array([geometry.path_lengths(p)[-1] for p in self.paths])
-        if not routes:          # tanks that touch directly
-            self.share = self.pace = self.ride = np.zeros((len(q), 0))
-            return
-        flow = np.stack([q[:, r[1]] * r[2] for r in routes], axis=1)
+        # Speed counts in pipes, so there the flow is divided by the bore.
         areas = np.array([parts[k].hold if parts[k].role == 'PIPE' else 0 for k in self.owners])
-        drive = np.abs(flow)
-        if domain == 'FLUID' and areas.any():
-            drive = drive / np.where(areas > 0, areas, areas[areas > 0].mean())
-        self.share = drive / max(float(drive.max()), 1e-30)
+        self.areas = np.where(areas > 0, areas, areas[areas > 0].mean()) if areas.any() else 1.0
+        self.reach = np.linalg.norm(np.ptp(np.concatenate(self.paths), axis=0)) * 0.012 \
+            if routes else 0.0
+
+    def drive(self, q):
+        """How hard the flow pushes along each route, at every frame."""
+        return np.abs(q[:, self.branches]) / self.areas
+
+    def follow(self, q, top):
+        """(share of the strongest flow, distance moved in each frame) with their directions."""
+        share = self.drive(q) / max(top, 1e-30)
         # Square root keeps slow stretches visibly moving.
-        self.pace = np.where(self.share > 1e-5, np.sqrt(self.share), 0) * np.sign(flow)
-        reach = np.linalg.norm(np.ptp(np.concatenate(self.paths), axis=0)) * 0.012
-        self.ride = np.concatenate((np.zeros((1, len(routes))),
-                                    np.cumsum(self.pace * reach, axis=0)[:-1]))
+        pace = np.where(share > 1e-5, np.sqrt(np.minimum(share, 1)), 0) \
+            * np.sign(q[:, self.branches] * self.signs)
+        return share, pace * self.reach
 
     @staticmethod
     def stretch(part, p, s):
@@ -267,10 +365,26 @@ class Routes:
 # ---- readouts
 
 _cache = {}
+live = {}       # network objects that run live, by name, with what works them out
+
+
+def _running(obj):
+    return live.get(obj.name) if obj.get('flow_live') else None
+
+
+def span(obj):
+    """(first frame, number of frames) that a network has values for."""
+    now = _running(obj)
+    if now:
+        return now.span()
+    return obj.get('flow_frame_start', 1), obj.get('flow_frames', 0)
 
 
 def table_of(obj):
     """(table, mixture, life) arrays of a network object, cached by mesh."""
+    if obj.get('flow_live'):
+        now = _running(obj)
+        return now.tables(obj['flow_unit_type']) if now else (np.zeros((0, 0, 0)), None, None)
     key = (obj.name, obj.data.name, len(obj['flow_table']))
     stamp = obj.get('flow_stamp', 0)
     if _cache.get(key, (None,))[0] != stamp:
@@ -350,8 +464,11 @@ def lines_for(obj, part_name, frame):
     if part_name not in names:
         return []
     k = names.index(part_name)
+    start, count = span(obj)
+    if not count:
+        return []
     table, mixture, life = table_of(obj)
-    f = int(np.clip(frame - obj['flow_frame_start'], 0, obj['flow_frames'] - 1))
+    f = int(np.clip(frame - start, 0, count - 1))
     row = dict(zip(COLUMNS, table[f, k]))
     role = obj['flow_part_roles'][k]
     if obj['flow_unit_type'] == 'ELECTRIC':
@@ -401,7 +518,7 @@ def export_rows(obj):
              for k, _label, u in (t.split('|') for t in obj.get('flow_readouts', ())))]
     for f in range(len(table)):
         for k, name in enumerate(obj['flow_part_names']):
-            row = [obj['flow_frame_start'] + f, round(f * obj['flow_seconds_per_frame'], 6),
+            row = [span(obj)[0] + f, round(f * obj['flow_seconds_per_frame'], 6),
                    name, obj['flow_part_roles'][k].title()]
             row += [f"{v:.6g}" for v in (table[f, k] * scale)[use]]
             if mixture is not None:

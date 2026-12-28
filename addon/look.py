@@ -246,8 +246,10 @@ class _Store:
             self.data[key].append(np.broadcast_to(np.asarray(value), shape))
         self.count += n
 
-    def mesh(self, name):
-        mesh = bpy.data.meshes.new(name)
+    def mesh(self, name, mesh=None):
+        if mesh:
+            mesh.clear_geometry()
+        mesh = mesh or bpy.data.meshes.new(name)
         mesh.from_pydata(np.vstack(self.points).tolist(), [], self.faces)
         for key, width in self.KEYS.items():
             kind = 'FLOAT_VECTOR' if width > 1 else 'INT' if key in self.WHOLE else 'FLOAT'
@@ -257,37 +259,56 @@ class _Store:
         return mesh
 
 
-def bake(sim, domain, scene, parts, field, contents, routes):
+def table(parts, level, through, share, ride, moved, top):
+    """The first points of a look: level, travel, speed and direction of every stretch.
+
+    One row per part, then one per route. top is the strongest current through any part.
+    """
+    frames, first = len(level), len(parts)
+    rows = first + share.shape[1]
+    out = {'a': np.full((frames, rows), FULL), **{k: np.zeros((frames, rows)) for k in 'bcd'}}
+    out['a'][:, :first] = level
+    out['c'][:, :first] = np.sqrt(np.minimum(through / max(top, 1e-30), 1))
+    out['b'][:, first:], out['c'][:, first:] = ride, np.sqrt(np.minimum(share, 1))
+    out['d'][:, first:] = np.sign(moved)
+    return out
+
+
+def bake(sim, domain, scene, points, field, routes):
     """The object that draws the fluid or the electricity.
 
-    contents: (row, points, jitter, spacing) for each group of points inside a part.
+    points: a display.Points with the places inside the parts.
     routes: a display.Routes with the paths that it moves along.
     """
-    store, u, rng = _Store(), sim.unit, np.random.default_rng(0)
-    rec, fluid = sim.record[domain], domain == 'FLUID'
-    frames, first = len(rec['q']), len(parts)
-    rows = first + len(routes.paths)
-    level = np.full((frames, rows), FULL)
-    drive, travel, sign = (np.zeros((frames, rows)) for _ in range(3))
-    through = rec['table'][:, :, 1]
-    drive[:, :first] = np.sqrt(through / max(float(through.max()), 1e-30))
-    for k, part in enumerate(parts):
-        if part.role == 'TANK':
-            level[:, k] = rec['level'][:, k] / u
-        elif part.role == 'BATTERY':
-            low, high = part.shape.low[2], part.shape.high[2]
-            level[:, k] = low + rec['level'][:, k] * (high - low)
-    drive[:, first:], travel[:, first:] = np.sqrt(routes.share), routes.ride
-    sign[:, first:] = np.sign(routes.pace)
-    store.add(TABLE, np.zeros((frames * rows, 3)), a=level.ravel(), b=travel.ravel(),
-              c=drive.ravel(), d=sign.ravel())
+    from . import display
+    rec = sim.record[domain]
+    frames, through = len(rec['q']), rec['table'][:, :, 1]
+    push = routes.drive(rec['q'])
+    share, moved = routes.follow(rec['q'], float(push.max()) if push.size else 0.0)
+    ride = np.concatenate((np.zeros((1, moved.shape[1])), np.cumsum(moved, axis=0)[:-1]))
+    rows = table(points.parts, display.levels(sim, points.parts, rec), through, share, ride, moved,
+                 float(through.max()))
+    mesh = fill(sim, domain, points, routes, rows)
+    return make(scene, domain, mesh, field, frames, len(points.parts) + len(routes.paths),
+                sim.net.frame_start)
+
+
+FINE = {'LOW': 0.5, 'MEDIUM': 1.0, 'HIGH': 2.0}
+
+
+def fill(sim, domain, points, routes, rows, mesh=None):
+    """Everything that a look can need, in a new mesh or in a given one."""
+    store, rng = _Store(), np.random.default_rng(0)
+    parts, contents, fluid, fine = points.parts, points.contents, domain == 'FLUID', FINE[sim.net.detail]
+    first = len(parts)
+    store.add(TABLE, np.zeros((rows['a'].size, 3)), **{k: x.ravel() for k, x in rows.items()})
 
     lengths = np.maximum(routes.lengths, 1e-9)
     start = store.count
     for path in routes.paths:
         centre, side, up, _ = _frames(path, STEPS)
         store.add(ROUTE, centre, side=side, up=up)
-    counts = np.maximum(np.rint(MOST * sim.net.particles * lengths / max(lengths.sum(), 1e-9)),
+    counts = np.maximum(np.rint(MOST * fine * sim.net.particles * lengths / max(lengths.sum(), 1e-9)),
                         2 * MOST)
     for r, n in enumerate(counts.astype(int) if sim.net.particles else ()):
         angle, out = rng.random(n) * 2 * math.pi, 0.72 * routes.radii[r] * np.sqrt(rng.random(n))
@@ -323,15 +344,20 @@ def bake(sim, domain, scene, parts, field, contents, routes):
         low, high = points.min(0), points.max(0)
         size = float((high - low).max())
         store.add(TANK, points, faces, row=k)
-        box, quads, top = _cutter(low, high)
+        box, quads, top = _cutter(low, high, round(26 * math.sqrt(fine)))
         store.add(CUTTER, box, quads, row=k, a=top, b=low[2], c=size, d=high[2])
         if fluid:
             _add_bubbles(store, k, points, faces, size, rng)
     if not fluid:
         for r, path in enumerate(routes.paths):
             _add_arcs(store, first + r, path, routes.radii[r])
+    return store.mesh(f"{'Fluid' if fluid else 'Electric'} Look", mesh)
+
+
+def make(scene, domain, mesh, field, frames, rows, start):
+    """The object that shows a filled mesh."""
+    fluid = domain == 'FLUID'
     name = "Fluid" if fluid else "Electric"
-    mesh = store.mesh(f"{name} Look")
     mats = [_material(f"{name} Body", 'BODY'), _material(f"{name} Pieces", 'PIECES')]
     if not fluid:
         mats += [_material("Electric Arcs", 'ARCS'), _material("Electric Aura", 'AURA')]
@@ -339,11 +365,10 @@ def bake(sim, domain, scene, parts, field, contents, routes):
         mesh.materials.append(mat)
     obj = bpy.data.objects.new(f"{name} Look", mesh)
     scene.collection.objects.link(obj)
-    obj.modifiers.new("Flow Look", 'NODES').node_group = _nodes(
-        field, frames, rows, sim.net.frame_start, mats)
+    obj.modifiers.new("Flow Look", 'NODES').node_group = _nodes(field, frames, rows, start, mats)
     obj.hide_select = True
     for key, val in {'flow_kind': 'LOOK', 'flow_unit_type': domain, 'flow_frames': frames,
-                     'flow_frame_start': sim.net.frame_start}.items():
+                     'flow_frame_start': start}.items():
         obj[key] = val
     return obj
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The oscilloscope of the Sim tab.
 
-Whole Run draws the values that Calculate stored for every frame. One wave of the mains is
+Whole Run draws the values that are stored for every frame. One wave of the mains is
 far shorter than a frame, so Close Up works the network out again in tiny steps, starting
 from the state that it had at one frame.
 """
@@ -52,9 +52,20 @@ def capture(context, frame):
     return sim
 
 
-def trace(sim, waves, window):
-    """(steps, parts, 3) of volts, amps and volts on the In side, with the step length and the
-    frequency. Without alternating current it covers window seconds."""
+def trace(*args):
+    """The whole result of tracing() at once."""
+    for found in tracing(*args):
+        pass
+    return found
+
+
+def tracing(sim, waves, window, fine=STEPS, settle=SETTLE):
+    """Follow the electricity in steps far shorter than a wave.
+
+    Gives None after every step, so a caller can do something else in between, and at last
+    (values, step length, frequency). The values are (steps, parts, 3): volts, amps and volts
+    on the In side. Without alternating current they cover window seconds.
+    """
     net = sim.net
     slow = net.time_scale / (sim.scene.render.fps / sim.scene.render.fps_base) / net.substeps
     sim.clock, sim.starved, sim.step_seconds = 0.0, {}, slow * net.substeps
@@ -77,7 +88,7 @@ def trace(sim, waves, window):
         if part.role == 'RECTIFIER' and part.splits:
             part.charge = float(head[part.nodes[1]])
     if hertz:
-        dt, count, skip = 1 / hertz / STEPS, int(waves * STEPS) + 1, SETTLE * STEPS
+        dt, count, skip = 1 / hertz / fine, int(waves * fine) + 1, settle * fine
     else:
         dt, count, skip = window / 800, 801, 0
     out, q = np.zeros((count, len(parts), 3)), None
@@ -96,8 +107,9 @@ def trace(sim, waves, window):
         if step >= skip:
             out[step - skip] = [_probe(p, head, q) for p in parts]
         sim._advance('ELECTRIC', network, head, q, dt)
+        yield None
     sim.instant = None
-    return out, dt, hertz
+    yield out, dt, hertz
 
 
 def _probe(part, head, q):
@@ -123,6 +135,10 @@ _cache = {}
 
 
 def _close_up(field):
+    """(values, info) of the last capture, or None."""
+    now = display.live.get(field.name) if field.get('flow_live') else None
+    if now:
+        return now.close_up
     if 'flow_scope' not in field:
         return None
     key = (field.name, field.data.name, field.get('flow_stamp', 0), tuple(field['flow_scope_info']),
@@ -130,15 +146,15 @@ def _close_up(field):
     if _cache.get('key') != key:
         steps = int(field['flow_scope_info'][0])
         _cache.update(key=key, data=np.array(field['flow_scope'][:]).reshape(steps, -1, 3))
-    return _cache['data']
+    return _cache['data'], field['flow_scope_info'][:]
 
 
 def lines(context):
     """What the scope shows now: (title, seconds, [(name, what, values)], playhead) or a note."""
     net = context.scene.flow_net
     scope, field = net.scope, net.electric_field
-    if field is None:
-        return "Calculate a network with electricity to see its signals"
+    if field is None or field.get('flow_live') and field.name not in display.live:
+        return "Connect some electric parts to see their signals"
     names = list(field['flow_part_names'])
     roles = list(field['flow_part_roles'])
     wanted = [(row.part.name, row.show) for row in scope.traces if row.use and row.part
@@ -154,10 +170,13 @@ def lines(context):
         return "No channel is on"
     out = []
     if scope.view == 'CLOSE':
-        data = _close_up(field)
-        if data is None:
-            return "Click Capture in the sidebar to look closer at this frame"
-        steps, dt, hertz, at = field['flow_scope_info'][:]
+        found = _close_up(field)
+        if found is None:
+            return "Working it out" if field.get('flow_live') else \
+                "Click Capture in the sidebar to look closer at this frame"
+        data, (steps, dt, hertz, at) = found
+        if data.shape[1] != len(names):
+            return "Working it out"
         for name, what in wanted:
             k = names.index(name)
             column = {'VOLTS': 0, 'AMPS': 1, 'INPUT': 2}.get(what)
@@ -166,7 +185,9 @@ def lines(context):
             out.append((name, what, values))
         kind = f"{hertz:g} Hz" if hertz else "steady"
         return f"Close Up at frame {at:.0f}, {kind}", (steps - 1) * dt, out, None
-    table = display.table_of(field)[0]
+    table, (start, frames) = display.table_of(field)[0], display.span(field)
+    if not frames:
+        return "Working it out"
     for name, what in wanted:
         k = names.index(name)
         role = roles[k]
@@ -176,8 +197,7 @@ def lines(context):
             column = 'loss'
         at = model.COLUMNS.index(column)
         out.append((name, what, table[:, k, at if at < table.shape[2] else 0]))
-    frames = field['flow_frames']
-    head = (context.scene.frame_current - field['flow_frame_start']) / max(frames - 1, 1)
+    head = (context.scene.frame_current - start) / max(frames - 1, 1)
     alternating = table.shape[2] > 8 and table[:, :, 8].any()
     return ("Whole Run" + (", AC as RMS values" if alternating else ""),
             (frames - 1) * field['flow_seconds_per_frame'], out, min(max(head, 0), 1))
@@ -366,7 +386,8 @@ class FLOW_OT_capture(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return context.mode == 'OBJECT' and context.scene.flow_net.electric_field is not None
+        field = context.scene.flow_net.electric_field
+        return context.mode == 'OBJECT' and field is not None and not field.get('flow_live')
 
     def execute(self, context):
         try:
@@ -423,10 +444,11 @@ class FLOW_PT_scope(bpy.types.Panel):
     def draw(self, context):
         layout, scope = self.layout, context.scene.flow_net.scope
         layout.row().prop(scope, "view", expand=True)
-        row = layout.row(align=True)
-        row.operator("flow_sim.capture", icon='RESTRICT_RENDER_OFF')
         field = context.scene.flow_net.electric_field
-        hertz = field and 'flow_scope_info' in field and field['flow_scope_info'][2]
+        found = field and _close_up(field)
+        hertz = found and found[1][2]
+        if not (field and field.get('flow_live')):      # live, it follows along by itself
+            layout.operator("flow_sim.capture", icon='RESTRICT_RENDER_OFF')
         col = layout.column(align=True)
         col.prop(scope, "waves")
         if not hertz:

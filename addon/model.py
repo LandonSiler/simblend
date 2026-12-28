@@ -34,6 +34,7 @@ LIQUIDS = {'WATER': (998.0, 1.0e-3), 'SEAWATER': (1025.0, 1.07e-3), 'GLYCOL': (1
            'OIL': (870.0, 0.05), 'HONEY': (1420.0, 10.0)}
 COLUMNS = ('pot', 'flow', 'watts', 'loss', 'fill', 'store', 'speed', 'across', 'hertz', 'state')
 STATE = ('charge', 'amps', 'turn', 'heat', 'blown', 'pulled', 'want', 'limit', 'load')
+KEPT = STATE + ('supply', 'energy', 'volume', 'speed')      # carried from one frame to the next
 
 
 class Part:
@@ -152,7 +153,7 @@ def touching(scene):
     """[(object, object, end, end)] for every pair of parts whose meshes touch."""
     depsgraph = bpy.context.evaluated_depsgraph_get()
     objs = [o for o in parts_in(scene) if o.data.polygons]
-    shapes = {o: geometry.Shape(o, depsgraph) for o in objs}
+    shapes = {o: geometry.shape_of(o, depsgraph) for o in objs}
     reach, pairs, points = scene.flow_net.touch_distance, [], {o: [] for o in objs}
     for i, a in enumerate(objs):
         for b in objs[i + 1:]:
@@ -178,10 +179,15 @@ def touching(scene):
 
 
 class Simulation:
+    count = 0
+
     def __init__(self, context):
+        Simulation.count += 1
+        self.serial = Simulation.count
         self.scene = scene = context.scene
         self.net = net = scene.flow_net
         self.notes = []
+        self.conc = None        # mixture of every cell, once the first step has made them
         self.instant = None     # seconds into a cycle, while the oscilloscope traces waves
         self.hard = False       # whether rectifiers needed the slower, surer search
         self.unit = scene.unit_settings.scale_length or 1.0
@@ -194,7 +200,7 @@ class Simulation:
         if len(objs) < 2:
             raise ValueError("Give at least two meshes a part type first")
         depsgraph = context.evaluated_depsgraph_get()
-        shapes = {o.name: geometry.Shape(o, depsgraph) for o in objs}
+        shapes = {o.name: geometry.shape_of(o, depsgraph) for o in objs}
         self.parts = {d: {o.name: Part(o, d, shapes[o.name]) for o in objs if d in domains(o)}
                       for d in ('ELECTRIC', 'FLUID')}
         self.joints = {'ELECTRIC': [], 'FLUID': []}
@@ -276,7 +282,7 @@ class Simulation:
         if part.role in TUBES:
             part.path, dia = geometry.tube(shape)
             part.mesh_radius = dia / 2
-            hold, flow, conduct = (x * u for x in geometry.bore(shape, part.path, dia))
+            hold, flow, conduct = (x * u for x in geometry.bore(shape))
             length = float(geometry.path_lengths(part.path)[-1]) * u
             part.length = self._within(s, "Length", s.length, length, "m", least=True)
             wide = self._within(s, "Width", s.diameter / 1000, hold, "mm", 1000)
@@ -840,7 +846,7 @@ class Simulation:
             if flow > 0:
                 stay = max(before[part.obj.name], 0.02 * part.capacity) / flow
                 shortest = min(shortest, 0.5 * stay)
-        return int(np.clip(np.ceil(dt / shortest), 1, self.net.chem_steps))
+        return int(np.clip(np.ceil(dt / shortest), 1, self.chem_steps))
 
     def _feed(self, part, volume, dt):
         """Apply the sources that the user configured on a tank."""
@@ -902,57 +908,126 @@ class Simulation:
 
     # ---- time
 
+    def begin(self, steps=None, chem_steps=None):
+        """Get ready for step(), which works out one frame."""
+        net, scene = self.net, self.scene
+        self.steps, self.chem_steps = steps or net.substeps, chem_steps or net.chem_steps
+        self.dt = net.time_scale / (scene.render.fps / scene.render.fps_base) / self.steps
+        self.step_seconds = self.dt * self.steps
+        self.flows = {'ELECTRIC': None, 'FLUID': None}
+        self.record = {d: dict(head=[], q=[], table=[], level=[], conc=[], life=[], state=[],
+                               energy=[]) for d in self.parts}
+        self.starved, self.kept = {}, None
+        self.unsettled, self.clock = 0, 0.0
+        for part in self.parts['FLUID'].values():
+            part.speed = 0.0
+
+    def step(self, f):
+        """Work out frame f, counted from 0, and move on to the state that the next one starts with."""
+        for step in range(self.steps):
+            self.clock = (f * self.steps + step) * self.dt
+            for d in ('ELECTRIC', 'FLUID'):
+                if not self.parts[d]:
+                    continue
+                head, q, network = self._settle(d, self.flows[d], self.dt)
+                if d == 'FLUID' and self.conc is None:
+                    self.node_count = len(network.fixed)
+                    self._cells()
+                    if self.kept:
+                        self._refill(self.kept)
+                self.unsettled += not network.ok
+                self.flows[d] = q
+                if step == 0:
+                    self._save(d, network, head, q, self.dt)
+                self._advance(d, network, head, q, self.dt)
+
     def run(self, progress=lambda f: None):
         net, scene = self.net, self.scene
-        frames, steps = net.frames, net.substeps
-        dt = net.time_scale / (scene.render.fps / scene.render.fps_base) / steps
-        self.step_seconds = dt * steps
         keyed = any(o.animation_data and (o.animation_data.action or o.animation_data.drivers)
                     for o in parts_in(scene))
         home = scene.frame_current
-        flows = {'ELECTRIC': None, 'FLUID': None}
-        self.record = {d: dict(head=[], q=[], table=[], level=[], conc=[], life=[], state=[])
-                       for d in self.parts}
-        self.energy, self.starved = [], {}
-        unsettled = 0
-        self.clock = 0.0
-        for part in self.parts['FLUID'].values():
-            part.speed = 0.0
+        self.begin()
         try:
-            for f in range(frames):
+            for f in range(net.frames):
                 if keyed:
                     scene.frame_set(net.frame_start + f)
-                for step in range(steps):
-                    self.clock = (f * steps + step) * dt
-                    for d in ('ELECTRIC', 'FLUID'):
-                        if not self.parts[d]:
-                            continue
-                        head, q, network = self._settle(d, flows[d], dt)
-                        if d == 'FLUID' and f == step == 0:
-                            self.node_count = len(network.fixed)
-                            self._cells()
-                        unsettled += not network.ok
-                        flows[d] = q
-                        if step == 0:
-                            self._save(d, network, head, q, dt)
-                        self._advance(d, network, head, q, dt)
-                progress((f + 1) / frames)
+                self.step(f)
+                progress((f + 1) / net.frames)
         finally:
             if keyed:
                 scene.frame_set(home)
-        for d, rec in self.record.items():
+        for rec in self.record.values():
             for key in rec:
                 rec[key] = np.array(rec[key])
-        if unsettled > 0.01 * frames * steps:
-            self.notes.append(f"{unsettled} of {frames * steps * 2} steps did not fully settle, "
-                              "so treat those numbers with care")
-        if self.engine:
-            self.notes += self.engine.alerts()
+        if self.unsettled > 0.01 * net.frames * self.steps:
+            self.notes.append(f"{self.unsettled} of {net.frames * self.steps * 2} steps did not fully "
+                              "settle, so treat those numbers with care")
+        self.notes += self.late_notes()
+
+    def late_notes(self):
+        """Warnings that follow from the whole run so far."""
+        notes = self.engine.alerts() if self.engine else []
         for name, when in self.starved.items():
-            self.clock = when
-            self.notes.append(f"{name} gets too little power from its In side from frame "
-                              f"{self._frame()}, so its output sags")
-        self._check_ratings()
+            notes.append(f"{name} gets too little power from its In side from frame "
+                         f"{self._frame(when)}, so its output sags")
+        return notes + self._check_ratings()
+
+    # ---- the state between two frames
+
+    def state(self):
+        """Everything that carries over to the next frame, by the names of the parts."""
+        out = {}
+        for d, parts in self.parts.items():
+            for name, part in parts.items():
+                keep = {key: getattr(part, key) for key in KEPT if hasattr(part, key)}
+                if d == 'FLUID' and self.conc is not None and part.role != 'SUPPLY':
+                    keep['conc'] = self.conc[self.cells_of(part)]
+                    keep['still'] = dict(getattr(part, 'still', None) or {})
+                out[d, name] = part.role, keep
+        return dict(parts=out, sim=self.serial, flows=dict(self.flows), chemicals=list(self.mix.names),
+                    starved=dict(self.starved), hard=self.hard,
+                    seen=dict(getattr(self.engine, 'seen', None) or {}))
+
+    def adopt(self, state, fresh=()):
+        """Go on from a state. Parts that are new, or named in fresh, keep their own start."""
+        self.starved, self.hard = dict(state['starved']), state['hard']
+        if hasattr(self.engine, 'seen'):
+            self.engine.seen = dict(state['seen'])
+        self.kept = {**state, 'fresh': set(fresh)}
+        for (d, name), (role, keep) in state['parts'].items():
+            part = self.parts[d].get(name)
+            if part is None or part.role != role or name in fresh:
+                continue
+            for key in KEPT:
+                if key in keep and hasattr(part, key):
+                    setattr(part, key, keep[key])
+            if role == 'TANK':
+                part.volume = min(part.volume, part.capacity)
+            elif role == 'BATTERY':
+                part.energy = min(part.energy, part.limits.wh * 3600)
+        if state['sim'] == self.serial:     # otherwise the wiring may differ
+            self.flows = dict(state['flows'])
+        if self.conc is not None:
+            self._refill(self.kept)
+
+    def _refill(self, state):
+        """Put the chemicals of a state back into the tanks and pipes."""
+        self.kept = None
+        have = {name: k for k, name in enumerate(state['chemicals'])}
+        pairs = [(k, have[n]) for k, n in enumerate(self.mix.names) if n in have]
+        if not pairs:
+            return
+        new, old = (list(x) for x in zip(*pairs))
+        for (d, name), (role, keep) in state['parts'].items():
+            part = self.parts[d].get(name)
+            if 'conc' not in keep or part is None or part.role != role or name in state['fresh']:
+                continue
+            cells, rows = self.cells_of(part), keep['conc']
+            if len(rows) != len(cells):     # a pipe that was cut into other pieces
+                rows = rows[np.linspace(0, len(rows) - 1, len(cells)).round().astype(int)]
+            self.conc[np.ix_(cells, new)] = rows[:, old]
+            if hasattr(part, 'still'):
+                part.still = {**part.still, **keep['still']}
 
     def _settle(self, domain, q, dt):
         """Solve one network, repeating while the vessels' outflow limits shift."""
@@ -1028,8 +1103,9 @@ class Simulation:
             push = amps / part.full if s.running else 0.0
             part.turn = max((part.turn + step * push) / (1 + step * s.motor_load / 100), 0.0)
 
-    def _frame(self):
-        return self.net.frame_start + int(self.clock / self.step_seconds)
+    def _frame(self, clock=None):
+        clock = self.clock if clock is None else clock
+        return self.net.frame_start + int(clock / self.step_seconds + 1e-6)
 
     def _component_row(self, part, network, head, q):
         """(volts, amps, watts, watts lost, share, store) of a component."""
@@ -1125,7 +1201,7 @@ class Simulation:
         if domain == 'ELECTRIC':
             rec['state'].append([[float(min(getattr(p, key), 1e30)) for key in STATE]
                                  for p in self.parts[domain].values()])
-            self.energy.append([getattr(p, 'energy', 0.0) for p in self.parts[domain].values()])
+            rec['energy'].append([getattr(p, 'energy', 0.0) for p in self.parts[domain].values()])
         if domain == 'FLUID' and self.engine:
             rec['life'].append(self.engine.report(self.parts[domain].values()))
         if domain == 'FLUID':
@@ -1137,27 +1213,31 @@ class Simulation:
         return rows or list(part.nodes)
 
     def _check_ratings(self):
+        notes = []
         for d, unit, scale, col in (('ELECTRIC', "A", 1.0, 1), ('FLUID', "psi", PSI, 0)):
-            table = self.record[d]['table']
+            table = np.array(self.record[d]['table'])
+            if not len(table):
+                continue
             for k, part in enumerate(self.parts[d].values()):
                 limit = part.obj.flow_part.rating
                 if part.role in TUBES and limit:
                     top = float(table[:, k, col].max()) / scale
                     if top > limit:
-                        self.notes.append(f"{part.obj.name} reaches {top:.3g} {unit}, "
-                                          f"above its {limit:.3g} {unit} rating")
+                        notes.append(f"{part.obj.name} reaches {top:.3g} {unit}, "
+                                     f"above its {limit:.3g} {unit} rating")
                 elif part.role == 'CABLE' and not part.obj.flow_part.unrealistic:
                     top = float(table[:, k, 1].max())
                     if top > part.safe_amps:
-                        self.notes.append(f"{part.obj.name} reaches {top:.3g} A. A cable this thin "
-                                          f"is safe to about {part.safe_amps:.3g} A")
+                        notes.append(f"{part.obj.name} reaches {top:.3g} A. A cable this thin "
+                                     f"is safe to about {part.safe_amps:.3g} A")
                 elif d == 'ELECTRIC':
-                    self._check_component(part, table[:, k])
+                    notes += self._check_component(part, table[:, k])
                 if part.role == 'PIPE' and not part.obj.flow_part.unrealistic:
                     top = float(table[:, k, 6].max())
                     if top > SAFE_SPEED:
-                        self.notes.append(f"{part.obj.name} reaches {top / 0.3048:.3g} ft/s. Pipes "
-                                          f"usually stay under {SAFE_SPEED / 0.3048:.0f} ft/s")
+                        notes.append(f"{part.obj.name} reaches {top / 0.3048:.3g} ft/s. Pipes "
+                                     f"usually stay under {SAFE_SPEED / 0.3048:.0f} ft/s")
+        return notes
 
     def _check_component(self, part, rows):
         """Warn where a component gets more than it can take."""
@@ -1182,8 +1262,7 @@ class Simulation:
         elif role == 'CAPACITOR' and part.through and part.kinds[0] != 'AC':
             most = "sits in line, where it blocks direct current once it is full. Leave its Out " \
                    "side free to smooth the voltage instead"
-        if most:
-            self.notes.append(f"{name} {most}")
+        return [f"{name} {most}"] if most else []
 
 
 ESR = 1e-3              # ohms inside a capacitor

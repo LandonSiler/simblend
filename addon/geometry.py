@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Measure part meshes and find where they touch. World space, Blender units."""
+import functools
 import math
 
 import numpy as np
@@ -9,25 +10,60 @@ from mathutils.bvhtree import BVHTree
 from . import voxel
 
 
-class Shape:
-    """World-space copy of one object's evaluated mesh."""
+def _once(func):
+    """Keep a measurement with its shape, so the same mesh is never measured twice."""
+    @functools.wraps(func)
+    def wrapped(shape, *args):
+        key = (func.__name__, *(a.serial if isinstance(a, Shape) else a for a in args))
+        if key not in shape.known:
+            if len(shape.known) > 300:      # left from neighbours that moved on
+                shape.known.clear()
+            shape.known[key] = func(shape, *args)
+        return shape.known[key]
+    return wrapped
 
-    def __init__(self, obj, depsgraph):
-        ev = obj.evaluated_get(depsgraph)
-        mesh = ev.to_mesh()
-        try:
-            count = len(mesh.vertices) if mesh else 0
-            if not count or not mesh.polygons:
-                raise ValueError(f"{obj.name} has no faces")
-            mesh.calc_loop_triangles()
-            co = np.empty(count * 3, np.float32)
-            mesh.vertices.foreach_get("co", co)
-            tris = np.empty(len(mesh.loop_triangles) * 3, np.int32)
-            mesh.loop_triangles.foreach_get("vertices", tris)
-        finally:
-            ev.to_mesh_clear()
-        world = np.array(obj.matrix_world)
-        self.name = obj.name
+
+_shapes = {}
+
+
+def shape_of(obj, depsgraph):
+    """The Shape of an object. It is only measured again after its mesh or place changed."""
+    data = _read(obj, depsgraph)
+    key = tuple(hash(x.tobytes()) for x in data) + tuple(len(x) for x in data)
+    found = _shapes.get(obj.name)
+    if found is None or found.key != key:
+        if len(_shapes) > 2000:
+            _shapes.clear()
+        found = _shapes[obj.name] = Shape(obj.name, *data)
+        found.key = key
+    return found
+
+
+def _read(obj, depsgraph):
+    """Points and triangles of the evaluated mesh, and the matrix that places it."""
+    ev = obj.evaluated_get(depsgraph)
+    mesh = ev.to_mesh()
+    try:
+        count = len(mesh.vertices) if mesh else 0
+        if not count or not mesh.polygons:
+            raise ValueError(f"{obj.name} has no faces")
+        mesh.calc_loop_triangles()
+        co = np.empty(count * 3, np.float32)
+        mesh.vertices.foreach_get("co", co)
+        tris = np.empty(len(mesh.loop_triangles) * 3, np.int32)
+        mesh.loop_triangles.foreach_get("vertices", tris)
+    finally:
+        ev.to_mesh_clear()
+    return co, tris, np.array(obj.matrix_world)
+
+
+class Shape:
+    """World-space copy of one object's evaluated mesh. Never changed once it is made."""
+    count = 0
+
+    def __init__(self, name, co, tris, world):
+        Shape.count += 1
+        self.name, self.serial, self.known = name, Shape.count, {}
         self._basin = False
         self.verts = co.reshape(-1, 3).astype(float) @ world[:3, :3].T + world[:3, 3]
         # Join vertices in the same place, so separately made caps close the mesh.
@@ -77,6 +113,7 @@ class Shape:
             start = loc + Vector((0, 0, 1e-5))
         return hits % 2 == 1
 
+    @_once
     def cavity(self):
         """Volume, z range and mesh of the inside. Handles a separate inner wall."""
         label = np.arange(len(self.verts))
@@ -168,6 +205,7 @@ class Shape:
         volume, low, high, _ = self.cavity()
         return volume, low[2], high[2]
 
+    @_once
     def fill_points(self, resolution=9, tank=False):
         """Points spread through the inside, for showing a level."""
         if tank and self.basin():
@@ -279,6 +317,7 @@ def _bent(shape, dia):
     return _to_ends(path, points, dia)
 
 
+@_once
 def tube(shape):
     """Centre line and bore diameter of a pipe or cable, bent or straight."""
     path = _straight(shape)
@@ -309,12 +348,14 @@ def tube(shape):
     return path, 2 * float(np.percentile(gaps, 75))
 
 
-def bore(shape, path, dia):
+@_once
+def bore(shape):
     """Equal round pipes for a tube of any section: the widths that hold the same
     volume, that lose the same pressure, and that conduct the same current.
 
-    dia is the width from tube(). Uneven tubes count through the narrow stretches.
+    Uneven tubes count through the narrow stretches.
     """
+    path, dia = tube(shape)
     length = float(path_lengths(path)[-1])
     area = math.pi * dia ** 2 / 4
     flow = dia
@@ -363,6 +404,7 @@ def _to_ends(path, points, dia):
     return np.array(out)
 
 
+@_once
 def contacts(a, b, distance):
     """Centres of the separate places where two shapes touch or overlap."""
     low = np.maximum(a.low, b.low) - distance
@@ -392,6 +434,7 @@ def contacts(a, b, distance):
     return [found[label == k].mean(axis=0) for k in np.unique(label)]
 
 
+@_once
 def nearest_spot(a, b):
     """Midpoint of the closest pair of surface points."""
     best, spot = np.inf, (a.centre + b.centre) / 2

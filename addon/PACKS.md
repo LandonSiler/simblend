@@ -48,7 +48,9 @@ The object needs:
 | `engine(sim, parts)` | An engine for this run, or `None` when the scene does not use the pack |
 
 Optional: `examples`, a list of `(key, label, build)` where `build(context, tools)` makes objects and
-returns them; `color(name)`, a linear RGB colour for a chemical or `None`; and `copy(source, target)`.
+returns them; `color(name)`, a linear RGB colour for a chemical or `None`; `copy(source, target)`; and
+`starting`, paths such as `"flow_aqua.water"` of settings that say how a tank starts. While it runs live, a
+change to one of those starts the tank again.
 Keep settings in your own property group. A tank's `flow_part.behavior` reads `pack_id.key`.
 
 An engine takes over the chemistry of every tank in the scene. Only one can run at a time:
@@ -66,7 +68,8 @@ An engine takes over the chemistry of every tank in the scene. Only one can run 
 | `alerts()` | List of warnings after the run |
 
 `part` has `obj`, `role`, `nodes`, `volume`, `capacity`, `mesh_volume` (m3), `footprint_mesh` (m2)
-and `start_volume`. `sim` has `conc`, `clock` (seconds since the start), `net` and `notes`.
+and `start_volume`. Keep what a tank must remember between steps in `part.still`, a dict of plain
+values, so that live mode can go back to an earlier frame. `sim` has `conc`, `clock` (seconds since the start), `net` and `notes`.
 
 ## Fluid styles
 

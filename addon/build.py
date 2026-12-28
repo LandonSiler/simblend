@@ -14,8 +14,11 @@ FIELDS = {'FLOAT_VECTOR': ("vector", np.float32), 'BYTE_COLOR': ("color", np.flo
           'INT': ("value", np.int32), 'FLOAT': ("value", np.float32)}
 
 
-def _mesh(name, points, attributes):
-    mesh = bpy.data.meshes.new(name)
+def point_mesh(name, points, attributes, mesh=None):
+    """Loose points with attributes, in a new mesh or in a given one."""
+    if mesh:
+        mesh.clear_geometry()
+    mesh = mesh or bpy.data.meshes.new(name)
     mesh.vertices.add(len(points))
     mesh.vertices.foreach_set("co", np.ascontiguousarray(points, np.float32).ravel())
     for key, kind, data in attributes:
@@ -217,7 +220,7 @@ def _playback_nodes(name, points, frames, start, size, scale_attribute, stretch,
 def playback_object(scene, name, points, attributes, stretch, start, glow, show, props):
     """One object that plays back points of shape (frames, count, 3)."""
     frames, count = points.shape[:2]
-    mesh = _mesh(name, points.reshape(-1, 3), attributes)
+    mesh = point_mesh(name, points.reshape(-1, 3), attributes)
     mat = _material(name, glow)
     mesh.materials.append(mat)
     tree = _playback_nodes(name, count, frames, start, 1.0 if show else 0.0, "flow_size",
@@ -230,6 +233,23 @@ def playback_object(scene, name, points, attributes, stretch, start, glow, show,
         obj[key] = val
     obj['flow_points'] = count
     obj['flow_stamp'] = time.time()
+    return obj
+
+
+def live_object(scene, name, mesh, props):
+    """An object with the values of one moment, for a network that runs live."""
+    n = Nodes(name)
+    # Points of no size carry the data. Loose vertices would show as black squares.
+    data = n.node("GeometryNodeMeshToPoints")
+    n.link(n.node("NodeGroupInput").outputs[0], data.inputs["Mesh"])
+    data.inputs["Radius"].default_value = 0.0
+    n.link(data.outputs[0], n.node("NodeGroupOutput").inputs[0])
+    obj = bpy.data.objects.new(name, mesh)
+    scene.collection.objects.link(obj)
+    obj.modifiers.new("Flow Playback", 'NODES').node_group = n.tree
+    obj.hide_select = True
+    for key, val in props.items():
+        obj[key] = val
     return obj
 
 

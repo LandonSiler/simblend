@@ -31,6 +31,41 @@ def pipe_drop(q, length, dia, rough, density, viscosity):
     return np.sign(q) * ((1 - mix) * laminar + mix * turbulent)
 
 
+def _gather(places, values, count):
+    """Sums of complex values that go to the same place."""
+    return np.bincount(places, values.real, count) + 1j * np.bincount(places, values.imag, count)
+
+
+_loose = {}
+
+
+def _pinned(i, j, known):
+    """The known nodes, plus one in each group that nothing holds, since such a group floats.
+
+    The same wiring comes back at every step, so the answers are kept.
+    """
+    key = (i.tobytes(), j.tobytes(), known.tobytes())
+    if key in _loose:
+        return _loose[key]
+    group = np.arange(len(known))
+    while True:
+        low = np.minimum(group[i], group[j])
+        new = group.copy()
+        np.minimum.at(new, i, low)
+        np.minimum.at(new, j, low)
+        if (new == group).all():
+            break
+        group = new
+    known = known.copy()
+    for g in np.unique(group):
+        if not known[group == g].any():
+            known[g] = True
+    if len(_loose) > 100:
+        _loose.clear()
+    _loose[key] = known
+    return known
+
+
 class Network:
     def __init__(self, domain, density=998.0, viscosity=1e-3):
         self.domain = domain
@@ -125,15 +160,10 @@ class Network:
         self.ok = False
         for _ in range(60):
             y = 1 / (own + more)
-            mat = np.zeros((n, n), complex)
-            np.add.at(mat, (i, i), y)
-            np.add.at(mat, (j, j), y)
-            np.add.at(mat, (i, j), -y)
-            np.add.at(mat, (j, i), -y)
+            mat = _gather(np.concatenate((i, j, i, j)) * n + np.concatenate((i, j, j, i)),
+                          np.concatenate((y, y, -y, -y)), n * n).reshape(n, n)
             mat[np.arange(n), np.arange(n)] += 1e-9
-            rhs = np.zeros(n, complex)
-            np.add.at(rhs, i, y * offset)
-            np.add.at(rhs, j, -y * offset)
+            rhs = _gather(i, y * offset, n) - _gather(j, y * offset, n)
             mat[0], rhs[0] = 0, 0       # node 0 is the return path
             mat[0, 0] = 1
             volts = np.linalg.solve(mat, rhs)
@@ -156,22 +186,15 @@ class Network:
         if m == 0:
             self.ok = True
             return head, np.zeros(0)
-        # A group with no fixed node floats, so pin one of its nodes.
-        group = np.arange(n)
-        while True:
-            low = np.minimum(group[self.i], group[self.j])
-            new = group.copy()
-            np.minimum.at(new, self.i, low)
-            np.minimum.at(new, self.j, low)
-            if (new == group).all():
-                break
-            group = new
-        for g in np.unique(group):
-            if not known[group == g].any():
-                known[g] = True
+        known = _pinned(self.i, self.j, known)
         free = np.nonzero(~known)[0]
-        place = np.full(n, -1)
+        # Only the free rows of the matrix are needed. Each branch adds to four of its places.
+        place = np.full(n, len(free))
         place[free] = np.arange(len(free))
+        wide = len(free) + 1
+        a, b = place[self.i], place[self.j]
+        spots = np.concatenate((a * wide + a, b * wide + b, a * wide + b, b * wide + a))
+        fixed = np.where(known, head, 0.0)
         scale = 1e-3 if self.domain == 'FLUID' else 1.0
         q = self.q if self.q is not None and len(self.q) == m else np.full(m, scale)
         q = np.clip(q, self.least, self.most)
@@ -190,17 +213,14 @@ class Network:
                 slope = np.maximum((self._drop(q + d) - self._drop(q - d)) / (2 * d), floor)
             w = 1 / slope
             rest = q - w * h
-            mat = np.zeros((n, n))
-            np.add.at(mat, (self.i, self.i), w * self.gain ** 2)
-            np.add.at(mat, (self.j, self.j), w)
-            np.add.at(mat, (self.i, self.j), -w * self.gain)
-            np.add.at(mat, (self.j, self.i), -w * self.gain)
-            rhs = np.zeros(n)
-            np.add.at(rhs, self.i, -rest * self.gain)
-            np.add.at(rhs, self.j, rest)
+            across = w * self.gain
+            mat = np.bincount(spots, np.concatenate((across * self.gain, w, -across, -across)),
+                              wide * wide).reshape(wide, wide)[:-1, :-1]
+            # Branches to nodes of known potential go to the right side of the equations.
+            rhs = np.bincount(self.i, across * fixed[self.j] - rest * self.gain, n) \
+                + np.bincount(self.j, across * fixed[self.i] + rest, n)
             if len(free):
-                rhs = rhs[free] - mat[np.ix_(free, np.nonzero(known)[0])] @ head[known]
-                head[free] = np.linalg.solve(mat[np.ix_(free, free)], rhs)
+                head[free] = np.linalg.solve(mat, rhs[free])
             target = rest + w * (self.gain * head[self.i] - head[self.j])
             change = np.abs(target - q).sum()
             total = np.abs(target).sum()
@@ -234,15 +254,13 @@ def mix_step(volume_old, volume_new, conc, links, inflow, dt, keep=None):
     # Whatever is needed to balance the cell leaves to drains or spills.
     lost = np.maximum(came - (volume_new - volume_old) / dt - out, 0)
     rhs = (volume_old / dt)[:, None] * conc + inflow
-    if keep is None:
-        keep = np.zeros_like(conc)
     result = np.empty_like(conc)
     # Chemicals that are held back alike share one matrix.
-    kinds, which = np.unique(keep, axis=1, return_inverse=True)
+    kinds, which = (np.zeros((n, 1)), np.zeros(conc.shape[1], int)) if keep is None else \
+        np.unique(keep, axis=1, return_inverse=True)
     for k in range(kinds.shape[1]):
         go = 1 - kinds[:, k]
-        mat = np.zeros((n, n))
-        np.add.at(mat, (dst, src), -q * go[src])
+        mat = np.bincount(dst * n + src, -q * go[src], n * n).reshape(n, n)
         mat[np.arange(n), np.arange(n)] += volume_new / dt + (out + lost) * go + 1e-15
         pick = which.ravel() == k
         result[:, pick] = np.linalg.solve(mat, rhs[:, pick])

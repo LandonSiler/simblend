@@ -625,7 +625,7 @@ def _refresh():
     try:
         refresh(bpy.context.scene, measure)
     except ValueError:
-        pass            # a mesh without faces; Calculate explains it
+        pass            # a mesh without faces; the Sim page explains it
     return None
 
 
@@ -674,9 +674,6 @@ def _follow(scene):
 @persistent
 def _on_change(scene, depsgraph):
     if _state['busy'] or _state['timer'] or scene.flow_net.tree is None:
-        return
-    screen = bpy.context.screen
-    if screen and screen.is_animation_playing:
         return
     moved = not _state['slow'] and any(
         (u.is_updated_transform or u.is_updated_geometry) and isinstance(u.id, bpy.types.Object)
