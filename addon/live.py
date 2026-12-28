@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from . import build, display, fix, geometry, look, model, nodes, packs, scope, slow, workspace
+from . import build, display, fix, geometry, look, model, nodes, packs, scope, slow, sun, workspace
 
 KEYS = {'ELECTRIC': "electric", 'FLUID': "fluid"}
 # Steps per frame, chemistry steps, steps per wave and settling waves of the oscilloscope
@@ -111,7 +111,7 @@ class Setup:
                             _plain(getattr(net, key)) for key in (
                                 "connect", "touch_distance", "contact_ohms", "frame_start", "time_scale",
                                 "live_accuracy", "liquid", "density", "viscosity", "reactions", "detail",
-                                "particles", "show_ground") if f"flow_net.{key}" not in moving))
+                                "particles", "show_ground") if f"flow_net.{key}" not in moving), sun.signature(scene))
 
     def pose(self, frame):
         """Give animated settings their values at a frame. Returns the old ones."""
@@ -348,7 +348,7 @@ class Run:
                 look.apply(seen, net.look if d == 'FLUID' else net.power_look, net.show_field,
                            net.show_particles)
             held = {}
-            for letter in 'abcd':
+            for letter in rows:
                 held[letter] = np.empty(len(mesh.vertices), np.float32)
                 mesh.attributes[f"look_{letter}"].data.foreach_get("value", held[letter])
             self.held[d] = mesh.name, held
@@ -360,8 +360,8 @@ class Run:
         rec, routes, top = self._slice(d, i), self.routes[d], self.tops
         share, moved = routes.follow(rec['q'], top[d, 'push'])
         return look.table(self.points[d].parts, display.levels(self.sim, self.points[d].parts, rec),
-                          rec['table'][:, :, 1], share, self.rides[d][i][None], moved, top[d, 'through'],
-                          rec['table'][:, :, model.COLUMNS.index('warmth')])
+                          rec['table'], share, self.rides[d][i][None], moved, top[d, 'through'],
+                          look.tracks(self.sim.scene, self.points[d].parts, [self.start + self.base + i]))
 
     def _top(self, d, net):
         """The strongest value of the shown colour so far."""
@@ -541,6 +541,14 @@ def _show(scene, again=False):
         now.show(again)
 
 
+def _place(obj, depsgraph):
+    """Something that changes with the shape or place of a part. An animated panel may move while all runs on."""
+    shape = geometry.shape_of(obj, depsgraph)
+    if obj.flow_part.role == 'SOLAR' and sun.moving(obj) and not sun.odd(obj):
+        return shape.key[:2]
+    return shape.serial
+
+
 def refresh(scene, create=True):
     """Bring the run up to date with the scene. Returns whether anything changed."""
     global _run
@@ -553,7 +561,7 @@ def refresh(scene, create=True):
         _state['moved'] = False
         depsgraph = bpy.context.evaluated_depsgraph_get()
         try:
-            places = [geometry.shape_of(obj, depsgraph).serial for obj in setup.objs]
+            places = [_place(obj, depsgraph) for obj in setup.objs]
         except ValueError:
             places = None
         if places == run.places:
@@ -563,7 +571,7 @@ def refresh(scene, create=True):
     _state['moved'] = False
     depsgraph = bpy.context.evaluated_depsgraph_get()
     try:
-        run.places = [geometry.shape_of(obj, depsgraph).serial for obj in setup.objs]
+        run.places = [_place(obj, depsgraph) for obj in setup.objs]
     except ValueError:
         run.places = None
     if create:
@@ -743,6 +751,7 @@ def drop():
     """Forget the run. The objects stay."""
     global _run
     fix.forget()
+    sun.look_again()
     _run = None
     _state['moved'] = True
     display.live.clear()
@@ -775,6 +784,7 @@ def _on_frame(scene, _depsgraph=None):
 
 @persistent
 def _on_change(_scene, depsgraph):
+    sun.changed(depsgraph.updates)
     if not _state['moved'] and any(u.is_updated_transform or u.is_updated_geometry for u in depsgraph.updates
                                    if isinstance(u.id, bpy.types.Object) and u.id.type == 'MESH'
                                    and u.id.original.flow_part.role != 'NONE'):
@@ -790,6 +800,7 @@ def _before_swap(*_):
 
 @persistent
 def _on_load(*_):
+    sun.forget()
     drop()
 
 

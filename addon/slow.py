@@ -115,9 +115,9 @@ class Slow:
             + turns * self.rides[-1]
         ride = ride * fps(self.scene) * net.slow_seconds
         top = max(float(self.rec['table'][:, :, 1].max()), 1e-30)
-        rows = look.table(points.parts, display.levels(self.sim, points.parts, rec), rec['table'][:, :, 1],
+        rows = look.table(points.parts, display.levels(self.sim, points.parts, rec), rec['table'],
                           self.share[i:i + 1], ride[None], self.moved[i:i + 1], top,
-                          rec['table'][:, :, model.COLUMNS.index('warmth')])
+                          look.tracks(self.scene, points.parts, [self.frame]))
         run.put(net, 'ELECTRIC', points, points.values(rec), rows, self.brightest)
         self.shown = where
 

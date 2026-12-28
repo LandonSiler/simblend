@@ -13,14 +13,14 @@ import math
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-from . import build, geometry
+from . import build, components, geometry, sun
 from .model import COLUMNS, TUBES
 
-TABLE, ROUTE, MOVER, CONTENT, BUBBLE, TANK, CUTTER, SOLID, TUBE, ARC, AURA, HEAT, GROUND = range(13)
-VERSION = 12        # of the nodes. Files with older ones get them made again
+TABLE, ROUTE, MOVER, CONTENT, BUBBLE, TANK, CUTTER, SOLID, TUBE, ARC, AURA, HEAT, GROUND, CHARGE, PHOTON = range(15)
+VERSION = 13        # of the nodes. Files with older ones get them made again
 STEPS = 48          # samples along each route
 MOST = 3            # movers are stored for this many times the wanted number
 FULL = 1e9          # level of parts that are always full
@@ -30,13 +30,16 @@ SHELLS = 3          # waves of heat around a hot resistor
 STRANDS = 3         # arcs along each cable
 JAG = 4             # rings of an arc between two of its corners
 STORES = {'TANK', 'BATTERY'}
+CHARGED = {'BATTERY', 'CAPACITOR'}
+SLICES = 16         # heights at which the skin of a battery is cut, so its top stays level
+PHOTONS = 90        # pieces of light on a panel in full sun
 
 DEFAULTS = {
     'contents': 'DOTS', 'movers': 'STREAKS', 'speed': 1.0, 'amount': 1.0, 'size': 1.0,
     'length': 3.0, 'dot_size': 1.0, 'drift': 0.3, 'waves': 0.3, 'bubbles': 0.0, 'foam': 0.0,
     'pulse': 0.0, 'pulse_spacing': 4.0, 'swell': 0.0, 'tint': 0.0, 'tint_color': (0.02, 0.3, 0.8),
     'opacity': 0.6, 'gloss': 0.8, 'glow': 0.3, 'piece_opacity': 1.0, 'piece_glow': 1.0,
-    'softness': 0.0, 'reach': 1.0, 'aura': 0.0, 'heat': 1.0,
+    'softness': 0.0, 'reach': 1.0, 'aura': 0.0, 'heat': 1.0, 'photons': 1.0,
 }
 STYLES = {
     'Particles': {},
@@ -261,20 +264,52 @@ class _Store:
         return mesh
 
 
-def table(parts, level, through, share, ride, moved, top, warmth):
+def table(parts, level, values, share, ride, moved, top, places=None):
     """The first points of a look: level, travel, speed and direction of every stretch.
 
-    One row per part, then one per route. top is the strongest current through any part,
-    and warmth how many degrees hotter than the room every part is.
+    One row per part, then one per route, then one per solar panel with its shift and its turn.
+    values: the table of a record. top: the strongest current through any part. places: see tracks().
+    Batteries and capacitors also have their charge in e and the way that it changes in f, and
+    panels their light in g and its two angles in b and d.
     """
-    frames, first = len(level), len(parts)
-    rows = first + share.shape[1]
-    out = {'a': np.full((frames, rows), FULL), **{k: np.zeros((frames, rows)) for k in 'bcd'}}
+    def get(key):
+        return values[:, :, COLUMNS.index(key)]
+
+    through, warmth, many = get('flow'), get('warmth'), 0 if places is None else places.shape[1]
+    frames, first, last = len(level), len(parts), len(parts) + share.shape[1]
+    rows = last + many
+    out = {'a': np.full((frames, rows), FULL), **{k: np.zeros((frames, rows)) for k in 'bcdefg'}}
+    if many:
+        for k, key in enumerate('abcdefg'):
+            out[key][:, last:] = places[:, :, k]
     out['a'][:, :first] = level
     out['c'][:, :first] = np.sqrt(np.minimum(through / max(top, 1e-30), 1))
     out['d'][:, :first] = np.minimum(np.maximum(warmth, 0) / 300, 2) ** 0.7
-    out['b'][:, first:], out['c'][:, first:] = ride, np.sqrt(np.minimum(share, 1))
-    out['d'][:, first:] = np.sign(moved)
+    out['b'][:, first:last], out['c'][:, first:last] = ride, np.sqrt(np.minimum(share, 1))
+    out['d'][:, first:last] = np.sign(moved)
+    for k, part in enumerate(parts):
+        if part.role in CHARGED:
+            into = get('watts')[:, k] * (-1 if part.role == 'BATTERY' else 1)
+            some = through[:, k] > 1e-4 * max(top, 1e-30)
+            out['e'][:, k] = get('fill')[:, k]
+            out['f'][:, k] = np.sign(into) * some * np.maximum(out['c'][:, k], 0.35)
+        elif part.role == 'SOLAR':
+            out['g'][:, k], out['b'][:, k], out['d'][:, k] = get('light')[:, k], get('azimuth')[:, k], get('elevation')[:, k]
+    return out
+
+
+def tracks(scene, parts, frames):
+    """Shift and turn of every solar panel since it was measured: (frames, panels, 7)."""
+    found = [p for p in parts if p.role == 'SOLAR']
+    out = np.zeros((len(frames), len(found), 7))
+    out[:, :, 3] = 1.0
+    for k, part in enumerate(found):
+        for f, frame in enumerate(frames):
+            moved = sun.track(scene, part.obj, part.shape.matrix, frame)
+            if moved is None:
+                break
+            out[f, k, :3] = moved[1]
+            out[f, k, 3:] = Matrix(moved[0]).to_quaternion()
     return out
 
 
@@ -286,15 +321,15 @@ def bake(sim, domain, scene, points, field, routes):
     """
     from . import display
     rec = sim.record[domain]
-    frames, through = len(rec['q']), rec['table'][:, :, 1]
+    frames = len(rec['q'])
     push = routes.drive(rec['q'])
     share, moved = routes.follow(rec['q'], float(push.max()) if push.size else 0.0)
     ride = np.concatenate((np.zeros((1, moved.shape[1])), np.cumsum(moved, axis=0)[:-1]))
-    rows = table(points.parts, display.levels(sim, points.parts, rec), through, share, ride, moved,
-                 float(through.max()), rec['table'][:, :, COLUMNS.index('warmth')])
+    rows = table(points.parts, display.levels(sim, points.parts, rec), rec['table'], share, ride, moved,
+                 float(rec['table'][:, :, 1].max()),
+                 tracks(sim.scene, points.parts, range(sim.net.frame_start, sim.net.frame_start + frames)))
     mesh = fill(sim, domain, points, routes, rows)
-    return make(scene, domain, mesh, field, frames, len(points.parts) + len(routes.paths),
-                sim.net.frame_start)
+    return make(scene, domain, mesh, field, frames, rows['a'].shape[1], sim.net.frame_start)
 
 
 FINE = {'LOW': 0.5, 'MEDIUM': 1.0, 'HIGH': 2.0}
@@ -340,6 +375,11 @@ def fill(sim, domain, points, routes, rows, mesh=None):
             _add_aura(store, part, k)
             if part.role == 'RESISTOR':
                 _add_heat(store, part, k)
+            elif part.role in CHARGED:
+                _add_charge(store, part, k)
+            elif part.role == 'SOLAR':
+                panels = [p for p in parts if p.role == 'SOLAR']
+                _add_photons(store, part, k, first + len(routes.paths) + panels.index(part), fine, rng)
         if k in machines:
             continue
         points, faces = _body(part.shape, part.role == 'TANK')
@@ -369,7 +409,8 @@ def make(scene, domain, mesh, field, frames, rows, start):
     mats = [_material(f"{name} Body", 'BODY'), _material(f"{name} Pieces", 'PIECES')]
     if not fluid:
         mats += [_material("Electric Arcs", 'ARCS'), _material("Electric Aura", 'AURA'),
-                 _material("Radiant Heat", 'HEAT'), _material("Ground", 'GROUND')]
+                 _material("Radiant Heat", 'HEAT'), _material("Ground", 'GROUND'),
+                 _material("Charge Level", 'CHARGE'), _material("Light", 'PHOTON')]
     for mat in mats:
         mesh.materials.append(mat)
     obj = bpy.data.objects.new(f"{name} Look", mesh)
@@ -427,6 +468,46 @@ def _add_heat(store, part, k):
         store.add(HEAT, verts, tris, row=k, side=normals, b=shell, c=size)
 
 
+def _add_charge(store, part, k):
+    """A skin that covers a battery up to its charge."""
+    verts, tris = part.shape.verts, part.shape.tris
+    low, high = float(part.shape.low[2]), float(part.shape.high[2])
+    if len(tris) < 6000:
+        bm = bmesh.new()
+        spots = [bm.verts.new(v) for v in verts]
+        for tri in tris:
+            try:
+                bm.faces.new([spots[i] for i in tri])
+            except ValueError:
+                pass
+        for z in np.linspace(low, high, SLICES + 1)[1:-1]:
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=1e-7, plane_co=(0, 0, z),
+                                   plane_no=(0, 0, 1))
+        bmesh.ops.triangulate(bm, faces=bm.faces[:])
+        bm.verts.index_update()
+        verts = np.array([v.co for v in bm.verts])
+        tris = np.array([[v.index for v in f.verts] for f in bm.faces])
+        bm.free()
+    size = float((part.shape.high - part.shape.low).min())
+    store.add(CHARGE, verts, tris, row=k, side=_normals(verts, tris) * 0.02 * size, b=low, c=max(high - low, 1e-9))
+
+
+def _add_photons(store, part, k, place, fine, rng):
+    """Seeds of light all over a panel, each with the way that its face looks."""
+    shape, count = part.shape, int(PHOTONS * fine * MOST * 2)       # half of them look away from the light
+    a, b, c = (shape.verts[shape.tris[:, i]] for i in range(3))
+    normals = np.cross(b - a, c - a)
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    at = np.cumsum(shape.areas) / shape.area
+    pick = np.minimum(np.searchsorted(at, (np.arange(count) + rng.random(count)) / count), len(at) - 1)
+    u, v = rng.random((2, count, 1))
+    flip = u + v > 1
+    u, v = np.where(flip, 1 - u, u), np.where(flip, 1 - v, v)
+    wide = math.sqrt(components.widest(shape))
+    store.add(PHOTON, a[pick] + u * (b - a)[pick] + v * (c - a)[pick], row=k, base=place, side=normals[pick],
+              a=rng.random(count), d=rng.permutation(count) / count * MOST, c=wide, e=0.008 * wide)
+
+
 def _add_ground(store, path, size):
     """The ground symbol: a lead down from a part, and three bars that get shorter."""
     top, end = path[1], path[-1]
@@ -481,7 +562,7 @@ def _add_bubbles(store, k, points, faces, size, rng, count=160):
 # ---- nodes
 
 def _nodes(field, frames, rows, start, mats):
-    body_mat, piece_mat, arc_mat, aura_mat, heat_mat, ground_mat = (*mats, *[None] * 4)[:6]
+    body_mat, piece_mat, arc_mat, aura_mat, heat_mat, ground_mat, charge_mat, light_mat = (*mats, *[None] * 6)[:8]
     n = build.Nodes(mats[0].name.replace("Body", "Look"))
     link, m, vec, value, compare = n.link, n.math, n.vector, n.value, n.compare
     named, mix = n.named, n.mix
@@ -732,11 +813,66 @@ def _nodes(field, frames, rows, start, mats):
         link(compare('GREATER_THAN', named('FLOAT', "flow_warm"), 0.04), some.inputs["Selection"])
         return n.paint(some.outputs["Selection"], heat_mat)
 
+    def charge():
+        """A skin that rises and falls with the charge, and goes from red over yellow to green."""
+        fill, change = sample('FLOAT', e, spot), sample('FLOAT', f, spot)
+        tones = mix(m('MINIMUM', m('MULTIPLY', fill, 2.0), 1.0), (0.9, 0.02, 0.01, 1), (1.0, 0.55, 0.02, 1), 'RGBA')
+        tones = mix(m('MINIMUM', m('MAXIMUM', m('SUBTRACT', m('MULTIPLY', fill, 2.0), 1.0), 0.0), 1.0), tones,
+                    (0.03, 0.85, 0.12, 1), 'RGBA')
+        skin = keep_attribute(only(CHARGE), "flow_color", 'FLOAT_COLOR', tones)
+        out = vec('ADD', position, side)
+        top_ = m('ADD', b, m('MULTIPLY', c, fill))
+        skin = keep_attribute(skin, "flow_mask", 'FLOAT', m('ABSOLUTE', change))
+        skin = keep_attribute(skin, "flow_phase", 'FLOAT', m('SUBTRACT', m('MULTIPLY', m(
+            'DIVIDE', m('SUBTRACT', m('MINIMUM', height, top_), b), c), 3.0), m('MULTIPLY', seconds, m('SIGN', change))))
+        skin = keep_attribute(skin, "look_on", 'FLOAT', fill)
+        skin = move(skin, n.join_xyz(n.part(out, 0), n.part(out, 1), m('MINIMUM', n.part(out, 2), top_)))
+        some = n.node("GeometryNodeSeparateGeometry", domain='POINT')
+        link(skin, some.inputs["Geometry"])
+        link(compare('GREATER_THAN', named('FLOAT', "look_on"), 0.002), some.inputs["Selection"])
+        return switch(compare('GREATER_THAN', n.integer("charge"), 0, 'INT'), n.paint(some.outputs["Selection"], charge_mat))
+
+    def photons():
+        """Pieces of light that rain on a panel. No more of them than it can use."""
+        got, angle, up_ = (sample('FLOAT', x, spot) for x in (g, b, d))
+        way = n.join_xyz(m('MULTIPLY', m('COSINE', up_), m('COSINE', angle)),
+                         m('MULTIPLY', m('COSINE', up_), m('SINE', angle)), m('SINE', up_))
+        there = m('ADD', m('MULTIPLY', frame, rows), base)
+        quaternion = n.node("FunctionNodeQuaternionToRotation")
+        for name, item in zip("WXYZ", (d, e, f, g)):
+            link(sample('FLOAT', item, there), quaternion.inputs[name])
+
+        def turned(what):
+            r = n.node("FunctionNodeRotateVector")
+            link(what, r.inputs["Vector"])
+            link(quaternion.outputs[0], r.inputs["Rotation"])
+            return r.outputs[0]
+
+        shift = n.join_xyz(*(sample('FLOAT', item, there) for item in (a, b, c)))
+        dot_ = n.node("ShaderNodeVectorMath", operation='DOT_PRODUCT')
+        link(turned(side), dot_.inputs[0])
+        link(way, dot_.inputs[1])
+        facing = dot_.outputs["Value"]
+        time = m('FRACT', m('ADD', a, m('MULTIPLY', seconds, 0.8)))
+        lit = n.both(compare('GREATER_THAN', facing, 0.03),
+                     compare('LESS_THAN', d, m('MULTIPLY', m('MINIMUM', got, 1.0), value("photons", 1.0))))
+        seeds = keep_attribute(only(PHOTON), "look_way", 'FLOAT_VECTOR', way)
+        seeds = keep_attribute(seeds, "look_on", 'FLOAT', lit)
+        seeds = keep_attribute(seeds, "flow_mask", 'FLOAT', time)
+        away = m('MULTIPLY', m('SUBTRACT', 1.0, time), m('MULTIPLY', c, 0.8))
+        seeds = move(seeds, vec('ADD', vec('ADD', turned(position), shift), vec('SCALE', way, away)))
+        ray = n.primitive("GeometryNodeMeshIcoSphere", light_mat, Radius=1.0, Subdivisions=2)
+        toward = n.node("FunctionNodeAlignRotationToVector", axis='Z')
+        link(named('FLOAT_VECTOR', "look_way"), toward.inputs["Vector"])
+        grow = m('MINIMUM', m('MULTIPLY', named('FLOAT', "flow_mask"), 5.0), 1.0)
+        return n.instances(seeds, ray, vec('SCALE', n.join_xyz(1.0, 1.0, 5.0), m('MULTIPLY', e, grow)),
+                           compare('GREATER_THAN', named('FLOAT', "look_on"), 0.5), toward.outputs[0])
+
     inner = switch(is_(contents, CONTENTS, 'DOTS'), dots)
     inner = switch(is_(contents, CONTENTS, 'BLOCKS'), blocks, inner)
     inner = switch(is_(contents, CONTENTS, 'LIQUID'), liquid, inner)
     if arc_mat:
-        inner = n.join(inner, arcs(), aura(), heat(), n.paint(only(GROUND), ground_mat))
+        inner = n.join(inner, arcs(), aura(), heat(), n.paint(only(GROUND), ground_mat), charge(), photons())
     link(n.join(inner, moving), n.node("NodeGroupOutput").inputs[0])
     return n.tree
 
@@ -748,6 +884,9 @@ def _material(name, kind):
         mat.use_nodes = True
     pieces, aura = kind in {'PIECES', 'ARCS'}, kind == 'AURA'
     n = build.Nodes(tree=mat.node_tree)
+    if kind in {'CHARGE', 'PHOTON'}:
+        _glowing(n, mat, kind)
+        return mat
     if kind == 'GROUND':
         skin = n.node("ShaderNodeBsdfPrincipled")
         skin.inputs["Base Color"].default_value = skin.inputs["Emission Color"].default_value = (0.9, 0.5, 0.06, 1)
@@ -825,6 +964,33 @@ def _material(name, kind):
     return mat
 
 
+def _glowing(n, mat, kind):
+    """The skin that shows a charge, with bands that climb or sink, and the pieces of light."""
+    link, m = n.link, n.math
+
+    def attribute(key, where='GEOMETRY'):
+        return n.node("ShaderNodeAttribute", attribute_type=where, attribute_name=key).outputs
+
+    skin = n.node("ShaderNodeEmission")
+    clear, blend_ = n.node("ShaderNodeBsdfTransparent"), n.node("ShaderNodeMixShader")
+    if kind == 'PHOTON':
+        color, alpha = (1.0, 0.5, 0.04, 1.0), m('ADD', 0.35, m('MULTIPLY', attribute("flow_mask", 'INSTANCER')["Fac"], 0.65))
+        skin.inputs["Color"].default_value = color
+        skin.inputs["Strength"].default_value = 3.0
+    else:
+        wave = m('COSINE', m('MULTIPLY', attribute("flow_phase")["Fac"], 2 * math.pi))
+        beat = m('MULTIPLY', m('POWER', m('ADD', 0.5, m('MULTIPLY', wave, 0.5)), 3.0), attribute("flow_mask")["Fac"])
+        link(n.mix(m('MULTIPLY', beat, 0.25), attribute("flow_color")["Color"], (1, 1, 1, 1), 'RGBA'), skin.inputs["Color"])
+        link(m('ADD', 0.9, m('MULTIPLY', beat, 0.6)), skin.inputs["Strength"])
+        alpha = m('MINIMUM', m('ADD', 0.5, m('MULTIPLY', beat, 0.5)), 1.0)
+    mat.surface_render_method = 'BLENDED'
+    mat.use_transparency_overlap = False
+    link(alpha, blend_.inputs[0])
+    link(clear.outputs[0], blend_.inputs[1])
+    link(skin.outputs[0], blend_.inputs[2])
+    link(blend_.outputs[0], n.node("ShaderNodeOutputMaterial").inputs["Surface"])
+
+
 # ---- settings
 
 def apply(obj, look, show_contents=True, show_movers=True):
@@ -834,7 +1000,8 @@ def apply(obj, look, show_contents=True, show_movers=True):
     trees = [mod.node_group for mod in obj.modifiers if mod.type == 'NODES' and mod.node_group]
     trees += [mat.node_tree for mat in obj.data.materials if mat]
     whole = {'contents': CONTENTS.index(look.contents) if show_contents else 0,
-             'movers': MOVERS.index(look.movers) if show_movers else 0}
+             'movers': MOVERS.index(look.movers) if show_movers else 0,
+             'charge': int(look.id_data.flow_net.charge_model)}
     for tree in trees:
         for node in tree.nodes:
             key = node.label

@@ -37,7 +37,7 @@ def capture(context, frame):
         if home != at:
             scene.frame_set(at)
         sim = model.Simulation(context)
-        parts = sim.parts['ELECTRIC']
+        sim.lit, parts = at, sim.parts['ELECTRIC']
         if list(parts) != list(field['flow_part_names']):
             raise ValueError("The network has changed, so calculate it again first")
         kept = np.array(field['flow_states'][:]).reshape(

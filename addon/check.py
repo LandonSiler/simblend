@@ -16,7 +16,6 @@ CABLE_SECONDS = 10.0        # a cable warms up slowly, so a short surge does not
 HOT = 2.0                   # heat in a cable, next to the most it is safe at, that harms it
 LOW, HIGH, BREAK = 0.9, 1.1, 1.2        # share of the rated volts: too weak, too strong, harmful
 DROP = 0.05                 # share of the volts that a cable may use up
-FULL, BURST = 1.21, 1.4     # share of its rated volts at which a battery is overcharged
 
 
 _rows = {'key': None, 'rows': []}
@@ -118,15 +117,42 @@ def _cable(look):
                  "wire loses less", weak)
 
 
+def _charge(look, volts):
+    """What a battery of its technology makes of the power that it gets."""
+    lim, s = look.part.limits, look.s
+    volts = np.maximum(volts, look.get('push'))
+    top = float(volts.max())
+    signed, takes = look.rows[:, look.columns.index('watts')], lim.takes
+    if not takes.again:
+        into = np.where(signed < 0, look.get('flow'), 0.0)
+        if into.max() > 1e-3 * lim.amps_out:
+            look.add(True, f"gets charged with {short(into.max())} A, but it can't be recharged. "
+                     f"{takes.danger}. Block the current with a diode, or use a rechargeable kind", into > 1e-3 * lim.amps_out)
+        return
+    full, harm = takes.full * s.volts, takes.harm * s.volts
+    if top > 1.005 * full:
+        look.add(top > harm, f"gets charged with {short(top)} V. {lim.label} at {short(s.volts)} V is full at {short(full)} V"
+                 + (f". {takes.danger}" if top > harm else ", so this wears it out") + ". Lower the voltage before it",
+                 volts > 1.005 * full)
+        return
+    wish = np.maximum(look.get('pot') - s.volts, 0) / lim.ohms
+    fast = (wish > 1.5 * lim.amps_in) & (look.get('fill') < 0.999)
+    if look.often(fast):
+        look.add(False, f"would draw {short(wish.max())} A to charge at this voltage, but {lim.label} takes only "
+                 f"{short(lim.amps_in)} A at this size. A real one gets hot. Charge it with a lower voltage", fast)
+    if takes.trickle is not None:
+        more = (look.get('fill') >= 0.999) & (wish > takes.trickle * lim.wh / s.volts)
+        if look.often(more):
+            look.add(False, f"is full but still gets charged. {lim.label} turns the rest into heat and wears out. Lower "
+                     f"the voltage to about {short(s.volts + takes.trickle * lim.wh / s.volts * lim.ohms)} V, or switch it off", more)
+
+
 def _source(look):
     s, amps = look.s, look.get('flow')
     limit = s.max_amps if look.part.role == 'GENERATOR' else look.part.limits.amps_out
     volts, out = look.get('across'), look.get('watts')
     if look.part.role == 'BATTERY':
-        top = volts.max()
-        if top > FULL * s.volts:
-            look.add(top > BURST * s.volts, f"is pushed to {short(top)} V, which overcharges a "
-                     f"{short(s.volts)} V battery. Put a DC converter before it", volts > FULL * s.volts)
+        _charge(look, volts)
         empty = look.get('fill') < 1e-3
         if empty.any() and not empty[0]:
             look.add(False, "is empty", empty)
@@ -241,10 +267,22 @@ def _part(look):
             _volts(look, s.volts, still=look.get('speed') > 0.5)
     elif role in {'CONVERTER', 'INVERTER'}:
         _supply(look)
+    elif role == 'SOLAR':
+        _panel(look)
     elif role in ONE:
         ONE[role](look)
     if role in {'DIODE', 'RECTIFIER', 'INDUCTOR', 'RELAY', 'PWM'}:
         _rated(look)
+
+
+def _panel(look):
+    light = look.get('light')
+    if light.max() < 0.005:
+        look.add(False, "gets no light" + (". Turn it to a lamp, take away what shades it, or raise the strength of the lamp"
+                                           if look.s.use_world else ", as its Sunlight is at 0%"))
+    elif look.often(light > 1.5):
+        look.add(False, f"gets {light.max() * 100:.0f}% of full sun but can use only 100%. The rest turns into heat"
+                 + (". Raise Full Sun if your lamps are meant to be ordinary sunlight" if look.s.use_world else ""), light > 1.5)
 
 
 def _sensor(look):

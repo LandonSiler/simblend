@@ -6,7 +6,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from . import batteries, check, chemistry, components, geometry, packs, power
+from . import batteries, check, chemistry, components, geometry, packs, power, sun
 from .solver import GRAVITY, Network, mix_step
 
 PSI = 6894.757
@@ -35,7 +35,8 @@ ROUGHNESS = {'PLASTIC': 1.5e-6, 'COPPER': 1.5e-6, 'STEEL': 4.5e-5, 'IRON': 2.6e-
 LIQUIDS = {'WATER': (998.0, 1.0e-3), 'SEAWATER': (1025.0, 1.07e-3), 'GLYCOL': (1070.0, 5.0e-3),
            'OIL': (870.0, 0.05), 'HONEY': (1420.0, 10.0)}
 COLUMNS = ('pot', 'flow', 'watts', 'loss', 'fill', 'store', 'speed', 'across', 'hertz', 'state', 'coil', 'ripple',
-           'warmth')
+           'warmth', 'push', 'light', 'azimuth', 'elevation')
+PUSH_EVERY = 10     # frames between two looks at where a charging battery ends up
 STATE = ('charge', 'amps', 'turn', 'heat', 'blown', 'pulled', 'want', 'limit', 'load', 'supply')
 KEPT = STATE + ('energy', 'volume', 'speed')      # carried from one frame to the next
 
@@ -46,6 +47,10 @@ class Part:
     def __init__(self, obj, domain, shape):
         self.obj, self.domain, self.shape = obj, domain, shape
         self.role = obj.flow_part.role
+        self.pushed = None      # the frame of that
+        self.light = None       # (frame, sun.Light) of a panel that uses the lamps of the scene
+        self.front = 0.0, 0.0, 1.0      # where a panel looks
+        self.push = 0.0         # volts that a charging battery climbs to once it is full
         self.bench = False      # on a breadboard, where every part has its own way back
         self.spots = []         # places where other parts connect
         self.nodes = []
@@ -422,6 +427,8 @@ class Simulation:
             part.energy = part.limits.wh * 3600 * s.fill / 100
         if part.role in RATED:
             part.rating = components.Rating(s, part.role, shape, u)
+            if part.role == 'SOLAR':
+                part.front = components.front(shape)
             self.notes += part.rating.notes
             part.charge = s.start_volts if part.role == 'CAPACITOR' else 0.0
         if part.role == 'VALVE':
@@ -607,12 +614,13 @@ class Simulation:
                                  s.inner_ohms, s.power_type == 'AC', s.wave_shape)
                 elif role == 'BATTERY':
                     lim = part.limits
-                    room = (lim.wh * 3600 - part.energy) / lim.efficiency
+                    room = lim.room(part.energy)
                     left = part.energy / lim.drain(lim.amps_out)
                     part.main = network.branch(
                         back, here, a=lim.ohms, offset=-s.volts,
                         most=min(lim.amps_out, left / s.volts / dt),
                         least=-min(lim.amps_in, room / s.volts / dt))
+                    network.branch(here, back, a=BLEED)     # so its volts are certain when it takes no more
                 elif role == 'SWITCH':
                     part.main = network.branch(here, part.nodes[1],
                                                a=1e-4 if s.closed else 1e9)
@@ -741,11 +749,27 @@ class Simulation:
             part.main = network.branch(here, ground, offset=share * s.volts * part.turn / slow,
                                        a=part.ohms + share * s.volts * step / full / slow)
 
+    def _sunlight(self, part):
+        """The sun.Light on a panel at the frame that is worked out now."""
+        if not part.obj.flow_part.use_world:
+            return sun.Light(part.obj.flow_part.sunlight / 100, part.front, ())
+        if part.light is None or part.light[0] != self.lit:
+            part.light = self.lit, sun.light(self.scene, getattr(part.obj, 'like', part.obj), self.lit)
+        return part.light[1]
+
+    def _light(self, part):
+        """Its share of full sun, and the two angles that it comes from."""
+        if part.role != 'SOLAR':
+            return 0.0, 0.0, 0.0
+        found = self._sunlight(part)
+        x, y, z = found.way
+        return found.share, math.atan2(y, x), math.asin(max(min(z, 1.0), -1.0))
+
     def _solar(self, network, part, s, ground, _dt):
-        full, sun = part.rating.watts / s.panel_volts, s.sunlight / 100
+        full, light = part.rating.watts / s.panel_volts, min(self._sunlight(part).share, 1.0)
         part.main = network.branch(ground, part.nodes[0], offset=-components.OPEN * s.panel_volts,
                                    a=(components.OPEN - 1) * s.panel_volts / full,
-                                   most=full * sun, least=0)
+                                   most=full * light, least=0)
 
     def _converter(self, network, part, s, ground, _dt):
         part.intake = network.branch(part.nodes[0], ground, a=1e-6, offset=part.floor,
@@ -1161,6 +1185,7 @@ class Simulation:
         self.record = {d: dict(head=[], q=[], table=[], level=[], conc=[], life=[], state=[],
                                energy=[]) for d in self.parts}
         self.starved, self.kept = {}, None
+        self.lit = self.next = net.frame_start      # the frame whose sunlight counts
         self.first = net.frame_start        # the frame that the records begin with
         self.unsettled, self.clock = 0, 0.0
         for part in self.parts['FLUID'].values():
@@ -1168,6 +1193,8 @@ class Simulation:
 
     def step(self, f):
         """Work out frame f, counted from 0, and move on to the state that the next one starts with."""
+        self.lit = self.net.frame_start + f
+        self.next = self.lit + 1
         for step in range(self.steps):
             self.clock = (f * self.steps + step) * self.dt
             for d in ('ELECTRIC', 'FLUID'):
@@ -1189,12 +1216,16 @@ class Simulation:
         net, scene = self.net, self.scene
         keyed = any(o.animation_data and (o.animation_data.action or o.animation_data.drivers)
                     for o in parts_in(scene))
+        odd = sun.needs_reading(scene)      # they only tell where they are when the timeline gets there
+        keyed |= bool(odd)
         home = scene.frame_current
         self.begin()
         try:
             for f in range(net.frames):
                 if keyed:
                     scene.frame_set(net.frame_start + f)
+                    if odd:
+                        sun.look_again()
                 self.step(f)
                 progress((f + 1) / net.frames)
         finally:
@@ -1231,12 +1262,13 @@ class Simulation:
                     keep['still'] = dict(getattr(part, 'still', None) or {})
                 out[d, name] = part.role, keep
         return dict(parts=out, sim=self.serial, flows=dict(self.flows), chemicals=list(self.mix.names),
-                    starved=dict(self.starved), hard=self.hard,
+                    starved=dict(self.starved), hard=self.hard, lit=self.next,
                     seen=dict(getattr(self.engine, 'seen', None) or {}))
 
     def adopt(self, state, fresh=()):
         """Go on from a state. Parts that are new, or named in fresh, keep their own start."""
-        self.starved, self.hard = dict(state['starved']), state['hard']
+        self.starved, self.hard, self.lit = dict(state['starved']), state['hard'], state['lit']
+        self.next = self.lit
         if hasattr(self.engine, 'seen'):
             self.engine.seen = dict(state['seen'])
         self.kept = {**state, 'fresh': set(fresh)}
@@ -1384,7 +1416,7 @@ class Simulation:
         watts = self._power(network, head, q, part.nodes[0], b)
         if role == 'CAPACITOR':
             store = part.rating.farads * volts ** 2 / 2
-            return volts, amps, 0.0, amps ** 2 * ESR, min(abs(volts) / s.rated_volts, 1.0), store
+            return volts, amps, 0.0 if part.kinds[0] == 'AC' else float(volts * q[b]), amps ** 2 * ESR, min(abs(volts) / s.rated_volts, 1.0), store
         if role == 'INDUCTOR':
             return volts, amps, 0.0, amps ** 2 * s.coil_ohms, 0.0, \
                 s.millihenries / 1000 * amps ** 2 / 2
@@ -1401,7 +1433,7 @@ class Simulation:
             loud = min(max(volts / s.volts, 0.0), 1.0)
             return volts, amps, watts, watts, loud if loud > 0.5 else 0.0, 0.0
         if role == 'SOLAR':
-            return volts, amps, watts * (-1 if watts < 0 else 1), 0.0, s.sunlight / 100, 0.0
+            return volts, amps, watts * (-1 if watts < 0 else 1), 0.0, min(self._sunlight(part).share, 1.0), 0.0
         if role in LINKED and (role != 'RECTIFIER' or part.splits) or part.splits:
             volts = head[part.nodes[0]]
             if part.intake is None or self.instant is not None and role == 'RECTIFIER':     # at one moment
@@ -1479,7 +1511,7 @@ class Simulation:
                 lost = loss[part.main]
             pot -= self.weight * z
         return (pot, through, watts, lost, fill, store, speed, across, part.hertz, state, coil, 0.0,
-                warmth), level
+                warmth, part.push, *self._light(part)), level
 
     def _ripples(self, head, q):
         """{capacitor or rectifier: volts from the lowest to the highest point of its ripple}."""
@@ -1517,8 +1549,36 @@ class Simulation:
                         out[other] = out.get(other, 0.0) + sag
         return out
 
+    def _pushes(self, q, dt):
+        """Find the volts that a battery ends up at when it goes on charging.
+
+        A big one holds the voltage down until it is full, so a supply that is too strong would not show before.
+        """
+        parts = self.parts['ELECTRIC'].values()
+        for part in parts:
+            if part.role != 'BATTERY':
+                continue
+            if part.off or q[part.main] > -1e-6 * part.limits.amps_out:
+                part.push = 0.0
+            elif not part.push or self.lit % PUSH_EVERY == 0 and part.pushed != self.lit:
+                part.pushed = self.lit
+                keep = [(p, p.charge, p.amps, p.share) for p in parts]
+                net = self._build('ELECTRIC', dt)
+                net.rows[part.main].update(most=0.0, least=0.0)
+                net.q = np.array(q)
+                net.q[part.main] = 0.0
+                head = net.solve()[0]
+                if not net.ok:
+                    net.q = None
+                    head = net.solve()[0]
+                part.push = max(float(head[part.nodes[0]] - (head[part.back] if part.back else 0.0)), 1e-9)
+                for p, charge, amps, share in keep:
+                    p.charge, p.amps, p.share = charge, amps, share
+
     def _save(self, domain, network, head, q, dt):
         rec, parts = self.record[domain], list(self.parts[domain].values())
+        if domain == 'ELECTRIC':
+            self._pushes(q, dt)
         loss = q * network.friction(q)
         rows, levels = zip(*(self._row(domain, p, network, head, q, loss) for p in parts))
         if domain == 'ELECTRIC':

@@ -269,8 +269,11 @@ def _larger(watts, shape):
     return max(1.0, math.sqrt(watts / (components.RESISTOR_HEAT * area)))
 
 
-def _settle(context, net, made, pairs):
-    """Keep the connections that were meant, and cut any that the new shapes make by accident."""
+def _settle(context, net, made, pairs, turned=None):
+    """Keep the connections that were meant, and cut any that the new shapes make by accident.
+
+    turned: a part whose Out side faces what was there before.
+    """
     new, meant = set(made.values()), {frozenset(pair[:2]): pair for pair in pairs}
     touching = set()
     for a, b, _i, _j in model.touching(context.scene):
@@ -291,7 +294,7 @@ def _settle(context, net, made, pairs):
         item = two.flow_part.links.add()
         item.target, item.target_end = one, side if named else 'AUTO'
         if two.flow_part.role in model.TWO_SIDED:
-            item.end = 'IN'
+            item.end = 'OUT' if two == turned else 'IN'
 
 
 def _retarget(self, _context):

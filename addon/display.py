@@ -462,6 +462,8 @@ def _electric_lines(role, row):
         return [volts, _scaled(row['flow'], "A"), "Beeping" if row['fill'] else "Silent"]
     if role in {'GENERATOR', 'BATTERY', 'LOAD', 'PUMP', 'MOTOR', 'SOLAR'}:
         out.append(f"{_num(row['watts'])} W")
+    if role == 'SOLAR' and 'light' in row:
+        out.append(f"{row['light'] * 100:.{0 if row['light'] >= 0.0995 or not row['light'] else 1}f}% light")
     if role in {'CABLE', 'SWITCH', 'GENERATOR', 'BATTERY'}:
         out.append(f"{_num(row['loss'])} W lost")
     if role == 'BATTERY':
@@ -535,6 +537,27 @@ def lines_for(obj, part_name, frame):
     return out
 
 
+def charge_first(lines, show):
+    """The lines of a battery or capacitor with its charge on top, or without it."""
+    charge = [text for text in lines if text.endswith("%)")]
+    return (charge if show else []) + [text for text in lines if text not in charge]
+
+
+def charge_of(obj, part_name, frame):
+    """(share that is full, 1 while it fills and -1 while it empties) of a battery or capacitor."""
+    names, (start, count) = list(obj['flow_part_names']), span(obj)
+    if part_name not in names or not count:
+        return None
+    k, table = names.index(part_name), table_of(obj)[0]
+    if not len(table):
+        return None
+    now = _running(obj)
+    f = 0 if hasattr(now, 'swing') else int(np.clip(frame - start, 0, count - 1))
+    row = dict(zip(COLUMNS, table[f, k]))
+    into = row['watts'] * (-1 if obj['flow_part_roles'][k] == 'BATTERY' else 1)
+    return min(max(row['fill'], 0.0), 1.0), 0 if row['flow'] < 1e-6 or not into else 1 if into > 0 else -1
+
+
 def export_rows(obj):
     """Header and rows of every part at every frame, for a CSV file."""
     table, mixture, life = table_of(obj)
@@ -548,8 +571,8 @@ def export_rows(obj):
         # What is stored counts in watt-hours for batteries and in joules for the rest.
         head = ["volts", "amps", "watts", "loss_watts", "charge_percent", "stored_wh_or_j",
                 "", "volts_across", "hertz", "state",
-                "coil_volts", "ripple_volts", "degrees_c_above_room"][:table.shape[2]]
-        scale = np.array((1, 1, 1, 1, 100, 1, 1, 1, 1, 1, 1, 1, 1))[:len(head)]
+                "coil_volts", "ripple_volts", "degrees_c_above_room", "", "light_percent", "", ""][:table.shape[2]]
+        scale = np.array((1, 1, 1, 1, 100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, 1, 1))[:len(head)]
     use = [k for k, h in enumerate(head) if h]
     yield ["frame", "seconds", "part", "type", *(h for h in head if h),
            *(f"{c}_g_per_L" for c in chems),

@@ -56,7 +56,7 @@ def items(table, text):
     return tuple((key, row[0], text(row)) for key, row in table.items())
 
 
-def _widest(shape):
+def widest(shape):
     """The largest shadow that a mesh casts, looking along one of its larger faces."""
     a, b, c = (shape.verts[shape.tris[:, k]] for k in range(3))
     cross = np.cross(b - a, c - a)
@@ -70,6 +70,18 @@ def _widest(shape):
         # Parts may overlap, which counts twice, and hulls span any gaps.
         most = max(most, min(hull, float(np.abs(cross @ way).sum() / np.linalg.norm(way) / 4)))
     return most
+
+
+def front(shape):
+    """The way that most of the surface looks, the upper side of two equal ones."""
+    a, b, c = (shape.verts[shape.tris[:, k]] for k in range(3))
+    cross = np.cross(b - a, c - a)
+    size = np.maximum(np.linalg.norm(cross, axis=1, keepdims=True), 1e-12)
+    _, at, same = np.unique(np.round(cross / size, 2), axis=0, return_index=True, return_inverse=True)
+    total = np.bincount(same.ravel(), size.ravel())
+    normals = (cross / size)[at]
+    best = max(range(len(at)), key=lambda k: (total[k] > 0.8 * total.max(), normals[k, 2]))
+    return tuple(float(x) for x in normals[best])
 
 
 class Rating:
@@ -88,7 +100,7 @@ class Rating:
             self.watts = s.max_watts or RESISTOR_HEAT * shape.area * unit ** 2
             self.text = f"Can shed about {short(self.watts)} W of heat"
         elif role == 'SOLAR':
-            size = _widest(shape)
+            size = widest(shape)
             most = SUN * PANEL * size * unit ** 2
             self.watts = self._pick(s.max_watts, most, 1, "W")
             self.text = f"Up to {short(self.watts)} W in full sun"

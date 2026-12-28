@@ -40,9 +40,10 @@ PAGES = {
         "Lithium iron phosphate suits daily use, lead-acid is cheap but heavy, and a supercapacitor holds little but is "
         "extremely fast.",
         ("It charges only while the voltage on it is above its own",
-         "Too high a voltage overcharges it. A real one can catch fire",
+         "Too high a voltage overcharges it. A real lithium one can catch fire",
+         "Alkaline and other single-use kinds must never be charged. They can leak or burst, so block the way back with a diode",
          "Here the voltage stays the same until it is empty. A real one sags on the way"),
-        {'technology': "Sets capacity, speed and losses", 'fill': "The charge at the start",
+        {'technology': "Sets capacity, speed, losses, and whether it can be recharged", 'fill': "The charge at the start",
          'battery_wh': "0 takes it from the size of the mesh"},
         ('SOLAR', 'CONVERTER', 'FUSE')),
     'SOLAR': Page(
@@ -51,9 +52,10 @@ PAGES = {
         ("Charge a battery off the grid", "Run a pump that is only needed by day"),
         "Best with a battery behind it, because clouds and nights cut the power at once.",
         ("Its power falls away when the load pulls its voltage too low",
-         "A cloudy day may give only 10 to 25% of full sun",
+         "A cloudy day may give only 10 to 25% of full sun. Above 100% it gives no more, the rest turns into heat",
          "Put a DC converter between a panel and a battery, so that the volts fit"),
-        {'sunlight': "Animate it for a day and night cycle", 'panel_volts': "The volts at which it gives the most",
+        {'use_world': "Takes the light from the lamps and the background of your scene, with angle and shadows",
+         'sunlight': "Animate it for a day and night cycle", 'panel_volts': "The volts at which it gives the most",
          'max_watts': "0 takes it from the size of the mesh"},
         ('BATTERY', 'CONVERTER', 'INVERTER')),
     'CABLE': Page(

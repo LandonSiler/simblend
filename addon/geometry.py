@@ -35,7 +35,7 @@ def shape_of(obj, depsgraph):
         if len(_shapes) > 2000:
             _shapes.clear()
         found = _shapes[obj.name] = Shape(obj.name, *data)
-        found.key = key
+        found.key, found.matrix = key, data[2]
     return found
 
 

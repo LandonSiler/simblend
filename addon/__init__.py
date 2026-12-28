@@ -70,7 +70,7 @@ FIELDS = {
     'FUSE': ("fuse_amps", "fuse_speed", "axis"),
     'RELAY': ("relay_rest", "coil_volts", "coil_watts", "rating", "axis"),
     'MOTOR': ("running", "motor_type", "volts", "watts", "motor_load", "efficiency", "spin_up", "unrealistic"),
-    'SOLAR': ("sunlight", "panel_volts", "max_watts", "unrealistic"),
+    'SOLAR': ("use_world", "sunlight", "panel_volts", "max_watts", "unrealistic"),
     'CONVERTER': ("running", "out_volts", "max_watts", "efficiency", "min_volts", "axis", "unrealistic"),
     'INVERTER': ("running", "ac_volts", "hertz", "wave_shape", "max_watts", "efficiency", "min_volts", "axis",
                  "unrealistic"),
@@ -195,6 +195,9 @@ class FlowPart(bpy.types.PropertyGroup):
     own_efficiency: FloatProperty(name="Efficiency", default=90.0, min=1.0, max=100.0,
                                   subtype='PERCENTAGE',
                                   description="Share of the charge that you get back")
+    own_again: BoolProperty(name="Rechargeable", default=True)
+    own_full: FloatProperty(name="Full At", default=120.0, min=100.0, max=200.0, subtype='PERCENTAGE',
+                            description="The volts that fill it, next to its rated volts")
     unrealistic: BoolProperty(name="Unrealistic Amounts", default=False,
                               description="Allow more than the size of the mesh can hold or carry")
     measured: StringProperty()
@@ -298,9 +301,12 @@ class FlowPart(bpy.types.PropertyGroup):
                               description="How hard the machine is to turn. Can be animated")
     spin_up: FloatProperty(name="Spin-Up Time (s)", default=1.0, min=0.001,
                            description="Time to reach full speed at the rated push, without a load")
-    sunlight: FloatProperty(name="Sunlight", default=100.0, min=0.0, soft_max=100.0, max=150.0,
+    sunlight: FloatProperty(name="Sunlight", default=100.0, min=0.0, soft_max=100.0, max=1000.0,
                             subtype='PERCENTAGE',
-                            description="100% is full sun, 1000 W on each square metre. Can be animated")
+                            description="100% is full sun, 1000 W on each square metre. A panel can't use more. Can be animated")
+    use_world: BoolProperty(name="Use World", default=False, update=_changed,
+                            description="Add up the light that lamps and the background of the scene throw on this panel, "
+                                        "with its angle and with shadows, in place of the Sunlight setting")
     panel_volts: FloatProperty(name="Volts at Best Power", default=36.0, min=0.1)
     max_watts: FloatProperty(name="Max Watts", default=0.0, min=0.0,
                              description="0 works it out from the mesh size")
@@ -321,6 +327,13 @@ class FlowPart(bpy.types.PropertyGroup):
     sources: CollectionProperty(type=FlowSource)
     opened: FloatProperty(name="Open", default=100.0, min=0.0, max=100.0, subtype='PERCENTAGE')
     opening: FloatProperty(name="Hole Diameter (mm)", default=25.0, min=0.1)
+
+
+def _redraw(_self, context):
+    for window in context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == 'VIEW_3D':
+                area.tag_redraw()
 
 
 def _shown(self, _context):
@@ -443,6 +456,8 @@ class FlowLook(bpy.types.PropertyGroup):
     softness: _amount("Soft Edges", 'softness', 1.0)
     reach: _amount("Reach", 'reach', 10.0, "How far lightning and waves swing out, in cable widths",
                    usual=4.0)
+    photons: _amount("Light on Panels", 'photons', 3.0, "Pieces of light that rain on solar panels. In full sun all of them "
+                     "show, and at 2% of it 2%", usual=2.0)
     heat: _amount("Radiant Heat", 'heat', 5.0, "How strongly hot resistors glow and radiate", usual=2.0)
     aura: _amount("Aura", 'aura', 5.0, "A glow around machines, stronger with more current",
                   usual=2.0)
@@ -525,6 +540,14 @@ class FlowNet(bpy.types.PropertyGroup):
     show_ground: BoolProperty(name="Show Ground", default=True,
                               description="Draw a ground symbol where a leg of a part goes back to the source, "
                                           "with the current that returns through it")
+    full_sun: FloatProperty(name="Full Sun", default=1.0, min=0.001, soft_max=1000.0,
+                            description="Strength of a Sun lamp that counts as full sun for panels that use the world")
+    charge_bar: BoolProperty(name="Charge Bar", default=True, update=_redraw,
+                             description="A bar beside every battery and capacitor that fills and empties with its charge")
+    charge_text: BoolProperty(name="Charge in Label", default=True, update=_redraw,
+                              description="Put the charge first in the label of a battery or capacitor")
+    charge_model: BoolProperty(name="Fill the Model", default=True, update=_shown,
+                               description="Fill the model itself up to its charge, green when full and red when almost empty")
     show_labels: BoolProperty(name="Show Numbers", default=True,
                               description="Write the live values next to each part")
     electric_field: PointerProperty(type=bpy.types.Object)
@@ -1269,6 +1292,20 @@ class FLOW_PT_check(FlowPanel, bpy.types.Panel):
                       context.region.width / max(context.preferences.system.ui_scale, 0.1) - 40)
 
 
+def draw_light(layout, context, obj):
+    """What light a panel gets from the scene."""
+    scene, box = context.scene, layout.box()
+    found = sun.light(scene, obj, scene.frame_current)
+    box.label(text=f"Now {found.share * 100:.{0 if found.share > 0.1 else 1}f}% of full sun", icon='LIGHT_SUN')
+    for name, share in found.sources[:4]:
+        box.label(text=f"{name}: {share * 100:.1f}%", icon='BLANK1')
+    box.prop(scene.flow_net, "full_sun")
+    odd = sun.needs_reading(scene)
+    if odd:
+        box.label(text=f"{odd[0]} moves by a constraint, driver or physics", icon='INFO')
+        box.operator("flow_sim.read_light", icon='FILE_REFRESH', text="Read the Light Again" if 'flow_sunlight' in obj else "Read the Light")
+
+
 class FLOW_PT_part(FlowPanel, bpy.types.Panel):
     bl_label = "Selected Part"
 
@@ -1289,11 +1326,15 @@ class FLOW_PT_part(FlowPanel, bpy.types.Panel):
             layout.menu("FLOW_MT_models", icon='MESH_DATA')
         col = layout.column(align=True)
         for key in fields(part, FIELDS):
-            col.prop(part, key, text=LABELS.get((part.role, key)))
+            row = col.row(align=True)
+            row.active = key != "sunlight" or not part.use_world
+            row.prop(part, key, text=LABELS.get((part.role, key)))
+        if part.role == 'SOLAR' and part.use_world:
+            draw_light(layout, context, obj)
         if part.role == 'CABLE' and part.metal == 'CUSTOM':
             col.prop(part, "resistivity")
         if part.role == 'BATTERY' and part.technology == 'CUSTOM':
-            for key in ("own_density", "own_charge", "own_discharge", "own_efficiency"):
+            for key in ("own_density", "own_charge", "own_discharge", "own_efficiency", "own_again", "own_full"):
                 col.prop(part, key)
         if part.role in model.ELECTRIC and part.role != 'CAPACITOR':
             layout.operator("flow_sim.step_down", icon='SORT_ASC')
@@ -1462,7 +1503,7 @@ class FLOW_PT_look(LookPanel, bpy.types.Panel):
                  names={'BUBBLES': "Sparks"} if power else None)
         strands = now.movers in {'LIGHTNING', 'WAVES'}
         _sliders(layout, now, "speed", *(("amount", "size") if now.movers != 'NONE' else ()),
-                 *(("reach",) if strands else ()), *(("aura", "heat") if power else ()))
+                 *(("reach",) if strands else ()), *(("aura", "heat", "photons") if power else ()))
 
         solid, dots = now.contents == 'LIQUID', now.contents == 'DOTS'
         for key, title, use, names in (
@@ -1528,6 +1569,16 @@ class FLOW_PT_tags(LookPanel, bpy.types.Panel):
     def draw(self, context):
         self.layout.active = context.scene.flow_net.show_labels
         tags.draw_settings(self.layout, context.scene.flow_net.tags)
+
+
+class FLOW_PT_charge(LookPanel, bpy.types.Panel):
+    bl_label = "Charge of Batteries and Capacitors"
+
+    def draw(self, context):
+        row = self.layout.row(align=True)
+        for key, text, icon in (("charge_bar", "Bar", 'SNAP_FACE'), ("charge_text", "In Label", 'LINENUMBERS_ON'),
+                                ("charge_model", "Fill Model", 'MOD_FLUIDSIM')):
+            row.prop(context.scene.flow_net, key, text=text, icon=icon, toggle=True)
 
 
 class FLOW_PT_display(LookPanel, bpy.types.Panel):
@@ -1654,7 +1705,7 @@ NODE_FIELDS = {**FIELDS, 'BATTERY': ("technology", "volts", "fill"),
                'CAPACITOR': ("capacitor_type", "microfarads"), 'INDUCTOR': ("millihenries",),
                'DIODE': ("diode_type",), 'LED': ("led_color", "led_amps"),
                'FUSE': ("fuse_amps", "fuse_speed"), 'RELAY': ("relay_rest", "coil_volts"),
-               'MOTOR': ("running", "motor_type", "volts", "watts"), 'SOLAR': ("sunlight", "panel_volts"),
+               'MOTOR': ("running", "motor_type", "volts", "watts"), 'SOLAR': ("use_world", "sunlight", "panel_volts"),
                'CONVERTER': ("running", "out_volts"),
                'INVERTER': ("running", "ac_volts", "hertz", "wave_shape"),
                'RECTIFIER': ("rectifier_type", "smoothing"), 'PWM': ("running", "duty", "khz"),
@@ -1680,7 +1731,8 @@ def draw_node(node, context, layout):
     part = node.part.flow_part
     col = layout.column(align=True)
     for key in fields(part, NODE_FIELDS):
-        col.prop(part, key, text=LABELS.get((node.role, key)))
+        if key != "sunlight" or not part.use_world:
+            col.prop(part, key, text=LABELS.get((node.role, key)))
     if node.role == 'TANK' and (packs.behaviors() or part.behavior):
         found = packs.behaviors().get(part.behavior)
         layout.context_pointer_set("flow_object", node.part)
@@ -1879,7 +1931,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
         self.layout.prop(self, "auto_mesh")
 
 
-CLASSES = (FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
+CLASSES = (*sun.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
            *scope.CLASSES, *tags.CLASSES, *guide.CLASSES, FlowNet,
            FLOW_OT_run,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,

@@ -12,8 +12,9 @@ import time
 import bpy
 import numpy as np
 from bpy.props import IntProperty, StringProperty
+from mathutils import Matrix
 
-from . import anchor, check, components, geometry, grow, model, nodes, power, stepdown
+from . import anchor, batteries, check, components, geometry, grow, model, nodes, power, stepdown
 from .batteries import short
 
 E12 = (1.0, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2, 10.0)
@@ -57,7 +58,8 @@ class Fix:
 
     settings: {part name: {setting: value}}
     widen: {name of a cable or pipe: how many times thicker}
-    insert: [(role, name, settings, part name, side)] of parts that go in front of a side of another
+    insert: [(role, name, settings, part name, side)] of parts that go in front of a side of another. A sixth entry
+        that is True turns the part around, so that its In side faces that other part
     """
 
     def __init__(self, label, settings=None, widen=None, insert=None):
@@ -78,20 +80,21 @@ class Fix:
 
     def rewire(self, sim):
         """Put the new parts between a side and all that is connected there, one after the other."""
-        for role, name, settings, where, side in self.insert:
+        for role, name, settings, where, side, *turned in self.insert:
+            far, close = ('OUT', 'IN') if any(turned) else ('IN', 'OUT')
             target = sim.parts['ELECTRIC'][where]
             obj = Stand(name, target.obj, {'role': role, 'unrealistic': True, **settings}, fresh=True)
             new = model.Part(obj, 'ELECTRIC', target.shape)
             joints = []
             for one, i, two, j in sim.joints['ELECTRIC']:
                 if one is target and one.spots[i].get('side', 0) == side:
-                    one, i = new, new.spot(one.spots[i]['point'], 'IN')
+                    one, i = new, new.spot(one.spots[i]['point'], far)
                 elif two is target and two.spots[j].get('side', 0) == side:
-                    two, j = new, new.spot(two.spots[j]['point'], 'IN')
+                    two, j = new, new.spot(two.spots[j]['point'], far)
                 joints.append((one, i, two, j))
             spot = target.spot(target.shape.centre, 'AUTO')
             target.spots[spot]['side'] = side
-            joints.append((new, new.spot(target.shape.centre, 'OUT'), target, spot))
+            joints.append((new, new.spot(target.shape.centre, close), target, spot))
             sim.joints['ELECTRIC'] = joints
             sim.parts['ELECTRIC'][name] = new
             sim._measure(new)
@@ -181,6 +184,13 @@ def _converter(sim, name, side, volts, amps=0.0):
     new, watts = _title("DC Converter", sim.parts['ELECTRIC']), _step(2 * volts * amps, (1.0, 1.5, 2.0, 3.0, 5.0, 7.5, 10.0))
     return Fix(f"Add a {short(volts)} V{f', {short(watts)} W' if amps else ''} DC converter",
                insert=[('CONVERTER', new, dict(out_volts=volts, max_watts=watts if amps else 0.0), name, side)])
+
+
+def _charger(sim, name, volts, amps):
+    """A converter in front of a battery that gives no more than it may take."""
+    watts = float(f"{volts * amps:.2g}")
+    return Fix(f"Add a charger: {short(volts)} V, {short(watts)} W DC converter", insert=[(
+        'CONVERTER', _title("Charger", sim.parts['ELECTRIC']), dict(out_volts=volts, max_watts=watts), name, 0)])
 
 
 def rated(role, s):
@@ -291,8 +301,25 @@ def ideas(trial, name, text):
         if role == 'GENERATOR':
             more = _step(max(1.2 * amps, 1.2 * s.max_amps), (1.0, 1.5, 2.0, 3.0, 5.0, 7.5, 10.0))
             out.append(Fix(f"Use one that gives {short(more)} A", {name: dict(max_amps=more)}))
-    elif role == 'BATTERY' and "overcharges" in text:
-        out.append(_converter(sim, name, 0, round(1.1 * s.volts, 2)))
+    elif role == 'BATTERY' and "can't be recharged" in text:
+        out.append(Fix("Add a diode, so it only gives", insert=[
+            ('DIODE', _title("Diode", sim.parts['ELECTRIC']), dict(diode_type='SCHOTTKY'), name, 0, True)]))
+        for key in ('NIMH', 'LFP'):
+            if batteries.TECHNOLOGIES[key][1] * part.shape.bulk() > 0:
+                out.append(Fix(f"Use a rechargeable one ({batteries.TECHNOLOGIES[key][0]})", {name: dict(technology=key)}))
+    elif role == 'BATTERY' and ("gets charged with" in text or "to charge at" in text or "is full but" in text):
+        lim = part.limits
+        volts = lim.gentle
+        if "to charge at" in text or "is full but" in text:
+            most = lim.amps_in if "to charge" in text else lim.takes.trickle * lim.wh / s.volts
+            volts = round(min(volts, s.volts + 1.2 * most * lim.ohms), 3)
+        for n, p in _sources(sim, name):
+            if p.role == 'CONVERTER':
+                out.append(Fix(f"Set {n} to {short(volts)} V", {n: dict(out_volts=volts)}))
+        out.append(_charger(sim, name, volts, lim.amps_in))
+        for n, p in _sources(sim, name):
+            if p.role == 'GENERATOR':
+                out.append(Fix(f"Set {n} to {short(volts)} V", {n: dict(volts=volts)}))
     elif role in {'CONVERTER', 'INVERTER'}:
         more = 1.5 * max(part.rating.watts, _wanted_amps(trial, name) * (s.ac_volts if role == 'INVERTER' else
                                                                          s.out_volts))
@@ -464,15 +491,16 @@ def apply(context, fix):
     for name, times in fix.widen.items():
         anchor.thicken(bpy.data.objects[name], times)
     made = None
-    for role, name, settings, where, side in fix.insert:
-        made = put_before(context, bpy.data.objects[where], side, role, name, settings)
+    for role, name, settings, where, side, *turned in fix.insert:
+        made = put_before(context, bpy.data.objects[where], side, role, name, settings, any(turned))
     context.view_layer.update()
     anchor.capture(context.scene)
     return made
 
 
-def put_before(context, target, side, role, name, settings):
-    """Place a part in front of a side of another one, and wire it up."""
+def put_before(context, target, side, role, name, settings, turned=False):
+    """Place a part in front of a side of another one, and wire it up. Turned, its In side faces that one."""
+    far, close = ('OUT', 'IN') if turned else ('IN', 'OUT')
     net, end = context.scene.flow_net, ('IN', 'OUT', 'COIL')[side]
     tree = nodes.ensure(context.scene)
     nodes.pull(context.scene, True)
@@ -498,16 +526,18 @@ def put_before(context, target, side, role, name, settings):
         else:
             part = grow.make(context, name, role, [])
         part.flow_part.role = role
+        if turned:
+            part.matrix_world = part.matrix_world @ Matrix.Rotation(math.pi, 4, 'Z')
         for key, value in settings.items():
             setattr(part.flow_part, key, value)
         context.view_layer.update()
-        wire = grow.make(context, f"{name} Cable", 'CABLE', [(part, 'OUT'), (target, end if two else 'IN')])
+        wire = grow.make(context, f"{name} Cable", 'CABLE', [(part, close), (target, end if two else 'IN')])
         wire.flow_part.role = 'CABLE'
         context.view_layer.update()
         made.update(part=part, wire=wire)
         pairs += [(obj, part, other) for obj, other in near]
-        pairs += [(part, wire, 'OUT'), (target, wire, end if two else 'IN')]
-        stepdown._settle(context, net, made, pairs)
+        pairs += [(part, wire, close), (target, wire, end if two else 'IN')]
+        stepdown._settle(context, net, made, pairs, part if turned else None)
     return part
 
 

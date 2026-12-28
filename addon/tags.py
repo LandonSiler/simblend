@@ -10,7 +10,7 @@ import numpy as np
 from bpy.props import (BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, StringProperty)
 from mathutils import Vector
 
-from . import check, display, live, model, nodes, styles
+from . import check, display, live, look, model, nodes, styles
 from .canvas import Canvas, margins
 
 FLASH = 1.4         # seconds that a click keeps glowing
@@ -339,6 +339,39 @@ def _paint(pen, tags, name, x, y, wide, tall, rows, curve, state, chosen, lit, u
         pen.circle(left + (right - left) * now, low + (high - low) * height, 3 * ui, tone)
 
 
+BAR = 24            # room for the charge bar next to a label
+
+
+def _charge(net, obj):
+    if not net.charge_bar or obj.flow_part.role not in look.CHARGED or not net.electric_field:
+        return None
+    return display.charge_of(net.electric_field, obj.name, net.id_data.frame_current)
+
+
+def _battery(pen, x, y, tall, charge, tell, ui):
+    """A bar that shows a charge, with an arrow while it changes."""
+    fill, way = charge
+    red, yellow, green = (1.0, 0.2, 0.15), (1.0, 0.78, 0.15), (0.3, 0.9, 0.4)
+    low, high, share = (red, yellow, 2 * fill) if fill < 0.5 else (yellow, green, 2 * fill - 1)
+    tone = (*(a + (b - a) * share for a, b in zip(low, high)), 1.0)
+    x0, x1, top = x + 3 * ui, x + 17 * ui, y + tall - 3 * ui
+    pen.box(x0 + 4 * ui, top - ui, x1 - 4 * ui, top + 3 * ui, (0.85, 0.9, 0.95, 0.95), ui)
+    pen.box(x0, y, x1, top, (0.04, 0.05, 0.07, 0.9), 3 * ui, (0.85, 0.9, 0.95, 0.95))
+    room = top - y - 5 * ui
+    if fill > 0.003:
+        pen.box(x0 + 2.5 * ui, y + 2.5 * ui, x1 - 2.5 * ui, y + 2.5 * ui + max(room * fill, 1.5 * ui), tone, 1.5 * ui,
+                low=tuple(c * 0.75 for c in tone[:3]) + (1.0,))
+    if way:
+        middle, mid = (x0 + x1) / 2, (y + top) / 2
+        size = 4.5 * ui
+        spots = [(middle - size, mid - way * size * 0.6), (middle + size, mid - way * size * 0.6), (middle, mid + way * size)]
+        pen.fan([(a, b - way * ui) for a, b in spots], (0, 0, 0, 0.6))
+        pen.fan(spots, (1, 1, 1, 1))
+    if tell:
+        text = f"{fill * 100:.0f}%"
+        pen.text((x0 + x1) / 2 - pen.wide(text, 11 * ui) / 2, top + 6 * ui, text, 11 * ui, (1, 1, 1, 1))
+
+
 SPOTS = ((1, 1), (-1, 1), (1, -1), (-1, -1), (1, 2.2), (-1, 2.2), (0, 3.2))     # where a label may go, the best one first
 
 
@@ -364,14 +397,25 @@ def draw(readout, gauge):
         state, chosen = check.level(rows, obj.name), obj.select_get()
         if state:
             marks.append((state, spot))
-        if tags.show == 'NONE' or not net.show_labels or tags.show == 'CHOSEN' and not (chosen or state):
+        bare = tags.show == 'NONE' or not net.show_labels or tags.show == 'CHOSEN' and not (chosen or state)
+        charge = _charge(net, obj)
+        if bare and not charge:
             continue
         depth = (context.region_data.view_matrix @ middle).z
         found.append((not (now and now.swing(obj.name) or chosen or glow(obj.name)), -state,
-                      obj.flow_part.role in model.TUBES, -depth, obj.name, obj, spot, state, chosen))
+                      obj.flow_part.role in model.TUBES, -depth, obj.name, obj, spot, state, chosen, bare, charge))
     taken, pad = [], tags.padding * ui
-    for *_order, name, obj, spot, state, chosen in sorted(found, key=lambda f: f[:5]):
-        lines = readout(context, obj)
+    for *_order, name, obj, spot, state, chosen, bare, charge in sorted(found, key=lambda f: f[:5]):
+        if bare:
+            x, y = spot.x + 12 * ui, spot.y
+            taken.append((x, y, BAR * ui, 62 * ui))
+            _battery(pen, x, y, 46 * ui, charge, True, ui)
+            continue
+        lines, side = readout(context, obj), 0
+        if obj.flow_part.role in look.CHARGED:
+            lines = display.charge_first(lines, net.charge_text)
+        if charge and not (now and now.swing(name)):
+            side = BAR * ui
         curve = _curve(net, obj) if tags.graph and lines else None
         head = name.upper() if tags.capitals else name
         most = max(tags.lines, 3 if now and now.swing(name) else 0)
@@ -382,7 +426,7 @@ def draw(readout, gauge):
         for some, graph in tries:
             wide, tall, shown = _measure(pen, tags, head, some, graph, ui)
             wide += 2.5 * ui if tags.bar != 'NONE' else 0
-            w, h = wide + 2 * pad, tall + 2 * pad
+            w, h = wide + 2 * pad + side, tall + 2 * pad
             for sx, sy in SPOTS if chosen or some == tries[0][0] else SPOTS[:2]:
                 gap = tags.gap * ui
                 x = spot.x + (gap * sx if sx > 0 else -w - gap if sx < 0 else -w / 2)
@@ -394,10 +438,13 @@ def draw(readout, gauge):
                     continue
                 taken.append((x, y, w, h))
                 if tags.pointer and tags.gap > 3:
-                    end = min(max(spot.x, x), x + w), min(max(spot.y, y), y + h)
+                    end = min(max(spot.x, x + side), x + w), min(max(spot.y, y), y + h)
                     tone = tags.chosen_color if chosen else tags.edge_color
                     pen.line([tuple(spot), end], (*tone, 0.9))
                     pen.circle(*spot, 2.2 * ui, (*tone, 1))
+                if side:
+                    _battery(pen, x, y, h, charge, not net.charge_text or not some, ui)
+                x, w = x + side, w - side
                 _paint(pen, tags, head, x, y, wide - (2.5 * ui if tags.bar != 'NONE' else 0), tall, shown, graph, state,
                        chosen, glow(name), ui)
                 pen.spot(x, y, x + w, y + h, 'SELECT', name)

@@ -1,4 +1,4 @@
-# Flow Network 0.13.0
+# Flow Network 0.14.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -12,7 +12,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.13.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.14.0.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -192,6 +192,64 @@ do it: the parts are placed, wired and given a mesh. One undo takes it all back.
 The hidden runs cover up to 1,000 frames and use the time when Blender is idle. Turn them off with **Suggest Fixes** in the
 Circuit Check panel.
 
+### Batteries: which ones recharge
+
+Give a battery a higher voltage than its own and current flows into it. What happens then depends on its technology:
+
+| Technology | Full at, for a 12 V battery | Harmed from | When it is full |
+| --- | --- | --- | --- |
+| Lithium Iron Phosphate | 13.7 V | 14.6 V | Takes no more |
+| Lithium Nickel (NMC) | 14 V | 14.4 V | Takes no more |
+| Lithium Titanate | 14.3 V | 15.6 V | Takes no more |
+| Sodium-Ion | 16 V | 17.2 V | Takes no more |
+| Lead-Acid (AGM) | 14.7 V | 16.2 V | A trickle is fine |
+| Nickel-Metal Hydride | 15 V | 16.8 V | More than a small trickle heats it |
+| Nickel-Cadmium | 15.5 V | 17.4 V | More than a trickle heats it |
+| Vanadium Flow | 13.7 V | 14.5 V | Takes no more |
+| Supercapacitor | 12.7 V | 13.8 V | Takes no more |
+| Alkaline, Lithium (Single Use) | Never charge | Any charging | Can leak, burst or catch fire |
+
+- Above the "full" voltage you get a warning, and above the "harmed" one an emergency. A big battery holds the voltage down
+  until it is full, so the check looks at the voltage that it will end up at.
+- A single-use battery that gets charged is always an emergency, and it does not fill up.
+- The suggested fixes add a charger (a DC converter with the right voltage and power), a diode, or change the technology.
+- Custom has its own Rechargeable and Full At settings.
+
+These are rules of thumb. Lithium and lead limits follow Battery University on
+[lithium-ion](https://batteryuniversity.com/article/bu-409-charging-lithium-ion) and
+[lead-acid](https://batteryuniversity.com/article/bu-403-charging-lead-acid). For single-use cells see Energizer's
+[answers on recharging](https://data.energizer.com/pdfs/non-rechargeable_faq.pdf) and the data sheets of an
+[alkaline](https://courses.egr.uh.edu/ECE/ECE2100/Archive/Spring%202024%20Honors/E91.pdf) and a
+[lithium](https://data.energizer.com/pdfs/L91.pdf) AA cell. Harm limits, trickle rates and nickel voltages are my estimates.
+
+### Seeing the charge
+
+Batteries and capacitors show how full they are in three ways. **Look > Charge** turns each of them on or off:
+
+- **Bar:** a small gauge beside the part, red to green, with an arrow that points up while it charges and down while it
+  empties. It also works with labels turned off.
+- **In Label:** the charge as the first line of the label.
+- **Fill Model:** the model itself fills up and empties, with bands that climb or sink. It works on your own meshes too.
+
+A capacitor counts as full at its highest rated volts. In slow motion it keeps the bar that shows its swing.
+
+### Solar panels and the light of your scene
+
+By default you set the sunlight by hand. Turn on **Use World** on a panel to take it from the scene: Sun, Point, Spot and Area
+lamps and the background, with the angle of every face, the distance, and the shadows of other objects.
+
+- A Sun lamp of strength 1 that shines straight on the panel counts as full sun. **Full Sun** changes that for the scene.
+- A Sky Texture counts as the real sun at its height, whatever its strength, because that depends on your exposure.
+- The background counts for one side of the panel. An environment picture counts by its brightness in each direction.
+- A panel never gives more than at 100%. The label tells the true figure, and the check warns from 150% on.
+- Lamps, panels and objects that are animated with keyframes, also through parents, need no extra step. For movement by
+  constraints, drivers or physics, press **Read the Light** once, and again after changes.
+- Glass blocks light like a wall. Turn off Shadow under Object > Visibility for what should let light through. Glowing meshes
+  and reflected light are not counted.
+
+Little pieces of light rain on a panel along the direction the light comes from. Their number follows the light: 2% of
+full sun shows 2% of them, and from 100% on all of them show. **Light on Panels** on the Look page sets how many that is.
+
 ### Sensors and small parts
 
 Sensors are stand-ins: you set what they sense, also with keyframes, and they put out the volts that a real one would.
@@ -340,6 +398,8 @@ without a full calculation.
 | Nickel-Cadmium | 100 | 1 | 1 | 80% |
 | Vanadium Flow | 15 | 0.25 | 0.25 | 68% |
 | Supercapacitor | 3.6 | 70 | 70 | 95% |
+| Alkaline (Single Use) | 320 | - | 0.35 | - |
+| Lithium (Single Use) | 440 | - | 0.7 | - |
 
 1 C fills or empties the battery in one hour. Lead-acid also gives less energy when it is emptied
 fast, about half at 1 C. Choose Custom to type your own values.
