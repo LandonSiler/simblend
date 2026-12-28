@@ -422,7 +422,7 @@ def pull(scene, measure=False):
     """Make the tree show the parts and connections of the scene."""
     tree, net = scene.flow_net.tree, scene.flow_net
     with quiet():
-        parts = model.parts_in(scene)
+        parts = model.network_parts(scene)
         have, new = {}, []
         for node in list(tree.nodes):
             obj = getattr(node, 'part', None)
@@ -776,7 +776,7 @@ def _on_change(scene, depsgraph):
         for u in depsgraph.updates)
     active = bpy.context.view_layer.objects.active
     shown = {n.part for n in scene.flow_net.tree.nodes if getattr(n, 'part', None)}
-    if moved or shown != set(model.parts_in(scene)) \
+    if moved or shown != set(model.network_parts(scene)) \
             or (active.name if active else None) != _state['object']:
         schedule(survey=moved)
 
@@ -915,7 +915,7 @@ class FLOW_OT_node_fill(bpy.types.Operator):
             try:
                 obj = give_mesh(context, node)
                 context.view_layer.update()
-                if len(model.parts_in(context.scene)) == 1:
+                if len(model.network_parts(context.scene)) == 1:
                     show_all(context, [obj], tree=False)       # easy to miss otherwise
             except ValueError as err:
                 self.report({'WARNING'}, f"No mesh was made: {err}")

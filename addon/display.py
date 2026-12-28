@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Turn simulation records into baked points, particles and readouts."""
+import json
 import math
 
 import bpy
@@ -195,6 +196,9 @@ class Points:
                         add(geometry.along(part.path, (p + t * (s - p)) * total), k, r * 0.6,
                             (node, node), idle, node)
                 continue
+            if part.role == 'MCU':      # nothing to see inside
+                add(np.array(part.shape.centre, float)[None], k, 1e-6, (part.nodes[0],) * 2, branches + k, part.nodes[0], spacing=1e-6)
+                continue
             store = part.role in {'TANK', 'BATTERY'}
             points, spacing = part.shape.fill_points(round((10 if store else 5) * finer),
                                                      part.role == 'TANK')
@@ -314,6 +318,12 @@ def bake(sim, domain, scene):
         props['flow_point_signals'] = [int(s) for s in points.signals]
         props['flow_states'] = np.concatenate(
             (rec['state'], rec['energy'][:, :, None]), axis=2).ravel().tolist()
+        legs = sim.legs()
+        if legs:        # the breadboard
+            props['flow_pins'] = np.array(rec['pins']).ravel().tolist()
+            props['flow_pin_legs'] = [f"{part.obj.name}\n{leg}" for part, leg, _spots in legs]
+        if sim.minds:
+            props['flow_minds'] = json.dumps(sim.minds)
     if fluid and sim.mix.names:
         props['flow_mixture'] = np.array([mixtures(sim, parts, c) for c in rec['conc']]).ravel().tolist()
         if sim.engine:
@@ -347,7 +357,7 @@ class Routes:
             if part.role in TUBES:
                 for b, _na, _nb, p, s in part.segments:
                     routes.append((self.stretch(part, p, s), b, 1, part.mesh_radius, k))
-            elif part.role != 'TANK':
+            elif part.role not in {'TANK', 'MCU'}:
                 size = 4 * part.shape.volume / part.shape.area
                 for spot in part.spots:
                     path = np.array((spot['point'], part.shape.centre))
@@ -360,6 +370,8 @@ class Routes:
         self.grounds, self.returns = [], []     # (path, size) and (route, [(branch, sign)]) of the leads to ground
         if domain == 'ELECTRIC' and net.show_ground:
             for k, part in enumerate(parts):
+                if part.bench:
+                    continue        # there the way back is a wire
                 legs = [(spot['branch'], -spot['sign']) for spot in part.spots if spot['branch'] is not None]
                 if legs and part.obj.name in sim.grounds and part.role not in HIDDEN and not part.off:
                     low, high = part.shape.low, part.shape.high
@@ -464,19 +476,21 @@ def _scaled(x, unit):
     return f"0 {unit}"
 
 
-def _electric_lines(role, row):
+def _electric_lines(role, row, mosfet=False):
     hertz = row.get('hertz', 0)
     volts, amps = f"{_num(row['pot'])} V", f"{_num(row['flow'])} A"
     if 'hertz' in row:      # results from before version 0.8.0 are all direct current
         volts += f" AC, {hertz:g} Hz" if hertz and role not in FROM_AC else " DC"
     if role in IN_LINE:
         return [f"{_num(row['across'])} V across" + (" (AC)" if hertz else ""),
-                _scaled(row['flow'], "A"), *_extra(role, row)]
+                _scaled(row['flow'], "A"), *_extra(role, row, mosfet)]
     out = [volts, amps]
     if role in CONVERTS:
         kind = "AC" if role in FROM_AC and hertz else "DC"
         return [f"{volts} out", amps, f"from {_num(row['across'])} V {kind}",
                 f"{_num(row['watts'])} W out, {_num(row['loss'])} W lost"]
+    if role == 'MCU':
+        return ["Running" if row['state'] else "Not enough power", _scaled(row['flow'], "A") + " in", f"{_num(row['pot'])} V logic"]
     if role == 'SENSOR':
         return [f"{volts} signal", f"{_num(row['across'])} V supply", _scaled(row['flow'], "A")]
     if role == 'POTENTIOMETER':
@@ -501,7 +515,7 @@ CONVERTS = {'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM'}
 FROM_AC = {'RECTIFIER', 'DIODE'}        # their hertz are on the In side
 
 
-def _extra(role, row):
+def _extra(role, row, mosfet=False):
     if role == 'CAPACITOR':
         ripple = [f"{_scaled(row['ripple'], 'V')} ripple"] if row.get('ripple', 0) > 5e-7 else []
         return ripple + [f"holds {_scaled(row['store'], 'J')} ({row['fill'] * 100:.0f}%)"]
@@ -512,10 +526,47 @@ def _extra(role, row):
     if role == 'RELAY':
         return ["Coil on" if row['state'] else "Coil off"]
     if role == 'TRANSISTOR':
-        return [f"{_num(row['coil'])} V on its base", _scaled(row['loss'], "W")]
+        return [f"{_num(row['coil'])} V on its {'gate' if mosfet else 'base'}", _scaled(row['loss'], "W")]
     if role == 'RESISTOR' and 'warmth' in row:
         return [_scaled(row['loss'], "W"), f"{_num(77 + 1.8 * row['warmth'])} F"]
     return [_scaled(row['loss'], "W")]
+
+
+def row_of(obj, part_name, frame):
+    """{column: value} of one part at a scene frame, or None."""
+    names, (start, count) = list(obj['flow_part_names']), span(obj)
+    table = table_of(obj)[0] if part_name in names and count else ()
+    if not len(table):
+        return None
+    f = int(np.clip(frame - start, 0, len(table) - 1))
+    return dict(zip(COLUMNS, table[f, names.index(part_name)]))
+
+
+def pins_of(obj, frame):
+    """{(part name, leg): (volts to ground, amps into the part, the most amps in a pulse)} at a scene frame."""
+    start, count = span(obj)
+    now = _running(obj)
+    if now:
+        run = getattr(now, 'run', now)      # slow motion only follows whole parts
+        if run.stale:       # an undo took its objects away
+            return {}
+        rows, first = run.records.get('ELECTRIC', {}).get('pins', ()), run.start + run.base
+        if not len(rows) or run.sim is None:
+            return {}
+        legs = run.legs()
+        row = rows[int(np.clip(frame - first, 0, len(rows) - 1))]
+    elif 'flow_pins' in obj and not obj.get('flow_live'):
+        legs = [(name, int(leg)) for name, _line, leg in (text.partition("\n") for text in obj['flow_pin_legs'])]
+        key = obj.name, obj.get('flow_stamp', 0), len(obj['flow_pins'])
+        if _pins.get('key') != key:
+            _pins.update(key=key, rows=np.array(obj['flow_pins'][:]).reshape(count, len(legs), 3))
+        row = _pins['rows'][int(np.clip(frame - start, 0, count - 1))]
+    else:
+        return {}
+    return dict(zip(legs, map(tuple, row))) if len(legs) == len(row) else {}
+
+
+_pins = {}
 
 
 def lines_for(obj, part_name, frame):
@@ -536,7 +587,8 @@ def lines_for(obj, part_name, frame):
     if obj['flow_unit_type'] == 'ELECTRIC':
         now = _running(obj)
         said = now.lines(part_name, role) if hasattr(now, 'swing') else None
-        return said or _electric_lines(role, row)
+        part = bpy.data.objects.get(part_name)
+        return said or _electric_lines(role, row, bool(part) and part.flow_part.transistor_type == 'MOSFET')
     out = [f"{_num(row['pot'] / PSI)} psi", f"{_num(row['flow'] / GPM)} gpm"]
     if role == 'PIPE':
         out.append(f"{_num(row['speed'] / 0.3048)} ft/s")

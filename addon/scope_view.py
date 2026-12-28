@@ -648,8 +648,10 @@ def start():
     bpy.app.handlers.load_post.append(_on_load)
     keys = bpy.context.window_manager.keyconfigs.addon
     if keys:
-        table = keys.keymaps.new(name="Node Editor", space_type='NODE_EDITOR')
+        own = keys.keymaps.new(name="Node Editor", space_type='NODE_EDITOR')
+        flat = keys.keymaps.new(name="View2D")      # it takes the wheel before the editor does
         for kind, wheel in (('LEFTMOUSE', 0), ('WHEELUPMOUSE', -1), ('WHEELDOWNMOUSE', 1)):
+            table = flat if wheel else own
             item = table.keymap_items.new(FLOW_OT_scope_click.bl_idname, kind, 'PRESS', head=True)
             item.properties.wheel = wheel
             _keys.append((table, item))

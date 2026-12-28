@@ -63,7 +63,7 @@ def mend(scene):
     rows = _known.get(scene.name)
     if not rows or not scene.flow_net.mend or bpy.context.mode != 'OBJECT':
         return []
-    alive = {_id(o): o for o in model.parts_in(scene)}
+    alive = {_id(o): o for o in model.network_parts(scene)}
     gone, done = {key for key in rows if key not in alive}, []
     if not gone:
         return []

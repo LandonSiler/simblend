@@ -8,12 +8,13 @@ Roll and Whole Run draw the values that are stored for every frame. One wave of 
 far shorter than a frame, so Waves works the network out again in tiny steps, starting from
 the state that it had at one frame.
 """
+import json
 import math
 
 import bpy
 import numpy as np
 
-from . import display, model, slow
+from . import bench, display, model, slow
 
 STEPS = 320         # in each wave
 SETTLE = 4          # waves that pass before the picture begins
@@ -46,6 +47,9 @@ def capture(context, frame):
                 setattr(part, key, bool(value) if key in {'blown', 'pulled'} else float(value))
             if part.role == 'BATTERY':
                 part.energy = float(row[-1])
+        for name, rows in json.loads(field.get('flow_minds', "{}")).items():
+            for key, value in rows[spot].items():
+                setattr(parts[name], key, value)
         traces, dt, hertz = trace(sim, net.scope.waves, net.scope.window / 1000)
     finally:
         if scene.frame_current != home:
@@ -75,8 +79,14 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE, watch=None):
     sim.clock, sim.starved, sim.step_seconds = 0.0, {}, slow * net.substeps
     parts = list(sim.parts['ELECTRIC'].values())
     head, q, network = sim._settle_links(None, slow)
+    fresh = [p for p in parts if p.role == 'MCU' and not p.now]
+    if fresh:       # at the very start a board has not told its pins what to do yet
+        for part in fresh:
+            bench.remember(part, head)
+            bench.decide(part, 0.0)
+        head, q, network = sim._settle_links(None, slow)
     hertz = max((p.hertz for p in parts), default=0.0)
-    chops = [p for p in parts if p.role == 'PWM' and not p.off and 0 < p.share < 1]
+    chops = [beat for beat in map(bench.beat, parts) if beat]
     pulses = bool(chops) and not (hertz and net.scope.follow == 'WAVES')
     root = math.sqrt(2)
     if pulses:      # let the capacitors find their level within this one frame
@@ -103,7 +113,7 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE, watch=None):
         if part.role == 'RECTIFIER' and part.splits:
             part.charge = float(head[part.nodes[1]])
     if pulses:
-        hertz = min(p.obj.flow_part.khz for p in chops) * 1000
+        hertz = min(beat[0] for beat in chops)
         yield from _follow_pulses(sim, parts, chops, hertz, waves, fine, settle, watch)
         return
     if hertz:
@@ -137,12 +147,11 @@ def _follow_pulses(sim, parts, chops, hertz, waves, fine, settle, watch=None):
     """The same for PWM. Steps end just where a switch turns on or off, so no pulse gets too long."""
     dt, count, skip = 1 / hertz / fine, int(waves * fine) + 1, settle * fine
     out, q, edges = np.zeros((count, len(parts), 4)), None, set()
-    for part in chops:
-        own, half = part.obj.flow_part.khz * 1000, part.obj.flow_part.duty / 200
+    for own, shares in chops:
         for turn in range(int((settle + waves) * own / hertz) + 2):
-            edges |= {(turn + half) / own, (turn + 1 - half) / own}
+            edges |= {edge / own for share in shares for edge in (turn + share / 2, turn + 1 - share / 2)}
     edges, at = sorted(edges), 0
-    yield from _balance(sim, parts, hertz, fine, edges)
+    yield from _balance(sim, parts, hertz, fine, edges, chops)
     for step in range(skip + count):
         start, stop = step * dt, (step + 1) * dt
         cuts = [start]
@@ -152,9 +161,7 @@ def _follow_pulses(sim, parts, chops, hertz, waves, fine, settle, watch=None):
             at += 1
         for one, two in zip(cuts, cuts[1:] + [stop]):
             sim.phase = (one + two) / 2
-            network = sim._build('ELECTRIC', two - one)
-            network.q = q
-            head, q = network.solve()
+            network, head, q = _solve(sim, two - one, q)
             if one == start and step >= skip:
                 out[step - skip] = [_probe(p, head, q) for p in parts]
                 if watch:
@@ -165,7 +172,19 @@ def _follow_pulses(sim, parts, chops, hertz, waves, fine, settle, watch=None):
     yield out, dt, hertz
 
 
-def _balance(sim, parts, hertz, fine, edges):
+def _solve(sim, dt, q):
+    """One short step. A transistor that a board steers switches within it."""
+    steered = [p for p in sim.parts['ELECTRIC'].values() if p.bench and p.role == 'TRANSISTOR' and not p.off]
+    for _turn in range(20 if steered else 1):
+        network = sim._build('ELECTRIC', dt)
+        network.q = q
+        head, q = network.solve()
+        if max((sim._relink(network, p, head, q, False) for p in steered), default=0) < 1e-3:
+            break
+    return network, head, q
+
+
+def _balance(sim, parts, hertz, fine, edges, chops):
     """Take away the small swing that is left when the averages do not quite fit the pulses.
 
     Works out one pulse, and one more for a nudge to each capacitor and coil. Those tell at
@@ -173,7 +192,7 @@ def _balance(sim, parts, hertz, fine, edges):
     """
     held = [(p, 'charge') for p in parts if p.role == 'CAPACITOR' and p.kinds[0] != 'AC' and not p.off] \
         + [(p, 'amps') for p in parts if p.role == 'INDUCTOR' and p.kinds[0] != 'AC' and not p.off]
-    if not 0 < len(held) <= 8 or len({p.obj.flow_part.khz for p in parts if p.role == 'PWM' and not p.off}) > 1:
+    if not 0 < len(held) <= 8 or len({beat[0] for beat in chops}) > 1:
         return
     begin = np.array([getattr(p, key) for p, key in held])
     kept = [(p, {key: getattr(p, key) for key in model.KEPT if hasattr(p, key)}) for p in parts]
@@ -187,9 +206,7 @@ def _balance(sim, parts, hertz, fine, edges):
             if two - one < 1e-6 / hertz / fine:
                 continue
             sim.phase = (one + two) / 2
-            network = sim._build('ELECTRIC', two - one)
-            network.q = q
-            head, q = network.solve()
+            network, head, q = _solve(sim, two - one, q)
             sim._advance('ELECTRIC', network, head, q, two - one)
             yield None
         yield np.array([getattr(p, key) for p, key in held])
@@ -630,7 +647,7 @@ class FLOW_PT_scope(bpy.types.Panel):
             if not hertz:
                 col.prop(scope, "window")
         roles = {o.flow_part.role for o in model.parts_in(context.scene)}
-        if 'PWM' in roles and roles & {'GENERATOR', 'INVERTER'}:
+        if roles & {'PWM', 'MCU'} and roles & {'GENERATOR', 'INVERTER'}:
             layout.row().prop(scope, "follow", expand=True)
         col = layout.column(align=True)
         if not scope.traces:

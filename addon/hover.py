@@ -63,7 +63,7 @@ def step(seconds):
 
 
 def _animate():
-    from . import scope
+    from . import bench_view, scope
     at = time.perf_counter()
     busy = step(min(at - now['tick'], 0.1))
     now['tick'] = at
@@ -72,6 +72,7 @@ def _animate():
             if area.type == 'VIEW_3D':
                 area.tag_redraw()
     scope.redraw()
+    bench_view.redraw()
     return 1 / 40 if busy else None
 
 
@@ -133,12 +134,17 @@ class FLOW_OT_hover(bpy.types.Operator):
     bl_options = {'INTERNAL'}
 
     def invoke(self, context, event):
-        from . import scope, scope_view
+        from . import bench_view, scope, scope_view
         net, x, y = context.scene.flow_net, event.mouse_x, event.mouse_y
         area = next((a for a in context.window.screen.areas if a.x <= x < a.x + a.width and a.y <= y < a.y + a.height), None)
         region = area and next((r for r in area.regions if r.type == 'WINDOW' and _inside(r, x, y)), None)
         if region and any(r.type != 'WINDOW' and _inside(r, x, y) for r in area.regions):
             region = None
+        if region and area.type == 'NODE_EDITOR' and area.ui_type == bench_view.EDITOR:
+            if not bench_view.now['drag']:
+                bench_view.look(context, region, x - region.x, y - region.y)
+            return {'PASS_THROUGH'}
+        bench_view.away()
         old = now['pick'], now['mouse']
         now.update(pick=None, mouse=None)
         if region and area.type == 'NODE_EDITOR' and area.ui_type == scope.EDITOR:
@@ -154,7 +160,7 @@ class FLOW_OT_hover(bpy.types.Operator):
             return {'PASS_THROUGH'}
         if old[1]:
             scope.redraw()
-        if region and area.type == 'VIEW_3D' and net.electric_field and context.mode == 'OBJECT' and scope.places():
+        if region and area.type == 'VIEW_3D' and net.electric_field and context.mode == 'OBJECT' and (scope.places() or bench_view.places()):
             if time.perf_counter() - now['looked'] > PACE:
                 name = under(context, area, region, x - region.x, y - region.y)
                 now['looked'] = time.perf_counter()
@@ -242,6 +248,8 @@ def draw():
             continue        # a mesh without faces
         signal = now['trace'][1] if now['trace'] else found.get(name, (0, 0))[1]
         tone = signals.tone(signal)
+        if obj.flow_part.role == 'MCU':     # a large part, whose pins all have signals of their own
+            tone, k = (0.16, 0.68, 0.92), 0.35 * k
         shader.bind()
         shader.uniform_float("view", view.window_matrix)
         shader.uniform_float("turn", view.view_matrix @ obj.matrix_world)

@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from bpy.types import Operator
 
-from . import display, look, model, scope
+from . import bench, display, look, model, scope
 
 STEPS = 240         # in the cycle
 SETTLE = 3          # cycles that pass before it
@@ -171,9 +171,9 @@ def banner(scene):
     if now is None or not now.done:
         return "Slow motion: working it out"
     if not now.hertz:
-        return "Nothing to slow down: this needs a PWM switch or alternating current"
+        return "Nothing to slow down: this needs PWM or alternating current"
     waves = any(p.hertz for p in now.points.parts) and (net.scope.follow == 'WAVES' or not any(
-        p.role == 'PWM' and not p.off and 0 < p.share < 1 for p in now.points.parts))
+        bench.beat(p) for p in now.points.parts))
     kind = "wave" if waves else "pulse"
     return f"Slow motion: one {kind} of {scope.seconds_text(1 / now.hertz)} takes {net.slow_seconds:.3g} s, " \
            f"{_round(net.slow_seconds * now.hertz):,} times slower"

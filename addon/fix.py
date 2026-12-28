@@ -14,7 +14,7 @@ import numpy as np
 from bpy.props import IntProperty, StringProperty
 from mathutils import Matrix
 
-from . import anchor, batteries, check, components, geometry, grow, model, nodes, power, stepdown
+from . import anchor, batteries, bench, bench_make, check, components, geometry, grow, model, nodes, power, stepdown
 from .batteries import short
 
 E12 = (1.0, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2, 10.0)
@@ -85,15 +85,17 @@ class Fix:
             target = sim.parts['ELECTRIC'][where]
             obj = Stand(name, target.obj, {'role': role, 'unrealistic': True, **settings}, fresh=True)
             new = model.Part(obj, 'ELECTRIC', target.shape)
-            joints = []
+            joints, leg = [], 0
             for one, i, two, j in sim.joints['ELECTRIC']:
                 if one is target and one.spots[i].get('side', 0) == side:
+                    leg = one.spots[i].get('leg', 0)
                     one, i = new, new.spot(one.spots[i]['point'], far)
                 elif two is target and two.spots[j].get('side', 0) == side:
+                    leg = two.spots[j].get('leg', 0)
                     two, j = new, new.spot(two.spots[j]['point'], far)
                 joints.append((one, i, two, j))
             spot = target.spot(target.shape.centre, 'AUTO')
-            target.spots[spot]['side'] = side
+            target.spots[spot].update(side=side, leg=leg)
             joints.append((new, new.spot(target.shape.centre, close), target, spot))
             sim.joints['ELECTRIC'] = joints
             sim.parts['ELECTRIC'][name] = new
@@ -151,6 +153,11 @@ def _supply(sim, name, side=0):
     group, best = sim.kinds.group(name, side), 0.0
     for other, part in sim.parts['ELECTRIC'].items():
         s = part.obj.flow_part
+        if part.role == 'MCU':
+            volts = {'V5': 5.0, 'V3': 3.3, 'GND': 0.0, 'VIN': 0.0, None: part.board.logic}
+            best = max([best, *(volts[pin.rail] for k, pin in enumerate(part.board.pins)
+                                if sim.kinds.group(other, bench.PIN + k) == group)])
+            continue
         for out in power.makes(part.role, s):
             if sim.kinds.group(other, out) == group:
                 best = max(best, {'CONVERTER': s.out_volts, 'INVERTER': s.ac_volts,
@@ -215,6 +222,24 @@ def ideas(trial, name, text):
     else:
         return []
     role, s, out = part.role, part.obj.flow_part, []
+    if part.bench:
+        found = _on_bench(trial, name, part, text) if role == 'MCU' else _ideas(trial, name, part, text)
+        return [f for f in found if not f.widen and all(row[0] in bench.PLUGS for row in f.insert)]
+    return _ideas(trial, name, part, text)
+
+
+def _on_bench(trial, name, part, text):
+    """A pin of a board that gives too much."""
+    found = re.search(r"pin (\S+) carries", text)
+    leg = next((k for k, p in enumerate(part.board.pins) if found and p.label == found.group(1)), None)
+    if leg is None:
+        return []
+    amps = 0.75 * part.board.usual
+    return [_resistor(trial.sim, name, bench.PIN + leg, part.board.logic / amps - bench.PIN_OHMS, amps)]
+
+
+def _ideas(trial, name, part, text):
+    sim, role, s, out = trial.sim, part.role, part.obj.flow_part, []
     direct = part.kinds[0] != 'AC'
     if role in model.TUBES:
         return _wider(trial, name, part)
@@ -492,10 +517,60 @@ def apply(context, fix):
         anchor.thicken(bpy.data.objects[name], times)
     made = None
     for role, name, settings, where, side, *turned in fix.insert:
+        if bench.is_bench(bpy.data.objects[where]):
+            made = plug_before(context, bpy.data.objects[where], side, role, name, settings, any(turned))
+            continue
         made = put_before(context, bpy.data.objects[where], side, role, name, settings, any(turned))
     context.view_layer.update()
     anchor.capture(context.scene)
     return made
+
+
+def plug_before(context, target, side, role, name, settings, turned=False):
+    """Put a part in line with a leg on the breadboard: what led there moves to an empty strip, and the part bridges the gap."""
+    scene = context.scene
+    found = bench.items(scene)
+    layout, used = bench.Layout(found), bench.taken(found)
+    x, y = next((x, y) for x, y, at, _label in bench.legs(target) if at == side)
+    # A wire is the easiest to move, else the leg of the target itself
+    wires = [(o, k) for o, k, _x, _y, _s in bench.nets(found)[layout.net(x, y)] if o.flow_bench.kind == 'WIRE' and o != target]
+    own = target.flow_bench
+
+    def strip(obj, end, busy, place):
+        b = obj.flow_bench
+        bodies = [bench.middle(o) for o in found if o != obj and o.flow_bench.kind not in {'WIRE', 'BOARD'}]
+        return bench.free_strip(layout, busy, *place, bodies=bodies, far_end=(b.x2, b.y2) if end == 0 else (b.x, b.y))
+
+    if bench.KINDS[own.kind].reach:
+        moves, spot = (target, 0 if (own.x, own.y) == (x, y) else 1), (x, y)
+        spare = {place: row for place, row in used.items() if place != (x, y)}
+        # Only when others feed the strip, otherwise the wire moves
+        room = strip(*moves, spare if len(wires) != 1 else used, spot)
+    else:
+        moves = room = None
+    if len(wires) == 1 or moves is None:
+        if not wires:
+            raise ValueError("there is no wire at this leg")
+        wire, end = wires[0]
+        w = wire.flow_bench
+        moves, spot = (wire, end), ((w.x, w.y) if end == 0 else (w.x2, w.y2))
+        room = strip(*moves, used, spot)
+        if room is None:        # a pin beside the breadboard: the far end of the wire moves
+            moves, spot = (wire, 1 - end), ((w.x2, w.y2) if end == 0 else (w.x, w.y))
+            room = strip(*moves, used, spot)
+    if room is None:
+        raise ValueError("there is no empty strip near it")
+    old, fresh = room
+    obj, end = moves
+    if end == 0:
+        obj.flow_bench.x, obj.flow_bench.y = fresh
+    else:
+        obj.flow_bench.x2, obj.flow_bench.y2 = fresh
+    # What feeds the target comes first
+    before, after = (fresh, old) if obj != target else (old, fresh)
+    if turned:
+        before, after = after, before
+    return bench_make.add(scene, bench.PLUGS[role], *before, *after, name=name, **settings)
 
 
 def put_before(context, target, side, role, name, settings, turned=False):
@@ -611,7 +686,7 @@ class FLOW_OT_fix(bpy.types.Operator):
             self.report({'ERROR'}, f"Could not do this: {err}")
             return {'CANCELLED'}
         nodes.refresh(context.scene, True)
-        for where in {row[3] for row in fix.insert}:
+        for where in {row[3] for row in fix.insert if not bench.is_bench(bpy.data.objects[row[3]])}:
             _line_up(context.scene.flow_net.tree, bpy.data.objects[where], old)
         if made:
             for other in context.selected_objects:

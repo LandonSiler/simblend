@@ -8,7 +8,7 @@ import math
 
 import numpy as np
 
-from . import components
+from . import brain, components
 from .batteries import short
 
 SERIOUS = "!! "
@@ -66,6 +66,19 @@ class Look:
                 text = f"from frame {self.sim.first + first} {text}"
         self.out.append((SERIOUS if serious else "") + f"{self.name} {text}")
 
+    def peaks(self):
+        """The most amps within the pulses of a board, for each frame, of something on the breadboard."""
+        rows = self.pins()
+        return np.maximum(self.get('flow'), rows[:, :, 2].max(1)) if rows.size else self.get('flow')
+
+    def pins(self):
+        """(frames, legs, 3) with volts, amps and peak amps of the legs on the breadboard."""
+        if not self.part.bench:
+            return np.zeros((0, 0, 3))
+        mine = [k for k, (part, _leg, _spots) in enumerate(self.sim.legs()) if part is self.part]
+        rows = self.sim.record['ELECTRIC'].get('pins', ())
+        return np.array(rows)[:, mine] if len(rows) == len(self.rows) and mine else np.zeros((0, 0, 3))
+
     def often(self, when):
         """Whether something lasts longer than a passing dip."""
         return when.sum() >= max(0.1 * min(self.expected, len(when)), 1)
@@ -87,6 +100,8 @@ def _volts(look, rated, what="is made for", still=None):
         look.add(top > BREAK * rated, f"gets {short(top)} V but {what} {short(rated)} V. "
                  "Lower the voltage before it, for example with Step Down", volts > HIGH * rated)
     weak = (volts < LOW * rated) & (volts > 0.02 * rated)
+    if look.part.bench and look.sim.pulse_hertz():
+        weak[:] = False         # PWM turns it down on purpose
     if still is not None:
         weak &= still
     if look.often(weak):
@@ -174,12 +189,12 @@ def _resistor(look):
 
 
 def _led(look):
-    s, amps = look.s, look.get('flow')
+    s, amps = look.s, look.peaks()
     top = float(amps.max())
     if top > 1.05 * s.led_amps:
         look.add(top > 1.5 * s.led_amps, f"gets {short(top)} A but is made for {short(s.led_amps)} A. A "
                  "larger resistor in front protects it", amps > 1.05 * s.led_amps)
-    elif top < 0.1 * s.led_amps and look.get('pot').max() > 0.5:
+    elif top < 0.1 * s.led_amps and look.get('pot' if not look.part.bench else 'across').max() > 0.5 and not look.sim.pulse_hertz():
         look.add(False, f"gets only {short(top)} A of its {short(s.led_amps)} A, so it hardly glows")
 
 
@@ -202,7 +217,7 @@ def _capacitor(look):
     if limit and look.often(loud):      # it may be more while everything starts up
         look.add(False, f"has {short(np.median(ripple[loud]))} V of ripple, more than the {short(limit)} V that you "
                  "accept. More capacitance or a higher PWM frequency lowers it", loud)
-    if part.through and part.kinds[0] != 'AC':
+    if part.through and part.kinds[0] != 'AC' and not part.bench:
         look.add(False, "sits in line, where it blocks direct current once it is full. Leave its Out side "
                  "free to smooth the voltage instead")
 
@@ -323,7 +338,88 @@ def _potentiometer(look):
                  "ohms")
 
 
-ONE = {'SENSOR': _sensor, 'TRANSISTOR': _transistor, 'POTENTIOMETER': _potentiometer, 'RESISTOR': _resistor,
+def _milli(amps):
+    return f"{short(amps * 1000)} mA" if amps < 1 else f"{short(amps)} A"
+
+
+def _board(look):
+    """A development board: what its pins give and get, and whether its rules can work."""
+    part, board, rows = look.part, look.part.board, look.pins()
+    if not rows.size:
+        return
+    legs = [leg for p, leg, _spots in look.sim.legs() if p is part]
+    wired, total = {}, np.zeros(len(rows))
+    for k, leg in enumerate(legs):
+        pin = board.pins[leg]
+        volts, amps, most = rows[:, k].T
+        wired[pin.label] = pin
+        if pin.gpio is not None:
+            gives = np.where(volts < board.hot, most, 0)
+            total += np.where(amps < 0, gives, 0)
+            top = float(gives.max())
+            if top > board.usual * 1.05:
+                look.add(top > board.most, f"pin {pin.label} carries {_milli(top)}. It should stay under {_milli(board.usual)}"
+                         + (f", and {_milli(board.most)} can destroy it" if top > board.most else "")
+                         + ". Put a resistor in line, or let a MOSFET do the work", gives > board.usual * 1.05)
+            if volts.max() > board.hot:
+                look.add(True, f"pin {pin.label} gets {short(volts.max())} V, but it stands {short(board.hot)} V at most. "
+                         "Lower the voltage with two resistors", volts > board.hot)
+            elif volts.min() < -0.5:
+                look.add(True, f"pin {pin.label} gets {short(-volts.min())} V below GND, which destroys it", volts < -0.5)
+            if 'S' in pin.caps:
+                look.add(False, f"pin {pin.label} has a job while the board starts" + (
+                    " or loads a program" if board.logic == 5 else "") + ", so another pin is a safer choice")
+        elif pin.rail == 'V3':
+            out = float(-amps.min())
+            if out > board.regulator3:
+                look.add(True, f"pin {pin.label} gives {_milli(out)}, but its small regulator can do {_milli(board.regulator3)}")
+        elif pin.rail == 'VIN':
+            low, high, most_ = board.vin
+            if volts.max() > most_:
+                look.add(True, f"pin VIN gets {short(volts.max())} V, above the {short(most_)} V that it stands", volts > most_)
+            elif volts.max() > high:
+                look.add(False, f"pin VIN gets {short(volts.max())} V. Above {short(high)} V its regulator runs hot", volts > high)
+            elif not look.part.obj.flow_bench.usb and 1 < volts.max() < low:
+                look.add(False, f"pin VIN gets only {short(volts.max())} V. It needs {short(low)} V or more to make a steady 5 V")
+    if total.max() > board.total:
+        look.add(True, f"gives {_milli(float(total.max()))} from all its pins together. Its chip stands {_milli(board.total)}",
+                 total > board.total)
+    asleep = look.get('state') < 0.5
+    if look.often(asleep):
+        look.add(False, "gets too little power to run. Plug in USB, or feed its power pins", asleep)
+    usb = look.get('flow')
+    if part.obj.flow_bench.usb and look.often(usb > 0.98 * board.usb_amps):
+        look.add(False, f"takes all of the {_milli(board.usb_amps)} that USB can give. Feed motors and lamps from a "
+                 "supply of their own", usb > 0.98 * board.usb_amps)
+    _rules(look, wired)
+
+
+def _rules(look, wired):
+    board = look.part.board
+    pins = {p.label: p for p in board.pins}
+    for rule in look.part.obj.flow_bench.pins:
+        pin = pins.get(rule.name)
+        if pin is None or rule.mode == 'INPUT':
+            continue
+        if 'F' in pin.caps:
+            look.add(False, f"pin {rule.name} belongs to its memory chip, so it can't be used")
+        elif rule.mode in brain.DRIVES and 'D' not in pin.caps:
+            look.add(False, f"pin {rule.name} can only listen, so it can't switch anything")
+        elif rule.mode == 'PULLUP' and 'U' not in pin.caps:
+            look.add(False, f"pin {rule.name} has no pull-up inside. Add a resistor of 10,000 ohm to its logic volts")
+        elif rule.mode in brain.PULSES and 'P' not in pin.caps:
+            look.add(False, f"pin {rule.name} can't do PWM, so it is only on or off")
+        if rule.mode in {'RULE', 'FOLLOW'}:
+            source = pins.get(rule.source)
+            if source is None:
+                look.add(False, f"pin {rule.name} needs another pin to listen to")
+            elif rule.source not in wired:
+                look.add(False, f"pin {rule.name} listens to pin {rule.source}, but nothing is plugged in there")
+            elif rule.mode == 'FOLLOW' and 'A' not in source.caps:
+                look.add(False, f"pin {rule.source} only tells on from off. To follow a knob, use one that measures volts")
+
+
+ONE = {'MCU': _board, 'SENSOR': _sensor, 'TRANSISTOR': _transistor, 'POTENTIOMETER': _potentiometer, 'RESISTOR': _resistor,
        'LED': _led, 'CAPACITOR': _capacitor, 'RELAY': _relay, 'FUSE': _fuse}
 
 

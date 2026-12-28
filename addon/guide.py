@@ -70,6 +70,9 @@ def _body(role):
         made._add(*_tube(bend, 0.17, 'Pipe', 16))
         made.rod(-0.74, -0.62, 0.25, 'Steel', sides=16)
         made.rod(0.7, 0.82, 0.25, 'Steel', axis='Z', at=(0.15, 0, 0), sides=16)
+    elif role == 'MCU':
+        from . import bench_make
+        made = bench_make.sample('UNO')
     else:
         key = models.usual(role)
         models.MODELS[key][0](made)
@@ -430,7 +433,7 @@ def _detail(under, over, role, room, ui):
     under.fan([(left, top - 28 * ui), (left + 60 * ui * come, top - 28 * ui), (left + 56 * ui * come, top - 31 * ui),
                (left, top - 31 * ui)], (*color, 1))
     # Buttons sit at the right of the title, or below it where there is no room
-    texts = (("Back", 'BACK', 'HOME', ""), ("Add to Scene" if now['added'] != role else "Added",
+    texts = (("Back", 'BACK', 'HOME', ""), ("Open the Breadboard" if role == 'MCU' else "Add to Scene" if now['added'] != role else "Added",
                                           'PLUS' if now['added'] != role else 'CHECK', 'ADD', role))
     total = sum(over.wide(t[0], 11.5 * ui, 0, True) + 48 * ui for t in texts)
     x, y = x1 - total - 10 * ui, y1 - 34 * ui
@@ -453,6 +456,8 @@ def _detail(under, over, role, room, ui):
     size, step = 11 * ui, 15 * ui
     blocks = []
     for title, jp, icon, tone, texts, dots in sections:
+        if not texts:
+            continue
         lines = []
         for text in texts:
             head, text = text if isinstance(text, tuple) else (None, text)
@@ -463,7 +468,8 @@ def _detail(under, over, role, room, ui):
     blocks.append(("Goes well with", "関連", 'LINKS', color, chips, None, 32 * ui + 28 * ui * len(chips) + 9 * ui))
     # Every split of the blocks into columns, for the one whose longest column is shortest
     talls, best = [b[6] for b in blocks], None
-    cuts = [()] if count == 1 else [(a,) for a in range(1, 6)] if count == 2 else [(a, b) for a in range(1, 5) for b in range(a + 1, 6)]
+    cuts = [()] if count == 1 else [(a,) for a in range(1, len(blocks))] if count == 2 else \
+        [(a, b) for a in range(1, len(blocks) - 1) for b in range(a + 1, len(blocks))]
     for cut in cuts:
         marks = (0, *cut, len(blocks))
         most = max(sum(talls[a:b]) + gap * (b - a - 1) for a, b in zip(marks, marks[1:]))
@@ -643,10 +649,12 @@ def show(context, role=None, area=None):
         elif context.area and context.area.type == 'NODE_EDITOR':
             area = context.area
         else:
-            area = next((a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type == nodes.TREE), None)
+            area = next((a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type.startswith('Flow') and a.spaces.active.tree_type != 'FlowScopeTree'), None)
     if area is None:
         return False
     space = area.spaces.active
+    if space.tree_type not in {nodes.TREE, EDITOR}:       # the breadboard, which put the bars away already
+        leave(area)
     if space.tree_type != EDITOR:
         _bars[area.as_pointer()] = space.show_region_ui, space.show_region_toolbar
         space.tree_type = EDITOR
@@ -785,6 +793,9 @@ def add(context, role):
     """Put a part into the scene from the guide."""
     if context.mode != 'OBJECT':
         return
+    if role == 'MCU':       # it only works on the breadboard
+        bpy.ops.flow_sim.bench()
+        return
     bpy.ops.flow_sim.add_model('INVOKE_DEFAULT', model=role if role in model.TUBES else models.usual(role))
     nodes.schedule(survey=True)
     bpy.ops.ed.undo_push(message=f"Add {names[role]}")
@@ -793,12 +804,16 @@ def add(context, role):
 
 def draw_tabs(self, context):
     """The sub tabs, at the left of the header."""
+    from . import bench_view
     kind = context.space_data.tree_type
-    if kind not in {nodes.TREE, EDITOR}:
+    if kind not in {nodes.TREE, EDITOR, bench_view.EDITOR}:
         return
     row = self.layout.row(align=True)
     row.operator("flow_sim.network", icon='NODETREE', depress=kind == nodes.TREE)
+    row.operator("flow_sim.bench", icon='MESH_GRID', depress=kind == bench_view.EDITOR)
     row.operator("flow_sim.guide", icon='HELP', depress=kind == EDITOR)
+    if kind == bench_view.EDITOR:
+        bench_view.draw_header(self.layout, context)
     if kind == EDITOR:
         window = context.window_manager
         self.layout.prop(window, "flow_guide_search", text="", icon='VIEWZOOM')

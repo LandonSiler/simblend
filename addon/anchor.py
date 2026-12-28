@@ -21,7 +21,7 @@ _places = {}                # matrices of the tubes when they were last seen, by
 
 
 def _tubes(scene):
-    return [o for o in model.parts_in(scene) if o.flow_part.role in model.TUBES]
+    return [o for o in model.network_parts(scene) if o.flow_part.role in model.TUBES]
 
 
 def _line(obj):
@@ -109,7 +109,7 @@ def capture(scene):
     if not tubes:
         return
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    parts = [o for o in model.parts_in(scene) if o.type == 'MESH' and o.data.polygons]
+    parts = [o for o in model.network_parts(scene) if o.type == 'MESH' and o.data.polygons]
     shapes = {o: geometry.shape_of(o, depsgraph) for o in parts}
     reach, lines, found = scene.flow_net.touch_distance, {}, {}
     for obj in tubes:

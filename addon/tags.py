@@ -398,6 +398,8 @@ def draw(readout, gauge):
         if state:
             marks.append((state, spot))
         bare = tags.show == 'NONE' or not net.show_labels or tags.show == 'CHOSEN' and not (chosen or state)
+        if obj.flow_bench.kind == 'WIRE' and not (chosen or state or glow(obj.name)):
+            continue        # there are many of them, and what they join says the same
         charge = _charge(net, obj)
         if bare and not charge:
             continue

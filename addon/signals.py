@@ -35,7 +35,7 @@ def sort_out(parts, joints):
 
     used = set()
     for a, i, b, j in joints:
-        ends = [(n, side if parts[n] in TWO_SIDED else 0) for n, side in ((a, i), (b, j))]
+        ends = [(n, side if parts[n] in TWO_SIDED or side > 2 else 0) for n, side in ((a, i), (b, j))]
         used.update(ends)
         join(*ends)
     for name, role in parts.items():

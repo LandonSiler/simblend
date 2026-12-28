@@ -11,7 +11,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import anchor, batteries, build, check, chemistry, components, display, examples, fix, geometry, grow, live, look, mend, \
+from . import anchor, batteries, bench, bench_make, bench_view, build, check, chemistry, components, display, examples, fix, geometry, grow, live, look, mend, \
     model, models, nodes, packs, scope, scope_view, hover, slow, stepdown, styles, tags, guide, \
     workspace
 
@@ -47,6 +47,7 @@ ROLES = (
     ('POTENTIOMETER', "Potentiometer", "A knob that divides a voltage. Its third leg goes back to the source"),
     ('TRANSISTOR', "Transistor", "A switch without moving parts. A little power on its base lets much more through"),
     ('BUZZER', "Buzzer", "Beeps while it gets DC"),
+    ('MCU', "Development Board", "An Arduino or ESP board on the breadboard, with a rule for each pin"),
 )
 FIELDS = {
     'GENERATOR': ("running", "power_type", "volts", "hertz", "wave_shape", "max_amps", "inner_ohms"),
@@ -80,6 +81,7 @@ FIELDS = {
     'POTENTIOMETER': ("position", "resistance", "axis"),
     'TRANSISTOR': ("transistor_type", "rating", "axis"),
     'BUZZER': ("volts", "watts"),
+    'MCU': (),
 }
 LABELS = {
     ('BATTERY', "fill"): "Charge (%)", ('TANK', "fill"): "Fill (%)",
@@ -663,7 +665,7 @@ def run(context):
     for obj in model.parts_in(context.scene):
         build.show_shell(obj, net.see_through)
     for part in (p for d in sim.parts.values() for p in d.values()):
-        if part.role in MEASURED:
+        if part.role in MEASURED and not part.bench:
             measure(part.obj, part.shape, sim.unit)
     joints = len({(a.obj.name, i, b.obj.name, j) for js in sim.joints.values()
                   for a, i, b, j in js})
@@ -1341,6 +1343,11 @@ class FLOW_PT_part(FlowPanel, bpy.types.Panel):
             return
         part = obj.flow_part
         layout.label(text=obj.name, icon='MESH_DATA')
+        if bench.is_bench(obj):
+            bench_view.draw_settings(layout, context, obj)
+            for line in readout(context, obj):
+                layout.label(text=line)
+            return
         layout.prop(part, "role")
         if len(context.selected_objects) > 1:
             layout.operator("flow_sim.set_role", text="Copy to Other Selected")
@@ -1958,7 +1965,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
         self.layout.prop(self, "auto_mesh")
 
 
-CLASSES = (*sun.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
+CLASSES = (*sun.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
            *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, FlowNet,
            FLOW_OT_run,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
@@ -1988,6 +1995,7 @@ def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Object.flow_part = PointerProperty(type=FlowPart)
+    bpy.types.Object.flow_bench = PointerProperty(type=bench_make.FlowBench)
     bpy.types.Scene.flow_net = PointerProperty(type=FlowNet)
     if not bpy.app.background:
         _handle = bpy.types.SpaceView3D.draw_handler_add(draw_labels, (), 'WINDOW', 'POST_PIXEL')
@@ -2006,10 +2014,12 @@ def register():
     styles.start()
     tags.start()
     guide.start()
+    bench_view.start()
 
 
 def unregister():
     global _handle
+    bench_view.stop()
     guide.stop()
     tags.stop()
     styles.stop()
@@ -2030,5 +2040,6 @@ def unregister():
         _handle = None
     del bpy.types.Scene.flow_net
     del bpy.types.Object.flow_part
+    del bpy.types.Object.flow_bench
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

@@ -14,6 +14,7 @@ CHAPTERS = (
     ('SHAPE', "Shaping Current", "素子", (0.56, 0.44, 0.95), ('RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE')),
     ('CONVERT', "Converting", "変換", (0.28, 0.56, 1.0), ('CONVERTER', 'PWM', 'INVERTER', 'RECTIFIER')),
     ('SENSE', "Sensing", "計測", (0.12, 0.74, 0.62), ('SENSOR', 'POTENTIOMETER')),
+    ('BOARD', "Boards", "基板", (0.3, 0.62, 0.2), ('MCU',)),
     ('FLUID', "Fluid", "流体", (0.1, 0.7, 0.92), ('SUPPLY', 'TANK', 'PIPE', 'PUMP', 'VALVE', 'DRAIN')),
 )
 
@@ -259,6 +260,19 @@ PAGES = {
          "Whatever you connect pulls its volts down a little"),
         {'position': "How far it is turned", 'resistance': "From end to end"},
         ('SENSOR', 'TRANSISTOR', 'RESISTOR')),
+    'MCU': Page(
+        "A tiny computer that switches things with its pins",
+        "Lives on the breadboard. Every pin gets a rule: on, off, blink, PWM, or follow what another pin reads.",
+        ("Blink a light, read a button, dim an LED with a knob",
+         "Steer a motor or a pump through a MOSFET",
+         "Find out whether a circuit is safe for the board before you build it"),
+        "Uno for a first project with 5 V parts. ESP32 or ESP8266 when it needs Wi-Fi, with 3.3 V pins.",
+        ("A pin is a signal, not a power supply. 20 mA lights an LED, but a motor needs a MOSFET and its own supply",
+         "ESP pins stand 3.3 V only. 5 V on one can destroy it",
+         "Not every pin does PWM or measures volts. Point at a pin to see what it can do",
+         "It follows rules here. It does not run Arduino code yet"),
+        {},
+        ('TRANSISTOR', 'SENSOR', 'LED', 'RESISTOR')),
     'SUPPLY': Page(
         "Endless fluid under pressure",
         "The start of a fluid network. It holds its pressure, up to a largest flow.",
@@ -387,6 +401,9 @@ SYMBOLS = {
     'POTENTIOMETER': [('LINE', [(0, 0.36), (0.18, 0.36), (0.235, 0.52), (0.34, 0.2), (0.445, 0.52), (0.55, 0.2), (0.655, 0.52),
                                 (0.76, 0.2), (0.82, 0.36), (1, 0.36)]), ('LINE', [(0.5, 1), (0.5, 0.72)]),
                       ('FILL', [(0.5, 0.52), (0.41, 0.74), (0.59, 0.74)])],
+    'MCU': [('LOOP', [(0.22, 0.22), (0.78, 0.22), (0.78, 0.78), (0.22, 0.78)]), ('FILL', _arc(0.34, 0.66, 0.05, 0, 330, 8)),
+            *[('LINE', [(x, a), (x, b)]) for x in (0.34, 0.5, 0.66) for a, b in ((0.04, 0.22), (0.78, 0.96))],
+            *[('LINE', [(a, y), (b, y)]) for y in (0.34, 0.5, 0.66) for a, b in ((0.04, 0.22), (0.78, 0.96))]],
     'SUPPLY': [('LINE', [(0.1, 0.9), (0.1, 0.1)]), ('LINE', [(0.1, 0.5), (0.6, 0.5)]), ('FILL', [(0.55, 0.28), (0.95, 0.5), (0.55, 0.72)])],
     'TANK': [('LINE', [(0.14, 0.95), (0.14, 0.08), (0.86, 0.08), (0.86, 0.95)]),
              ('LINE', [(0.14, 0.6), *_arc(0.26, 0.6, 0.12, 180, 360, 5), *_arc(0.5, 0.6, 0.12, 180, 0, 5), *_arc(0.74, 0.6, 0.12, 180, 360, 5)])],

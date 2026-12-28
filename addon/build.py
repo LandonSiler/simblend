@@ -273,11 +273,13 @@ def remove_result(obj):
             pool.remove(item)
 
 
-def _shell_material():
-    mat = bpy.data.materials.get("Flow See-Through")
+def _shell_material(tint=None):
+    """tint: a material whose color still shows, as on the wires of a breadboard."""
+    title = "Flow See-Through" + (tint.name.removeprefix("Flow") if tint else "")
+    mat = bpy.data.materials.get(title)
     if mat:
         return mat
-    mat = bpy.data.materials.new("Flow See-Through")
+    mat = bpy.data.materials.new(title)
     if not mat.node_tree:
         mat.use_nodes = True
     tree = mat.node_tree
@@ -287,10 +289,16 @@ def _shell_material():
     dim = tree.nodes.new("ShaderNodeMath")
     dim.operation = 'MULTIPLY'
     dim.inputs[1].default_value = 0.35
+    if tint:
+        dim.operation = 'MULTIPLY_ADD'
+        dim.inputs[1].default_value, dim.inputs[2].default_value = 0.5, 0.3
     clear = tree.nodes.new("ShaderNodeBsdfTransparent")
     rim = tree.nodes.new("ShaderNodeEmission")
     rim.inputs["Color"].default_value = (0.45, 0.6, 0.8, 1)
     rim.inputs["Strength"].default_value = 0.6
+    if tint:
+        rim.inputs["Color"].default_value = tint.diffuse_color
+        rim.inputs["Strength"].default_value = 1.0
     mix = tree.nodes.new("ShaderNodeMixShader")
     out = tree.nodes.new("ShaderNodeOutputMaterial")
     link = tree.links.new
@@ -321,8 +329,9 @@ def show_shell(obj, on):
         for slot in obj.material_slots:
             if slot.material and slot.material.get('flow_solid'):
                 continue        # the frames and machines of the simple models
+            tint = slot.material if slot.material and slot.material.name.startswith("Flow Wire ") else None
             slot.link = 'OBJECT'
-            slot.material = shell
+            slot.material = _shell_material(tint) if tint else shell
     elif not on and 'flow_shell' in obj:
         for slot, saved in zip(obj.material_slots, list(obj['flow_shell'])):
             link, _, name = saved.partition("|")

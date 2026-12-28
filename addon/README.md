@@ -1,4 +1,4 @@
-# Flow Network 0.15.0
+# Flow Network 0.16.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -12,7 +12,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.15.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.16.0.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -27,6 +27,52 @@ You can turn that off in the add-on's preferences. In other files, press Open Si
 
 Selecting a node selects its mesh, and the other way around. Each node shows its values at the current
 frame, also during playback.
+
+## Breadboard and boards
+
+Click **Breadboard** in the bar of the node editor. It is the electrical engineering part of the add-on: you
+build a circuit seen from above, and the same circuit is built in 3D at once. It uses the same simulation as the rest,
+so Live, the circuit check, suggested fixes, labels, the oscilloscope and slow motion all work on it.
+
+An empty bench offers six ready-made circuits: Blinking Light, Button and Light, Knob Dims a Light, Night Light,
+Motor with a MOSFET, and Fading Light with an ESP32.
+
+| To do this | Do that |
+|---|---|
+| Add a part | Drag it out of the list on the left, or click it and click a place. Shift keeps it for more |
+| Add a wire | Drag from a hole or pin to another one |
+| Move something | Drag it. A breadboard takes its parts along, and an Uno its wires |
+| Turn or delete | R, or X. Resistors, LEDs and wires turn by dragging an end |
+| Press a button | Click it. Click again to let go |
+| Give a pin a job | Click the pin |
+| Settings | Right click |
+| Look around | Scroll to zoom, middle mouse to move, Home to see everything |
+
+Point at a hole, pin or part to see its volts and amps, and which holes are joined to it.
+
+How a breadboard works: the five holes of a short column are joined under the plastic, and so is each long red or blue line
+along the edge. Parts connect when their legs share a column. The ditch in the middle keeps both halves apart.
+
+### The boards
+
+| Board | Pins work at | Safe amps per pin | On the breadboard |
+|---|---|---|---|
+| Arduino Uno R3, Mega 2560 | 5 V | 20 mA, never above 40 mA | Beside it, with wires |
+| Arduino Nano | 5 V | 20 mA, never above 40 mA | Plugged in |
+| ESP32 DevKit V1 and DevKitC V4, ESP32-C3 SuperMini | 3.3 V | 20 mA, never above 40 mA | Plugged in |
+| NodeMCU ESP8266, Wemos D1 Mini | 3.3 V | 12 mA | Plugged in |
+
+A pin can listen, listen with a pull-up, be on or off, blink, give PWM, fade, follow a rule ("on while pin A0 is below 2.5 V") or
+follow another pin, as with a knob. **The boards do not run Arduino code yet.**
+
+The circuit check knows the boards. It warns about too many amps from a pin or from all pins, 5 V on a 3.3 V pin, a VIN outside its
+range, more than USB or the regulator can give, a supply too low to run, and pins that decide how an ESP starts.
+Suggested fixes can put a resistor or diode into the breadboard.
+
+Where the numbers come from: pin orders from the Arduino Nano manual, the flux.ai page of the 30-pin DOIT DevKit and a public NodeMCU pinout.
+The pin orders of the D1 Mini, C3 SuperMini, DevKitC and Mega, what each board uses itself, and the limits of the ESP
+regulators are partly from memory or my estimates. **Compare with the print on your own board before you wire a real one**, because makers
+change pin orders.
 
 ## Try the examples
 
@@ -590,6 +636,9 @@ The core only moves things and lets chemicals react. You add what makes or uses 
 - In the Whole Run, the current into a rectifier is given as if it were a clean sine. Its real pulses, which are
   taller, show in Waves. Motor speed, fuses and relays do not change within Waves.
 - LEDs, motors and capacitors never break. No pressure waves or bursting pipes.
+- The breadboard is a circuit of its own. It does not connect to parts outside of it.
+- Each long line of a breadboard is joined from end to end. On some real ones it is split in the middle.
+- Pulses of several pins of a board start together, and a pin has a fixed inner resistance.
 - Each tank is evenly mixed and treated as straight-sided between its bottom and top.
 - A full tank spills, and what spills leaves the calculation.
 - Chemicals react in tanks and pipes, but sources and extension packs only act in tanks.

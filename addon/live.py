@@ -12,14 +12,14 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from . import build, display, fix, geometry, look, model, nodes, packs, scope, slow, sun, workspace
+from . import bench, build, display, fix, geometry, look, model, nodes, packs, scope, slow, sun, workspace
 
 KEYS = {'ELECTRIC': "electric", 'FLUID': "fluid"}
 # Steps per frame, chemistry steps, steps per wave and settling waves of the oscilloscope
 ACCURACY = {'FAST': (1, 4, 80, 2), 'BALANCED': (2, 10, 160, 3), 'PRECISE': (8, 40, 320, 4)}
 IDLE, LATE = 0.012, 0.04    # seconds of work at a time, while paused and while a frame is late
 SHARE = 0.25                # of the time that work ahead may take during playback
-ARRAYS = ('head', 'q', 'table', 'level', 'conc', 'life', 'state', 'energy')
+ARRAYS = ('head', 'q', 'table', 'level', 'conc', 'life', 'state', 'energy', 'pins')
 # Settings that say how a part starts. A change starts that part again.
 STARTS = {'TANK': ("fill", "contents", "behavior"), 'BATTERY': ("fill",), 'CAPACITOR': ("start_volts",)}
 OURS = {'measured', 'tie_a', 'tie_b', 'panel_most', 'panel_watts'}         # written by the add-on itself
@@ -51,7 +51,7 @@ def _extra(owner, skip):
     if not packs.packs():
         return ()
     names = [p.identifier for p in owner.bl_rna.properties if p.is_runtime
-             and p.identifier.startswith("flow_") and p.identifier not in {'flow_part', 'flow_net'}]
+             and p.identifier.startswith("flow_") and p.identifier not in {'flow_part', 'flow_net', 'flow_bench'}]
     out = []
     for name in names:
         value = getattr(owner, name)
@@ -99,7 +99,8 @@ class Setup:
                 moving, extra = skip, _extra(scene, skip)
             else:
                 own = {path.partition('.')[2] for path in skip if path.startswith("flow_part.")}
-                parts[owner.name] = _group(owner.flow_part, own | OURS), _extra(owner, skip)
+                parts[owner.name] = (_group(owner.flow_part, own | OURS), _extra(owner, skip),
+                                     _group(owner.flow_bench) if owner.flow_bench.kind else None)
         self.starts = {}
         for obj in self.objs:
             pack = packs.pack_of(obj)
@@ -107,6 +108,7 @@ class Setup:
             self.starts[obj.name] = tuple(_plain(getattr(obj.flow_part, key)) for key in
                                           STARTS.get(obj.flow_part.role, ())) + tuple(aside)
         render = scene.render
+        parts[''] = [(o.name, o.flow_bench.x, o.flow_bench.y) for o in bench.items(scene) if o.flow_bench.kind == 'BOARD']
         self.numbers = (parts, tuple(keys), extra, render.fps, render.fps_base,
                         scene.unit_settings.scale_length, *(
                             _plain(getattr(net, key)) for key in (
@@ -195,6 +197,7 @@ class Run:
             self.cut(0)
             self.base = frame
         self.setup, self.sim, self.error, self.stale = setup, sim, "", False
+        self.legs()
         self.start = scene.flow_net.frame_start
         self.probe = self.shown = None
         self.points, self.routes = {}, {}
@@ -211,6 +214,12 @@ class Run:
             del rows[keep:]
         self.tops, self.version = {}, self.version + 1
 
+    def legs(self):
+        """[(part name, leg)] on the breadboard, in the order of the records."""
+        if self.cache.get('legs', (None,))[0] is not self.sim:
+            self.cache['legs'] = self.sim, [(p.obj.name, leg) for p, leg, _spots in self.sim.legs()]
+        return self.cache['legs'][1]
+
     def compute(self, count=1, seconds=None):
         """Work out frames after the last one. At least one, then until the time is up."""
         sim, end = self.sim, time.perf_counter() + (seconds or 1e9)
@@ -223,7 +232,7 @@ class Run:
             finally:
                 _put_back(old)
             self.notes.append(sim.notes)
-            sim.notes = []
+            sim.notes, sim.minds = [], None
             self._keep()
             if time.perf_counter() > end:
                 break
@@ -428,11 +437,11 @@ class Run:
             out += notes
         if self.sim:
             for d, rec in self.records.items():     # the ratings look at the whole run
-                self.sim.record[d]['table'] = rec['table']
+                self.sim.record[d].update(table=rec['table'], pins=rec['pins'])
             self.sim.first = self.start + self.base
             out += self.sim.late_notes()
             for d in self.records:
-                self.sim.record[d]['table'] = []
+                self.sim.record[d].update(table=[], pins=[])
             if self.sim.unsettled > 0.01 * len(self.states) * self.sim.steps:
                 out.append(f"{self.sim.unsettled} steps did not fully settle, so treat those numbers "
                            "with care")

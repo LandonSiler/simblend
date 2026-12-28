@@ -44,7 +44,7 @@ def _domain(role):
 
 def _boxes(context, but):
     out = []
-    for obj in model.parts_in(context.scene):
+    for obj in model.network_parts(context.scene):
         if obj not in but:
             corners = np.array([obj.matrix_world @ Vector(c) for c in obj.bound_box])
             out.append((corners.min(0), corners.max(0)))
