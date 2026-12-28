@@ -18,7 +18,7 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, PointerProperty, StringProperty
 from mathutils import Euler, Vector
 
-from . import examples, geometry, model
+from . import grow, model
 
 TREE = 'FlowNodeTree'
 COLORS = {'ELECTRIC': (1.0, 0.72, 0.18, 1.0), 'FLUID': (0.25, 0.6, 1.0, 1.0)}
@@ -26,7 +26,8 @@ TINTS = {'ELECTRIC': (0.33, 0.26, 0.12), 'FLUID': (0.13, 0.25, 0.37)}
 WIDTH, ROW = 200, 60
 SLOW = 1.0          # seconds of measuring after which meshes are only checked on request
 
-_state = {'busy': 0, 'survey': False, 'timer': False, 'node': None, 'object': None, 'slow': False}
+_state = {'busy': 0, 'survey': False, 'timer': False, 'node': None, 'object': None, 'slow': False,
+          'wires': set()}
 
 
 class quiet:
@@ -770,71 +771,193 @@ class FLOW_OT_node_mesh(bpy.types.Operator):
         if node is None or not hasattr(node, 'part'):
             return {'CANCELLED'}
         if self.source == 'NEW':
-            obj = _new_mesh(context, node)
+            give_mesh(context, node)
         else:
             obj = context.view_layer.objects.active
             if obj is None or not obj.select_get() or not _usable(node, obj):
                 self.report({'ERROR'}, "Select a mesh in the 3D view that is not a part yet")
                 return {'CANCELLED'}
-        near = _neighbours(node)
-        node.part = obj
-        if self.source == 'NEW' and near:
-            # The new shape may cross other parts on its way. Only the wires count.
-            context.view_layer.update()
-            for a, b, _i, _j in model.touching(context.scene):
-                other = b if a == obj else a
-                if obj in (a, b) and other not in near:
-                    obj.flow_part.cuts.add().target = other
+            node.part = obj
         refresh(context.scene, True)
         return {'FINISHED'}
 
 
 def _neighbours(node):
-    """Meshes of the nodes that are wired to this one."""
+    """[(mesh, side of it)] for the nodes that are wired to this one."""
     near = []
     for _link, start, end in _wires(node.id_data):
-        for one, two in ((start.node, end.node), (end.node, start.node)):
-            if one == node and two.part and two.part not in near:
-                near.append(two.part)
+        for one, two in ((start, end), (end, start)):
+            if one.node == node and two.node.part and two.node.part not in [n[0] for n in near]:
+                near.append((two.node.part, two.identifier))
     return near
 
 
-def _new_mesh(context, node):
-    """A plain shape: tubes run between wired neighbours, the rest goes beside the others."""
-    label, cursor, near = node.bl_label, context.scene.cursor.location, _neighbours(node)
-    depsgraph = context.evaluated_depsgraph_get()
-    shapes = [geometry.Shape(o, depsgraph) for o in near]
-    if node.role in model.TUBES:
-        if len(shapes) > 1:
-            a, b = shapes[:2]
-            spots = [Vector(s.tree.find_nearest(Vector(t.centre))[0]) for s, t in ((a, b), (b, a))]
-            size = min(float((s.high - s.low).min()) for s in (a, b))
+def give_mesh(context, node):
+    """Make a plain mesh for a node, placed to suit its wires."""
+    near = _neighbours(node)
+    obj = grow.make(context, node.bl_label, node.role, near)
+    node.part = obj
+    if near:
+        # The new shape may cross other parts on its way. Only the wires count.
+        context.view_layer.update()
+        for a, b, _i, _j in model.touching(context.scene):
+            other = b if a == obj else a
+            if obj in (a, b) and other not in [n[0] for n in near]:
+                obj.flow_part.cuts.add().target = other
+    return obj
+
+
+# ---- dragging a wire into empty space
+
+def _rect(node, scale):
+    """The corners of a node as drawn: left, right, bottom, top."""
+    spot = node.location_absolute * scale
+    if node.hide:       # drawn around the middle of its header
+        spot.y += node.dimensions.y / 2 - 10 * scale
+    return spot.x, spot.x + node.dimensions.x, spot.y - node.dimensions.y, spot.y
+
+
+def _socket_at(tree, spot, scale):
+    """The socket that a drag began on. Blender does not tell, so it follows from the place."""
+    best, best_away = None, 40 * scale
+    for node in tree.nodes:
+        if not hasattr(node, 'part'):
+            continue
+        left, right, low, high = _rect(node, scale)
+        if not low - 10 * scale < spot[1] < high + 10 * scale:
+            continue
+        for sockets, edge in ((node.outputs, right), (node.inputs, left)):
+            shown = [s for s in sockets if not s.hide]
+            away = abs(spot[0] - edge)
+            if not shown or away >= best_away:
+                continue
+            pick = shown[0]
+            if len(shown) > 1:      # In, with Power in the row below it
+                line = (low + high) / 2 if node.hide else low + 26 * scale
+                pick = shown[0] if spot[1] > line else shown[1]
+            best, best_away = pick, away
+    return best
+
+
+def _wired(tree):
+    return {(l.from_node.name, l.from_socket.identifier, l.to_node.name, l.to_socket.identifier)
+            for l in tree.links}
+
+
+class FLOW_OT_drag_begin(bpy.types.Operator):
+    bl_idname = "flow_sim.drag_begin"
+    bl_label = "Note Wires"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, context):
+        tree = context.scene.flow_net.tree
+        _state['wires'] = _wired(tree) if tree else set()
+        return {'FINISHED'}
+
+
+class FLOW_OT_drag_end(bpy.types.Operator):
+    bl_idname = "flow_sim.drag_end"
+    bl_label = "Add Part at Wire"
+    bl_options = {'INTERNAL'}
+
+    def invoke(self, context, event):
+        tree, region = context.scene.flow_net.tree, context.region
+        x, y = event.mouse_region_x, event.mouse_region_y
+        if tree is None or _wired(tree) != _state['wires'] \
+                or not (0 < x < region.width and 0 < y < region.height):
+            return {'FINISHED'}
+        scale = context.preferences.system.ui_scale
+        start = region.view2d.region_to_view(event.mouse_prev_press_x - region.x,
+                                             event.mouse_prev_press_y - region.y)
+        socket, drop, gap = _socket_at(tree, start, scale), _spot(context, event), 15 * scale
+        for node in tree.nodes:
+            left, right, low, high = _rect(node, scale)
+            if left - gap < drop.x * scale < right + gap \
+                    and low - gap < drop.y * scale < high + gap:
+                return {'FINISHED'}
+        if socket:
+            offer(context, socket, drop)
+        return {'FINISHED'}
+
+
+class FLOW_OT_drag(bpy.types.Macro):
+    """Draw a wire. Let go in empty space to add the part that comes next"""
+    bl_idname = "flow_sim.drag"
+    bl_label = "Drag Wire"
+    bl_options = {'UNDO'}
+
+    poll = InTree.poll
+
+
+def offer(context, socket, drop):
+    """Add the part that fits, or ask when several do."""
+    node, side = socket.node, socket.identifier
+    roles = grow.choices(node.role, side)
+    settings = {'node': node.name, 'side': side, 'location': drop}
+    if len(roles) == 1:
+        bpy.ops.flow_sim.extend('EXEC_DEFAULT', role=roles[0], **settings)
+        return
+
+    def draw(menu, _context):
+        col = menu.layout.column()
+        col.operator_context = 'EXEC_DEFAULT'
+        for role in roles:
+            op = col.operator("flow_sim.extend", text=NODES[role].bl_label, icon=grow.ICONS[role])
+            op.role = role
+            for key, value in settings.items():
+                setattr(op, key, value)
+    title = f"{node.bl_label} Goes To" if side == 'OUT' else f"{node.bl_label} Comes From"
+    context.window_manager.popup_menu(draw, title=title)
+
+
+class FLOW_OT_extend(InTree, bpy.types.Operator):
+    bl_idname = "flow_sim.extend"
+    bl_label = "Add Next Part"
+    node: StringProperty(options={'HIDDEN'})
+    side: StringProperty(default='OUT', options={'HIDDEN'})
+    role: StringProperty(options={'HIDDEN'})
+    location: FloatVectorProperty(size=2, options={'HIDDEN'})
+
+    @classmethod
+    def description(cls, _context, props):
+        return NODES[props.role].__doc__ if props.role in NODES else ""
+
+    def execute(self, context):
+        tree = context.scene.flow_net.tree
+        source = tree.nodes.get(self.node) if tree else None
+        if source is None or self.role not in NODES or not hasattr(source, 'part'):
+            return {'CANCELLED'}
+        for node in tree.nodes:
+            node.select = False
+        node = tree.nodes.new(NODES[self.role].bl_idname)
+        node.select = True
+        tree.nodes.active = node
+        x, y = self.location
+        if self.side == 'OUT':
+            start = next(s for s in source.outputs if s.identifier == 'OUT')
+            end = next(s for s in node.inputs
+                       if s.bl_idname == start.bl_idname and s.identifier in {'IN', 'POWER'})
+            node.location = (x, y + 90)     # its lower left socket near the pointer
         else:
-            start = Vector(shapes[0].centre) if shapes else cursor.copy()
-            if shapes:
-                start.x = float(shapes[0].high[0])
-            spots = [start, start + Vector((1, 0, 0))]
-            size = float((shapes[0].high - shapes[0].low).min()) if shapes else 1.0
-        way = spots[1] - spots[0]
-        if way.length < 1e-4:
-            way = Vector((1, 0, 0))
-            spots[1] = spots[0] + way
-        radius = min(0.06 * size, 0.2 * way.length)
-        into = way.normalized() * 0.3 * radius       # far enough in to touch
-        first = spots[0] - into if shapes else spots[0]
-        last = spots[1] + into if len(shapes) > 1 else spots[1]
-        return examples.tube(context, label, 'NONE', [first - cursor, last - cursor], radius)
-    size = 1.0 if node.role == 'TANK' else 0.4
-    others = [o for o in model.parts_in(context.scene)]
-    spot = cursor.copy()
-    if others:
-        spot.x = max((o.matrix_world @ Vector(c)).x for o in others for c in o.bound_box) + 0.8 * size + 0.4
-        if near:
-            spot.y = near[0].matrix_world.translation.y
-    spot.z += size / 2
-    if node.role == 'TANK':
-        return examples.drum(context, label, 'NONE', spot - cursor, size / 2, size)
-    return examples.box(context, label, 'NONE', spot - cursor, (size,) * 3)
+            start = next(s for s in node.outputs if s.identifier == 'OUT')
+            end = next(s for s in source.inputs if s.identifier == self.side)
+            node.location = (x - WIDTH, y + 35)
+        tree.links.new(start, end)
+        if auto_mesh(context):
+            try:
+                if source.part is None:
+                    give_mesh(context, source)
+                    context.view_layer.update()
+                give_mesh(context, node)
+            except ValueError as err:
+                self.report({'WARNING'}, f"No mesh was made: {err}")
+        refresh(context.scene, True)
+        return {'FINISHED'}
+
+
+def auto_mesh(context):
+    prefs = context.preferences.addons.get(__package__)
+    return prefs is None or prefs.preferences.auto_mesh
 
 
 class FLOW_OT_arrange(InTree, bpy.types.Operator):
@@ -887,20 +1010,32 @@ def _look_at(view, region, objs):
     view.view_distance = 3.2 * max(wide / shape * 1.35, tall * 1.1) * max(shape, 1) ** 0.5
 
 
-OPERATORS = (FLOW_OT_node_add, FLOW_OT_node_selected, FLOW_OT_node_mesh, FLOW_OT_arrange)
+OPERATORS = (FLOW_OT_node_add, FLOW_OT_node_selected, FLOW_OT_node_mesh, FLOW_OT_arrange,
+             FLOW_OT_extend, FLOW_OT_drag_begin, FLOW_OT_drag_end, FLOW_OT_drag)
 _handle = None
+_keys = []
 
 
 def start():
     global _handle
+    for step in ("FLOW_SIM_OT_drag_begin", "NODE_OT_link", "FLOW_SIM_OT_drag_end"):
+        FLOW_OT_drag.define(step)
     bpy.app.handlers.depsgraph_update_post.append(_on_change)
     bpy.app.handlers.load_post.append(_on_load)
     if not bpy.app.background:
         _handle = bpy.types.SpaceNodeEditor.draw_handler_add(_on_draw, (), 'WINDOW', 'POST_PIXEL')
+    keys = bpy.context.window_manager.keyconfigs.addon
+    if keys:        # not there without a window
+        table = keys.keymaps.new(name="Node Editor", space_type='NODE_EDITOR')
+        _keys.append((table, table.keymap_items.new(FLOW_OT_drag.bl_idname, 'LEFTMOUSE',
+                                                    'CLICK_DRAG', head=True)))
 
 
 def stop():
     global _handle
+    for table, item in _keys:
+        table.keymap_items.remove(item)
+    _keys.clear()
     for handlers, func in ((bpy.app.handlers.depsgraph_update_post, _on_change),
                            (bpy.app.handlers.load_post, _on_load)):
         if func in handlers:

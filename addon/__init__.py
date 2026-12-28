@@ -865,6 +865,9 @@ class FLOW_PT_network(FlowPanel, bpy.types.Panel):
         layout, net = self.layout, context.scene.flow_net
         if context.space_data.type == 'VIEW_3D' and context.workspace.name != workspace.NAME:
             layout.operator("flow_sim.workspace", icon='NODETREE')
+        prefs = context.preferences.addons.get(__package__)
+        if prefs and context.space_data.type == 'NODE_EDITOR':
+            layout.prop(prefs.preferences, "auto_mesh")
         layout.use_property_split = True
         layout.prop(net, "connect")
         col = layout.column(align=True)
@@ -1306,8 +1309,13 @@ class FlowPreferences(bpy.types.AddonPreferences):
     add_tab: BoolProperty(name="Add the Sim Tab", default=True,
                           description="Put the Sim workspace in new files and in files with parts")
 
+    auto_mesh: BoolProperty(name="Make Meshes When Dragging", default=True,
+                            description="Give a part that you add by dragging a wire into empty "
+                                        "space its own simple mesh. When off, it waits for yours")
+
     def draw(self, _context):
         self.layout.prop(self, "add_tab")
+        self.layout.prop(self, "auto_mesh")
 
 
 CLASSES = (FlowLink, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook, FlowNet,
@@ -1322,9 +1330,12 @@ CLASSES = (FlowLink, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPa
            FLOW_PT_look, FLOW_PT_color, FLOW_PT_display,
            FLOW_MT_selected, FLOW_MT_examples, FlowPreferences, workspace.FLOW_OT_workspace)
 CLASSES += tuple(_twin(c) for c in CLASSES if issubclass(c, FlowPanel))
-CLASSES += (nodes.FlowNodeTree, nodes.FlowSocketElectric, nodes.FlowSocketFluid) \
+CLASSES += (nodes.FlowSocketElectric, nodes.FlowSocketFluid) \
     + nodes.make_nodes(ROLES) + nodes.OPERATORS
 _handle = None
+# Last: Blender updates every open tree while sockets and nodes are being registered,
+# and crashes if the tree's own class is already there and has just been replaced.
+CLASSES += (nodes.FlowNodeTree,)
 
 
 def register():

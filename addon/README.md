@@ -1,4 +1,4 @@
-# Flow Network 0.5.0
+# Flow Network 0.6.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on calculates electricity, fluids and dissolved
@@ -11,7 +11,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.5.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.6.0.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -64,6 +64,23 @@ Save Numbers as CSV writes all values.
 All settings can be
 keyframed, for example a switch or a valve. A battery shows negative watts while it charges.
 Type a wire diameter for cables, because a thick-looking cable mesh has almost no resistance.
+
+### Drag to add the next part
+
+Drag a wire off a node and let go in empty space. The part that belongs there is added and wired:
+
+| Drag from | You get |
+|---|---|
+| Any electric part, or the Power input of a pump | A cable |
+| The output of a cable | A menu: load, battery, switch, pump or another cable |
+| The input of a cable | A menu: generator, battery, switch or another cable |
+| Any fluid part | A pipe |
+| The output of a pipe | A menu: tank, pump, valve, drain or another pipe |
+| The input of a pipe | A menu: supply, tank, pump, valve or another pipe |
+
+The new part gets a simple mesh that touches the one you dragged from. If that one had no mesh, it
+gets one too. To add nodes without meshes, turn off **Make Meshes When Dragging**, at the top of the
+Sim page beside the nodes and in the add-on's preferences.
 
 ### Size decides capacity
 
