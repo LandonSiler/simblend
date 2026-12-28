@@ -1,0 +1,45 @@
+# SimBlend
+
+A Blender add-on that simulates electricity, fluids and chemicals moving through meshes. It was called Flow Network until 0.21.0.
+
+The user guide is [addon/README.md](addon/README.md), and the scripting guide is [addon/API.md](addon/API.md).
+
+## What is where
+
+| Folder | Contents |
+|---|---|
+| `addon/` | The add-on itself |
+| `addon/extensions/` | Aquaponics, SimBlend Controller and SimBlend Assistant |
+| `tests/` | The tests, from 0.20.0 on. They need a built zip and Blender |
+| `tools/` | The script that builds the zip |
+| `aquaponics_data/` | The aquaponics data set as it was first made |
+| `entropy_view/` | An early, separate add-on that was set aside |
+
+## Build the zip
+
+With Python 3.11 or newer, and git:
+
+```
+python tools/build_zip.py
+```
+
+The zip appears in `dist/`. Install it in Blender with Edit > Preferences > Add-ons > Install from Disk.
+
+To build an older version, name its tag:
+
+```
+python tools/build_zip.py --ref v0.12.0
+```
+
+Add `--check released.zip` to compare the files inside with a released zip.
+
+## Versions
+
+Each release is one commit with a tag, such as `v0.21.0`, dated when its zip was saved. Before 0.20.0 the extensions were add-ons with zips of
+their own. Their tags carry their name, such as `flow_ai-0.1.0`. They sit in `addon/extensions/` from the start, so that changes are easy to follow.
+
+## Run the tests
+
+```
+python tests/run_tests.py --blender <path to blender> --zip dist/simblend-0.21.0.zip
+```
