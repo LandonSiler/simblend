@@ -19,7 +19,8 @@ from mathutils.bvhtree import BVHTree
 from . import build, geometry
 from .model import COLUMNS, TUBES
 
-TABLE, ROUTE, MOVER, CONTENT, BUBBLE, TANK, CUTTER, SOLID, TUBE, ARC, AURA, HEAT = range(12)
+TABLE, ROUTE, MOVER, CONTENT, BUBBLE, TANK, CUTTER, SOLID, TUBE, ARC, AURA, HEAT, GROUND = range(13)
+VERSION = 12        # of the nodes. Files with older ones get them made again
 STEPS = 48          # samples along each route
 MOST = 3            # movers are stored for this many times the wanted number
 FULL = 1e9          # level of parts that are always full
@@ -356,6 +357,8 @@ def fill(sim, domain, points, routes, rows, mesh=None):
     if not fluid:
         for r, path in enumerate(routes.paths):
             _add_arcs(store, first + r, path, routes.radii[r])
+        for path, size in routes.grounds:
+            _add_ground(store, path, size)
     return store.mesh(f"{'Fluid' if fluid else 'Electric'} Look", mesh)
 
 
@@ -366,14 +369,14 @@ def make(scene, domain, mesh, field, frames, rows, start):
     mats = [_material(f"{name} Body", 'BODY'), _material(f"{name} Pieces", 'PIECES')]
     if not fluid:
         mats += [_material("Electric Arcs", 'ARCS'), _material("Electric Aura", 'AURA'),
-                 _material("Radiant Heat", 'HEAT')]
+                 _material("Radiant Heat", 'HEAT'), _material("Ground", 'GROUND')]
     for mat in mats:
         mesh.materials.append(mat)
     obj = bpy.data.objects.new(f"{name} Look", mesh)
     scene.collection.objects.link(obj)
     obj.modifiers.new("Flow Look", 'NODES').node_group = _nodes(field, frames, rows, start, mats)
     obj.hide_select = True
-    for key, val in {'flow_kind': 'LOOK', 'flow_unit_type': domain, 'flow_frames': frames,
+    for key, val in {'flow_kind': 'LOOK', 'flow_look': VERSION, 'flow_unit_type': domain, 'flow_frames': frames,
                      'flow_frame_start': start}.items():
         obj[key] = val
     return obj
@@ -424,6 +427,18 @@ def _add_heat(store, part, k):
         store.add(HEAT, verts, tris, row=k, side=normals, b=shell, c=size)
 
 
+def _add_ground(store, path, size):
+    """The ground symbol: a lead down from a part, and three bars that get shorter."""
+    top, end = path[1], path[-1]
+    thick = 0.02 * size
+    boxes = [((top + end) / 2, (thick, thick, (top - end)[2] / 2 + thick))]
+    boxes += [(end - (0, 0, 0.16 * size * k), (size * wide, thick, thick)) for k, wide in enumerate((0.32, 0.2, 0.08))]
+    corners = np.array([(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
+    faces = ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3))
+    for middle, half in boxes:
+        store.add(GROUND, middle + corners * half, faces)
+
+
 def _add_arcs(store, row, path, radius):
     """Thin strands along a cable. Nodes bend them into lightning or waves."""
     total = float(geometry.path_lengths(path)[-1])
@@ -466,7 +481,7 @@ def _add_bubbles(store, k, points, faces, size, rng, count=160):
 # ---- nodes
 
 def _nodes(field, frames, rows, start, mats):
-    body_mat, piece_mat, arc_mat, aura_mat, heat_mat = (*mats, None, None, None)[:5]
+    body_mat, piece_mat, arc_mat, aura_mat, heat_mat, ground_mat = (*mats, *[None] * 4)[:6]
     n = build.Nodes(mats[0].name.replace("Body", "Look"))
     link, m, vec, value, compare = n.link, n.math, n.vector, n.value, n.compare
     named, mix = n.named, n.mix
@@ -721,7 +736,7 @@ def _nodes(field, frames, rows, start, mats):
     inner = switch(is_(contents, CONTENTS, 'BLOCKS'), blocks, inner)
     inner = switch(is_(contents, CONTENTS, 'LIQUID'), liquid, inner)
     if arc_mat:
-        inner = n.join(inner, arcs(), aura(), heat())
+        inner = n.join(inner, arcs(), aura(), heat(), n.paint(only(GROUND), ground_mat))
     link(n.join(inner, moving), n.node("NodeGroupOutput").inputs[0])
     return n.tree
 
@@ -733,6 +748,13 @@ def _material(name, kind):
         mat.use_nodes = True
     pieces, aura = kind in {'PIECES', 'ARCS'}, kind == 'AURA'
     n = build.Nodes(tree=mat.node_tree)
+    if kind == 'GROUND':
+        skin = n.node("ShaderNodeBsdfPrincipled")
+        skin.inputs["Base Color"].default_value = skin.inputs["Emission Color"].default_value = (0.9, 0.5, 0.06, 1)
+        skin.inputs["Emission Strength"].default_value = 0.35
+        skin.inputs["Roughness"].default_value = 0.4
+        n.link(skin.outputs[0], n.node("ShaderNodeOutputMaterial").inputs["Surface"])
+        return mat
     link, m, value = n.link, n.math, n.value
 
     def attribute(key, where='GEOMETRY'):

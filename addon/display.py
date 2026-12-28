@@ -311,6 +311,10 @@ def rgba(color):
     return flat
 
 
+# Next to nothing goes to ground through these, so their lead is left out.
+HIDDEN = {'RELAY', 'TRANSISTOR', 'SWITCH', 'PUMP'}
+
+
 class Routes:
     """The paths that something moves along."""
 
@@ -330,6 +334,19 @@ class Routes:
             if np.linalg.norm(a['point'] - b['point']) > 1e-4:
                 routes.append((np.array((a['point'], b['point'])), a['branch'], 1,
                                0.02 * net.touch_distance + 0.01, parts.index(one)))
+        self.grounds, self.returns = [], []     # (path, size) and (route, [(branch, sign)]) of the leads to ground
+        if domain == 'ELECTRIC' and net.show_ground:
+            for k, part in enumerate(parts):
+                legs = [(spot['branch'], -spot['sign']) for spot in part.spots if spot['branch'] is not None]
+                if legs and part.obj.name in sim.grounds and part.role not in HIDDEN and not part.off:
+                    low, high = part.shape.low, part.shape.high
+                    size = float(np.prod(np.maximum(high - low, 1e-6))) ** (1 / 3)
+                    middle = np.array(part.shape.centre, float)
+                    foot = np.array((*middle[:2], low[2]))
+                    path = np.array((middle, foot, foot - (0, 0, 0.55 * size)))
+                    self.grounds.append((path, size))
+                    self.returns.append((len(routes), legs))
+                    routes.append((path, legs[0][0], legs[0][1], 0.1 * size, k))
         self.paths = [r[0] for r in routes]
         self.branches = np.array([r[1] for r in routes], int)
         self.signs = np.array([r[2] for r in routes], float)
@@ -341,16 +358,23 @@ class Routes:
         self.reach = np.linalg.norm(np.ptp(np.concatenate(self.paths), axis=0)) * 0.012 \
             if routes else 0.0
 
+    def flows(self, q):
+        """The flow along each route. A lead to ground carries what comes in and does not go out."""
+        out = q[:, self.branches] * self.signs
+        for r, legs in self.returns:
+            out[:, r] = sum(q[:, b] * sign for b, sign in legs)
+        return out
+
     def drive(self, q):
         """How hard the flow pushes along each route, at every frame."""
-        return np.abs(q[:, self.branches]) / self.areas
+        return np.abs(self.flows(q)) / self.areas
 
     def follow(self, q, top):
         """(share of the strongest flow, distance moved in each frame) with their directions."""
         share = self.drive(q) / max(top, 1e-30)
         # Square root keeps slow stretches visibly moving.
         pace = np.where(share > 1e-5, np.sqrt(np.minimum(share, 1)), 0) \
-            * np.sign(q[:, self.branches] * self.signs)
+            * np.sign(self.flows(q))
         return share, pace * self.reach
 
     @staticmethod
@@ -485,8 +509,9 @@ def lines_for(obj, part_name, frame):
     row = dict(zip(COLUMNS, table[f, k]))
     role = obj['flow_part_roles'][k]
     if obj['flow_unit_type'] == 'ELECTRIC':
-        out = _electric_lines(role, row)
-        return out
+        now = _running(obj)
+        said = now.lines(part_name, role) if hasattr(now, 'swing') else None
+        return said or _electric_lines(role, row)
     out = [f"{_num(row['pot'] / PSI)} psi", f"{_num(row['flow'] / GPM)} gpm"]
     if role == 'PIPE':
         out.append(f"{_num(row['speed'] / 0.3048)} ft/s")

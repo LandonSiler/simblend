@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from . import build, display, fix, geometry, look, model, nodes, packs, scope, workspace
+from . import build, display, fix, geometry, look, model, nodes, packs, scope, slow, workspace
 
 KEYS = {'ELECTRIC': "electric", 'FLUID': "fluid"}
 # Steps per frame, chemistry steps, steps per wave and settling waves of the oscilloscope
@@ -111,7 +111,7 @@ class Setup:
                             _plain(getattr(net, key)) for key in (
                                 "connect", "touch_distance", "contact_ohms", "frame_start", "time_scale",
                                 "live_accuracy", "liquid", "density", "viscosity", "reactions", "detail",
-                                "particles") if f"flow_net.{key}" not in moving))
+                                "particles", "show_ground") if f"flow_net.{key}" not in moving))
 
     def pose(self, frame):
         """Give animated settings their values at a frame. Returns the old ones."""
@@ -157,7 +157,7 @@ class Run:
         self.cache, self.start = {}, 1
         self.last = 0               # the frame the playhead was at
         self.held = {}              # attribute arrays of the looks
-        self.places = self.told = None
+        self.places = self.told = self.slow = None
         self.first_notes, self.color_note = [], ""
 
     # ---- making it ready
@@ -286,7 +286,7 @@ class Run:
         shapes = (tuple(part.shape.serial for d in KEYS for part in sim.parts[d].values()),
                   tuple((d, a.obj.name, i, b.obj.name, j) for d in KEYS for a, i, b, j in sim.joints[d]),
                   tuple((n, p.role, p.obj.data.get('flow_model')) for d in KEYS for n, p in sim.parts[d].items()),
-                  net.particles, net.detail, tuple(sim.mix.names))
+                  net.particles, net.detail, net.show_ground, tuple(sim.mix.names))
         self.points, self.routes = {}, {}
         for d, key in KEYS.items():
             if not sim.parts[d] or not sim.joints[d]:
@@ -308,6 +308,7 @@ class Run:
                         obj.hide_viewport = obj.hide_render = True
                 continue
             whole = field and seen and field.name in scene.objects and seen.name in scene.objects
+            whole = whole and (seen.get('flow_look') == look.VERSION or not create)
             if not whole and not create:
                 raise LookupError("Its objects are missing")
             if not whole:
@@ -380,24 +381,28 @@ class Run:
             return
         net, note = scene.flow_net, ""
         for d, points in self.points.items():
-            field, seen = getattr(net, f"{KEYS[d]}_field"), getattr(net, f"{KEYS[d]}_carriers")
-            now = points.values(self._slice(d, i))
-            color, value, said = display.tones(now, net, self._top(d, net))
+            said = self.put(net, d, points, points.values(self._slice(d, i)), self._rows(d, i), self._top(d, net))
             note = note or said
-            for key, name, data in (
-                    ("flow_value", "value", value), ("flow_size", "value", points.radius * now.shown),
-                    ("flow_color", "color", display.rgba(color)),
-                    ("flow_potential", "value", now.amount('POTENTIAL')),
-                    ("flow_rate", "value", now.amount('FLOW'))):
-                display.put(field.data, key, name, data)
-            field.data.update_tag()
-            for letter, row in self._rows(d, i).items():
-                held = self.held[d][1][letter]
-                held[:row.size] = row.ravel()
-                display.put(seen.data, f"look_{letter}", "value", held)
-            seen.data.update_tag()
         self.color_note = note
         self.shown = i
+
+    def put(self, net, d, points, now, rows, top):
+        """Write the values of one moment into the objects of a network. Returns a note."""
+        field, seen = getattr(net, f"{KEYS[d]}_field"), getattr(net, f"{KEYS[d]}_carriers")
+        color, value, note = display.tones(now, net, top)
+        for key, name, data in (
+                ("flow_value", "value", value), ("flow_size", "value", points.radius * now.shown),
+                ("flow_color", "color", display.rgba(color)),
+                ("flow_potential", "value", now.amount('POTENTIAL')),
+                ("flow_rate", "value", now.amount('FLOW'))):
+            display.put(field.data, key, name, data)
+        field.data.update_tag()
+        for letter, row in rows.items():
+            held = self.held[d][1][letter]
+            held[:row.size] = row.ravel()
+            display.put(seen.data, f"look_{letter}", "value", held)
+        seen.data.update_tag()
+        return note
 
     # ---- what others read
 
@@ -499,7 +504,41 @@ def _hide(scene, on):
 
 
 def _spot(scene):
+    if scene.flow_net.slow:
+        return slow.spot(scene)
     return max(scene.frame_current - scene.flow_net.frame_start, 0)
+
+
+def slow_now():
+    """The cycle in slow motion, if there is one."""
+    return _run.slow if _run else None
+
+
+def _slow(scene, seconds):
+    """Get the cycle at the frame that stands still ready. Returns whether there is more to do."""
+    run = _run
+    if not scene.flow_net.slow or 'ELECTRIC' not in run.points:
+        run.slow = None
+        return False
+    i = int(np.clip(_spot(scene) - run.base, 0, len(run.states) - 1))
+    if run.slow is None or run.slow.want != slow.key(run, scene, i):
+        run.slow = slow.Slow(run, scene, i)
+    if run.slow.done:
+        return False
+    run.slow.work(seconds)
+    return True
+
+
+def _show(scene, again=False):
+    """Put the current moment into the objects."""
+    run, field = _run, scene.flow_net.electric_field
+    now = run.slow if scene.flow_net.slow and run.slow and run.slow.ready else None
+    if field and field.name in display.live:
+        if display.live[field.name] is not (now or run):
+            display.live[field.name], again = now or run, True
+    run.show(scene, _spot(scene), again)
+    if now:
+        now.show(again)
 
 
 def refresh(scene, create=True):
@@ -531,7 +570,7 @@ def refresh(scene, create=True):
         _dress(scene, run)
         if first and run.sim:
             _open(scene, run)
-    run.show(scene, _spot(scene), True)
+    _show(scene, True)
     return True
 
 
@@ -583,7 +622,9 @@ def _follow(scene, seconds):
         return
     if f >= run.ready():
         run.compute(f - run.ready() + 1, seconds)
-    run.show(scene, f)
+    if scene.flow_net.slow and seconds is None:
+        _slow(scene, None)
+    _show(scene)
 
 
 def _restart(scene):
@@ -633,9 +674,14 @@ def _tick():
             run.compute(end - run.ready(), spare)
             more = run.ready() < end
             if not more and not playing:
-                run.show(scene, _spot(scene), True)     # with the final range of colours
+                _show(scene, True)     # with the final range of colours
                 nodes.redraw()
         closer = run.look_closer(scene, _spot(scene), spare)
+        if _slow(scene, spare):
+            closer = True
+            if run.slow.done:
+                _show(scene, True)
+                nodes.redraw()
         if changed or not more:
             _tell(net, run)
         if changed:
@@ -705,7 +751,7 @@ def drop():
 def repaint(scene):
     """The user picked other colours."""
     if _run and _run.sim and not _run.stale and _run.scene_name == scene.name:
-        _run.show(scene, _spot(scene), True)
+        _show(scene, True)
         _run.told = None
 
 

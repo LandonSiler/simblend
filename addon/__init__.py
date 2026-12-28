@@ -12,7 +12,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
 from mathutils import Matrix, Vector
 
 from . import anchor, batteries, build, check, chemistry, components, display, examples, fix, geometry, grow, live, look, \
-    model, models, nodes, packs, scope, stepdown, styles, \
+    model, models, nodes, packs, scope, slow, stepdown, styles, \
     workspace
 
 ROLES = (
@@ -516,6 +516,14 @@ class FlowNet(bpy.types.PropertyGroup):
     show_particles: BoolProperty(name="Show Particles", default=True, update=_shown)
     see_through: BoolProperty(name="See-Through Parts", default=True, update=_shells,
                               description="Their own materials come back when this is off")
+    slow: BoolProperty(name="Slow Motion", default=False, options={'SKIP_SAVE'}, update=_changed)
+    slow_seconds: FloatProperty(name="Seconds per Cycle", default=4.0, min=0.2, max=600.0, soft_max=30.0,
+                                description="How long one pulse or wave takes in slow motion")
+    slow_frame: IntProperty()
+    slow_played: BoolProperty()
+    show_ground: BoolProperty(name="Show Ground", default=True,
+                              description="Draw a ground symbol where a leg of a part goes back to the source, "
+                                          "with the current that returns through it")
     show_labels: BoolProperty(name="Show Numbers", default=True,
                               description="Write the live values next to each part")
     electric_field: PointerProperty(type=bpy.types.Object)
@@ -1518,7 +1526,8 @@ class FLOW_PT_display(LookPanel, bpy.types.Panel):
         for key, text, icon in (("show_labels", "Numbers", 'LINENUMBERS_ON'),
                                 ("see_through", "See-Through", 'XRAY'),
                                 ("show_field", "Contents", 'SNAP_VOLUME'),
-                                ("show_particles", "Moving Pieces", 'PARTICLES')):
+                                ("show_particles", "Moving Pieces", 'PARTICLES'),
+                                ("show_ground", "Ground", 'SORT_ASC')):
             grid.prop(net, key, text=text, icon=icon, toggle=True)
 
 
@@ -1551,6 +1560,49 @@ def _warn(shader, x, y, size, serious):
     blf.size(0, 12 * bpy.context.preferences.system.ui_scale)
 
 
+def _gauge(shader, x, y, tall, now, ui):
+    """A bar next to a capacitor that fills and empties with its volts, from their lowest to their highest."""
+    from gpu_extras.batch import batch_for_shader
+    volts, low, high, amps = now
+    fill = (volts - low) / max(high - low, 1e-12)
+    into = amps * (volts or 1) > 0
+    wide, color = 9 * ui, (0.25, 0.85, 1.0, 1) if into else (1.0, 0.6, 0.15, 1)
+
+    def shape(points, tone, kind='TRI_STRIP'):
+        shader.uniform_float("color", tone)
+        batch_for_shader(shader, kind, {"pos": points}).draw(shader)
+
+    def bar(x0, y0, x1, y1, tone):
+        shape([(x0, y0), (x1, y0), (x0, y1), (x1, y1)], tone)
+
+    bar(x - 2 * ui, y - 2 * ui, x + wide + 2 * ui, y + tall + 2 * ui, (0.9, 0.95, 1, 0.9))
+    bar(x, y, x + wide, y + tall, (0.05, 0.06, 0.08, 1))
+    bar(x, y, x + wide, y + tall * (0.08 + 0.92 * fill), color)
+    middle, tip = y + tall / 2, 7 * ui * (1 if into else -1)
+    left = x - 14 * ui
+    shape([(left - 6 * ui, middle - tip / 2), (left + 6 * ui, middle - tip / 2), (left, middle + tip)], color, 'TRIS')
+
+
+def draw_banner(context, text):
+    """One line at the bottom of the view, so nobody takes slow motion for the real speed."""
+    import blf
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+    ui = context.preferences.system.ui_scale
+    left = sum(r.width for r in context.area.regions if r.type == 'TOOLS' and r.width > 1)
+    blf.size(0, 14 * ui)
+    wide, x, y = blf.dimensions(0, text)[0], left + 24 * ui, 24 * ui
+    shader = gpu.shader.from_builtin('UNIFORM_COLOR')
+    gpu.state.blend_set('ALPHA')
+    shader.uniform_float("color", (0.05, 0.06, 0.08, 0.8))
+    batch_for_shader(shader, 'TRI_STRIP', {"pos": [(x - 10 * ui + a * (wide + 20 * ui), y - 9 * ui + b * 28 * ui)
+                                                   for a, b in ((0, 0), (1, 0), (0, 1), (1, 1))]}).draw(shader)
+    blf.color(0, 1.0, 0.85, 0.35, 1)
+    blf.position(0, x, y, 0)
+    blf.draw(0, text)
+    gpu.state.blend_set('NONE')
+
+
 def draw_labels():
     """Write each part's values next to it in the 3D view."""
     import blf
@@ -1561,6 +1613,10 @@ def draw_labels():
     net = context.scene.flow_net
     if not (net.electric_field or net.fluid_field) or not context.space_data.overlay.show_overlays:
         return
+    now = live.slow_now() if net.slow else None
+    now = now if now and now.ready else None
+    if net.slow:
+        draw_banner(context, slow.banner(context.scene))
     rows = check.rows(net)
     size = 12 * context.preferences.system.ui_scale
     blf.size(0, size)
@@ -1581,7 +1637,7 @@ def draw_labels():
             depth = (context.region_data.view_matrix @ middle).z
             if check.level(rows, obj.name):
                 marks.append((check.level(rows, obj.name), spot))
-            found.append((not obj.select_get(), -check.level(rows, obj.name),
+            found.append((not (now and now.swing(obj.name) or obj.select_get()), -check.level(rows, obj.name),
                           obj.flow_part.role in model.TUBES, -depth, obj.name, obj, spot))
     # Selected parts come first, then the nearest. Text that would cover other text is
     # shortened to the name, or left out.
@@ -1604,6 +1660,8 @@ def draw_labels():
                 blf.color(0, *((1, 1, 1, 1) if k == len(text) - 1 else (0.8, 0.9, 1, 1)))
                 blf.position(0, x, y + k * size * 1.25, 0)
                 blf.draw(0, line)
+            if now and now.swing(name) and obj.flow_part.role == 'CAPACITOR':
+                _gauge(shader, x - 22 * ui, y - 3 * ui, max(tall, 60 * ui), now.swing(name), ui)
             break
     for level, spot in sorted(marks, key=lambda m: m[0]):       # on top of every text
         _warn(shader, spot.x - 12 * ui, spot.y + 12 * ui, 11 * ui, level == 2)
@@ -1811,6 +1869,10 @@ def draw_header(self, context):
                      'CHECKMARK' if not rows else 'CANCEL' if rows[0][0] else 'ERROR')
         row.operator("flow_sim.step_down", icon='SORT_ASC')
         row.operator("flow_sim.scope", icon='FORCE_HARMONIC', depress=bool(scope.places()))
+        net = context.scene.flow_net
+        row.operator("flow_sim.slow", icon='TIME', depress=net.slow)
+        if net.slow:
+            row.prop(net, "slow_seconds", text="Seconds")
 
 
 def _twin(panel):
@@ -1848,7 +1910,7 @@ CLASSES = (FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemica
            FLOW_OT_example, FLOW_OT_export, FLOW_OT_measure, FLOW_OT_add_model, FLOW_OT_use_model,
            FLOW_OT_style, FLOW_OT_save_style, FLOW_OT_remove_style, FLOW_OT_next_style,
            FLOW_OT_surprise, FLOW_OT_reset_style,
-           FLOW_OT_select_part, FLOW_OT_check, stepdown.FLOW_OT_step_down, fix.FLOW_OT_fix,
+           FLOW_OT_select_part, FLOW_OT_check, stepdown.FLOW_OT_step_down, fix.FLOW_OT_fix, slow.FLOW_OT_slow,
            FLOW_PT_network, FLOW_PT_check, FLOW_PT_part, FLOW_PT_links,
            FLOW_PT_chemistry, FLOW_PT_examples,
            FLOW_PT_look, FLOW_PT_color, FLOW_PT_display,

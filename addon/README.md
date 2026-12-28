@@ -1,4 +1,4 @@
-# Flow Network 0.11.0
+# Flow Network 0.12.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -12,7 +12,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.11.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.12.0.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -127,6 +127,8 @@ values, the usual way to give them: 120 V mains peak at 170 V.
 - Every circuit needs a way back to its source. It is worked out for you but not built, to keep the scene simple. The
   **ground symbol** on a node shows where a leg of that part goes back, and the one on a generator is where all of them
   arrive. With AC the socket says To Neutral instead of To Ground.
+- The 3D view has the same symbols, and shows the current that goes back through them. **Ground** on the Look page turns
+  them off.
 - So a capacitor at the end of a branch is not a dead end. One leg is on the cable, and the other one goes to ground.
 
 ### Cables and pipes follow
@@ -239,6 +241,22 @@ its sidebar (press N over it).
   With a calculated result, go to a frame and press **Capture at This Frame** to look there.
 - With a PWM switch, a Close Up shows its pulses, and AC as RMS values. **Follow** in the sidebar swaps the two.
 - Next to each signal are its lowest, highest, average and RMS value.
+
+### Slow motion
+
+A PWM pulse lasts a few millionths of a second, so nobody can see a capacitor at work. Press **Slow Motion** at the top of the
+node editor. The network stops at the current frame, and one pulse or one AC wave is stretched over 4 seconds,
+again and again. **Seconds** sets how long it takes.
+
+- The pieces in the 3D view move with the current of that very moment. While the PWM switch is on, they run
+  into the capacitor. While it is off, they come back out and keep the lamp going.
+- The bar beside a capacitor fills and empties with its volts. It shows only the part between the lowest and the
+  highest volts, written below it, because the whole change is often too small to see.
+- A line on the oscilloscope runs along with the same moment.
+- The bottom of the 3D view always says how much slower this is than real life.
+
+Press Slow Motion again to go back to the frame you came from. It needs Live. A network without PWM or AC has nothing
+to slow down.
 
 ### Simple models
 

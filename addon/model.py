@@ -567,7 +567,12 @@ class Simulation:
         self.domain = domain
         network = Network(domain, self.rho, self.mu)
         ground = network.node(0.0)
+        if domain == 'ELECTRIC':
+            self.grounds, last = set(), None    # the parts with a leg that leads back to the source
         for part in self.parts[domain].values():
+            if domain == 'ELECTRIC':
+                self._ground(network, last)
+                last = part, len(network.rows)
             s, role = part.obj.flow_part, part.role
             part.segments, part.main = [], None
             if role in TUBES:
@@ -645,6 +650,8 @@ class Simulation:
                 rim = network.node(self.weight * part.high + gas)
                 part.main = network.branch(here, stored, a=dt * self.weight / part.footprint)
                 part.spill = network.branch(here, rim, a=1e3, least=0)
+        if domain == 'ELECTRIC':
+            self._ground(network, last)
         for one, i, two, j in self.joints[domain]:
             self._joint_branch(network, one, i, two, j, dt)
         if domain == 'ELECTRIC' and self.instant is None:
@@ -653,6 +660,11 @@ class Simulation:
                     if part.kinds[0 if part.role in TUBES else k] == 'AC':
                         network.alternating.add(node)
         return network
+
+    def _ground(self, network, last):
+        """Note whether the part that was just built has a branch to ground."""
+        if last and last[0].role not in TUBES and any(0 in (row['i'], row['j']) for row in network.rows[last[1]:]):
+            self.grounds.add(last[0].obj.name)
 
     # ---- electric components
 
@@ -1392,6 +1404,10 @@ class Simulation:
             return volts, amps, watts * (-1 if watts < 0 else 1), 0.0, s.sunlight / 100, 0.0
         if role in LINKED and (role != 'RECTIFIER' or part.splits) or part.splits:
             volts = head[part.nodes[0]]
+            if part.intake is None or self.instant is not None and role == 'RECTIFIER':     # at one moment
+                amps = q[b] - (q[part.second] if part.second is not None else 0.0)
+                watts = head[part.nodes[1]] * amps
+                return volts, abs(amps), max(watts, 0.0), max((abs(volts) - head[part.nodes[1]]) * abs(q[b]), 0.0), 0.0, 0.0
             watts, amps = self._given(network, part, head, q)
             taken = self._power(network, head, q, part.nodes[0], part.intake)
             if role == 'PWM':

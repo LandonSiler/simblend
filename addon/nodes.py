@@ -508,8 +508,15 @@ def _rewire(tree, want):
         leave.hide = entry.hide = False
         tree.links.new(entry, leave)
     for one, two in turned:
-        if two.location.x < one.location.x + WIDTH:
-            place(tree, [two])
+        after = [end.node.location.x for _link, start, end in _wires(tree) if start.node == two]
+        if two.location.x < one.location.x + WIDTH or min(after, default=1e9) < two.location.x + WIDTH:
+            # Right behind the other one, a row lower. The rest makes room where it has to.
+            x, y = one.location
+            short = x + 2 * (WIDTH + ROW) - min(after, default=1e9)
+            for node in tree.nodes if short > 1 else ():
+                if node != two and node.location.x > x + WIDTH / 2:
+                    node.location.x += short
+            two.location = x + WIDTH + ROW, y - _height(two) - 60
 
 
 def _swap(tree, node, obj):

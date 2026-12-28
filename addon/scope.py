@@ -13,7 +13,7 @@ import math
 import bpy
 import numpy as np
 
-from . import display, model
+from . import display, model, slow
 
 STEPS = 320         # in each wave
 SETTLE = 4          # waves that pass before the picture begins
@@ -63,12 +63,13 @@ def trace(*args):
     return found
 
 
-def tracing(sim, waves, window, fine=STEPS, settle=SETTLE):
+def tracing(sim, waves, window, fine=STEPS, settle=SETTLE, watch=None):
     """Follow the electricity in steps far shorter than a wave.
 
     Gives None after every step, so a caller can do something else in between, and at last
     (values, step length, frequency). The values are (steps, parts, 3): volts, amps and volts
-    on the In side. Without alternating current or PWM they cover window seconds.
+    on the In side. Without alternating current or PWM they cover window seconds. watch gets
+    (network, potentials, flows, step length) of every one of these steps.
     """
     net = sim.net
     slow = net.time_scale / (sim.scene.render.fps / sim.scene.render.fps_base) / net.substeps
@@ -104,7 +105,7 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE):
             part.charge = float(head[part.nodes[1]])
     if pulses:
         hertz = min(p.obj.flow_part.khz for p in chops) * 1000
-        yield from _follow_pulses(sim, parts, chops, hertz, waves, fine, settle)
+        yield from _follow_pulses(sim, parts, chops, hertz, waves, fine, settle, watch)
         return
     if hertz:
         dt, count, skip = 1 / hertz / fine, int(waves * fine) + 1, settle * fine
@@ -125,13 +126,15 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE):
                 break
         if step >= skip:
             out[step - skip] = [_probe(p, head, q) for p in parts]
+            if watch:
+                watch(network, head, q, dt)
         sim._advance('ELECTRIC', network, head, q, dt)
         yield None
     sim.instant = None
     yield out, dt, hertz
 
 
-def _follow_pulses(sim, parts, chops, hertz, waves, fine, settle):
+def _follow_pulses(sim, parts, chops, hertz, waves, fine, settle, watch=None):
     """The same for PWM. Steps end just where a switch turns on or off, so no pulse gets too long."""
     dt, count, skip = 1 / hertz / fine, int(waves * fine) + 1, settle * fine
     out, q, edges = np.zeros((count, len(parts), 3)), None, set()
@@ -155,6 +158,8 @@ def _follow_pulses(sim, parts, chops, hertz, waves, fine, settle):
             head, q = network.solve()
             if one == start and step >= skip:
                 out[step - skip] = [_probe(p, head, q) for p in parts]
+                if watch:
+                    watch(network, head, q, two - one)
             sim._advance('ELECTRIC', network, head, q, two - one)
         yield None
     sim.phase = None
@@ -293,8 +298,18 @@ def lines(context):
                 if what == 'RIPPLE' else data[:, k, column]
             out.append((name, what, values))
         kind = "steady" if not hertz else f"{hertz:g} Hz" if hertz < 1000 else f"{hertz / 1000:g} kHz"
-        return f"Close Up at frame {at:.0f}, {kind}", (steps - 1) * dt, out, None
-    table, (start, frames) = display.table_of(field)[0], display.span(field)
+        head = None
+        now = display.live.get(field.name) if net.slow else None
+        if hasattr(now, 'swing'):       # the same moment as in slow motion
+            turns, share = slow.place(context.scene)
+            whole = max(round((steps - 1) * dt * hertz), 1)
+            head = (turns % whole + share) / whole
+        return f"Close Up at frame {at:.0f}, {kind}", (steps - 1) * dt, out, head
+    now = display.live.get(field.name)
+    if hasattr(now, 'swing'):
+        table, (start, frames) = now.run.tables('ELECTRIC')[0], now.run.span()
+    else:
+        table, (start, frames) = display.table_of(field)[0], display.span(field)
     if not frames:
         return "Working it out"
     for name, what in wanted:
@@ -307,7 +322,7 @@ def lines(context):
             column = 'loss'
         at = model.COLUMNS.index(column)
         out.append((name, what, table[:, k, at if at < table.shape[2] else 0]))
-    head = (context.scene.frame_current - start) / max(frames - 1, 1)
+    head = ((net.slow_frame if net.slow else context.scene.frame_current) - start) / max(frames - 1, 1)
     alternating = table.shape[2] > 8 and table[:, :, 8].any()
     return ("Whole Run" + (", AC as RMS values" if alternating else ""),
             (frames - 1) * field['flow_seconds_per_frame'], out, min(max(head, 0), 1))
@@ -421,7 +436,7 @@ def draw():
     _text(x1 - 105 * ui, top, size, f"{seconds_text(seconds / 10)} / div", grey)
     kinds = [w if w == 'RIPPLE' else UNITS[w] for _n, w, _v in sets]      # ripple has its own scale
     limits = [_limit(name) if w == 'RIPPLE' else 0.0 for name, w, _v in sets]
-    away = playhead is None         # a Close Up, where ripple swings around zero
+    away = context.scene.flow_net.scope.view == 'CLOSE'      # a Close Up, where ripple swings around zero
     scales = {kind: scale_of([v for (_n, _w, v), other in zip(sets, kinds) if other == kind]
                              + [np.array((-x / 2, x / 2) if away else (0, x))
                                 for x, other in zip(limits, kinds) if other == kind and x])
