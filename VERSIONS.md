@@ -34,3 +34,4 @@ Oldest first, with UTC times. `tools/build_zip.py --ref` takes the names in the 
 | v0.19.0 | 1afd1d980376 | 2026-12-28 22:06 | Flow Network 0.19.0: modules |
 | v0.20.0 | 7305b4c8c243 | 2026-12-28 22:43 | Flow Network 0.20.0: Extensions tab |
 | v0.21.0 | 147ce71d1845 | 2026-12-28 23:20 | SimBlend 0.21.0: new name and Network background |
+| v0.22.0 | 7575d99c75bb | 2026-12-28 23:48 | SimBlend 0.22.0: updater |
