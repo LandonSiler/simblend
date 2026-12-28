@@ -1,0 +1,603 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The labels next to the parts in the 3D view: their values, looks and presets, and clicks on them."""
+import json
+import os
+import re
+import time
+
+import bpy
+import numpy as np
+from bpy.props import (BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, StringProperty)
+from mathutils import Vector
+
+from . import check, display, live, model, nodes, styles
+from .canvas import Canvas, margins
+
+FLASH = 1.4         # seconds that a click keeps glowing
+KINDS = ('VOLTS', 'AMPS', 'WATTS', 'HEAT', 'STORE', 'FLUID', 'OTHER')
+
+# Settings of every look. The presets below only name what they change.
+DEFAULTS = {
+    'show': 'ALL', 'lines': 4, 'size': 12.0, 'title_size': 1.15, 'bold': True, 'mono': False, 'capitals': False,
+    'icons': True, 'graph': False, 'pointer': True, 'gap': 14.0, 'padding': 7.0, 'corners': 6.0, 'edge': 1.2,
+    'bar': 'STATE', 'shadow': 0.5, 'by_unit': True, 'opacity': 0.82, 'glow': 0.0, 'marks': False,
+    'back': (0.055, 0.065, 0.085), 'back_low': (0.03, 0.036, 0.05), 'edge_color': (0.3, 0.35, 0.42), 'title_color': (1.0, 1.0, 1.0),
+    'text_color': (0.72, 0.78, 0.85), 'chosen_color': (1.0, 0.62, 0.15),
+    'volts': (1.0, 0.82, 0.25), 'amps': (0.35, 0.8, 1.0), 'watts': (1.0, 0.6, 0.85), 'heat': (1.0, 0.5, 0.3),
+    'store': (0.5, 0.95, 0.55), 'fluid': (0.4, 0.75, 1.0), 'other': (0.88, 0.9, 0.93),
+}
+PRESETS = {
+    'Cards': {},
+    'Hologram': {       # goes with the Parts Guide
+        'back': (1.0, 1.0, 1.0), 'back_low': (0.78, 0.9, 0.98), 'opacity': 0.88, 'edge': 1.2, 'edge_color': (0.35, 0.78, 0.95),
+        'corners': 5.0, 'padding': 9.0, 'glow': 0.6, 'marks': True, 'bar': 'NONE', 'title_color': (0.1, 0.2, 0.32),
+        'text_color': (0.42, 0.52, 0.62), 'volts': (0.85, 0.5, 0.0), 'amps': (0.0, 0.52, 0.8), 'watts': (0.8, 0.2, 0.55),
+        'heat': (0.9, 0.3, 0.1), 'store': (0.05, 0.58, 0.36), 'fluid': (0.0, 0.48, 0.85), 'other': (0.2, 0.32, 0.45),
+        'chosen_color': (1.0, 0.45, 0.2), 'shadow': 0.0, 'graph': True},
+    'Plain': {
+        'icons': False, 'pointer': False, 'corners': 0.0, 'edge': 0.0, 'bar': 'NONE', 'by_unit': False, 'opacity': 0.55,
+        'title_size': 1.0, 'gap': 6.0, 'padding': 4.0, 'shadow': 0.9, 'other': (0.8, 0.9, 1.0), 'text_color': (0.8, 0.9, 1.0)},
+    'Neon': {
+        'back': (0.02, 0.01, 0.05), 'opacity': 0.75, 'edge': 2.0, 'edge_color': (0.9, 0.15, 0.95), 'corners': 10.0,
+        'title_color': (0.3, 1.0, 0.95), 'text_color': (0.7, 0.6, 0.95), 'volts': (1.0, 0.95, 0.2), 'amps': (0.1, 0.95, 1.0),
+        'watts': (1.0, 0.25, 0.75), 'heat': (1.0, 0.4, 0.15), 'store': (0.3, 1.0, 0.4), 'other': (0.95, 0.9, 1.0),
+        'chosen_color': (1.0, 1.0, 1.0), 'graph': True, 'bar': 'NONE'},
+    'Blueprint': {
+        'back': (0.03, 0.14, 0.32), 'opacity': 0.92, 'edge': 1.0, 'edge_color': (0.75, 0.88, 1.0), 'corners': 0.0,
+        'mono': True, 'capitals': True, 'bar': 'NONE', 'title_color': (1.0, 1.0, 1.0), 'text_color': (0.62, 0.78, 0.95),
+        'by_unit': False, 'other': (0.88, 0.95, 1.0), 'chosen_color': (1.0, 0.9, 0.3), 'shadow': 0.0},
+    'Terminal': {
+        'back': (0.0, 0.04, 0.01), 'opacity': 0.9, 'edge': 1.0, 'edge_color': (0.1, 0.55, 0.2), 'corners': 0.0,
+        'mono': True, 'icons': False, 'bar': 'NONE', 'title_color': (0.55, 1.0, 0.6), 'text_color': (0.15, 0.65, 0.25),
+        'by_unit': False, 'other': (0.3, 1.0, 0.4), 'chosen_color': (0.85, 1.0, 0.85), 'shadow': 0.0, 'graph': True},
+    'Paper': {
+        'back': (0.97, 0.95, 0.9), 'opacity': 0.96, 'edge': 1.0, 'edge_color': (0.7, 0.65, 0.56), 'corners': 4.0,
+        'title_color': (0.1, 0.1, 0.12), 'text_color': (0.38, 0.38, 0.4), 'volts': (0.68, 0.42, 0.0),
+        'amps': (0.0, 0.38, 0.65), 'watts': (0.62, 0.1, 0.42), 'heat': (0.78, 0.22, 0.05), 'store': (0.1, 0.48, 0.16),
+        'fluid': (0.0, 0.36, 0.72), 'other': (0.15, 0.15, 0.18), 'chosen_color': (0.95, 0.42, 0.05), 'shadow': 0.0},
+    'Glass': {
+        'back': (0.75, 0.85, 1.0), 'opacity': 0.14, 'edge': 1.0, 'edge_color': (0.85, 0.92, 1.0), 'corners': 12.0,
+        'padding': 9.0, 'bar': 'NONE', 'shadow': 0.9, 'text_color': (0.86, 0.9, 0.96)},
+    'Dashboard': {
+        'size': 13.0, 'title_size': 1.0, 'lines': 3, 'graph': True, 'back': (0.09, 0.1, 0.13), 'opacity': 0.94,
+        'corners': 8.0, 'padding': 10.0, 'edge': 0.0, 'bar': 'VALUE', 'title_color': (0.62, 0.68, 0.76)},
+    'High Contrast': {
+        'back': (0.0, 0.0, 0.0), 'opacity': 1.0, 'edge': 2.0, 'edge_color': (1.0, 1.0, 1.0), 'corners': 0.0, 'size': 14.0,
+        'text_color': (1.0, 1.0, 1.0), 'other': (1.0, 1.0, 1.0), 'volts': (1.0, 0.95, 0.0), 'amps': (0.2, 0.95, 1.0),
+        'watts': (1.0, 0.7, 1.0), 'heat': (1.0, 0.65, 0.3), 'store': (0.4, 1.0, 0.4), 'fluid': (0.5, 0.85, 1.0),
+        'chosen_color': (1.0, 0.95, 0.0), 'shadow': 0.0},
+    'Names Only': {'lines': 0, 'corners': 9.0, 'opacity': 0.7, 'padding': 6.0, 'edge': 0.0, 'bar': 'STATE', 'gap': 10.0},
+}
+
+for _look in PRESETS.values():
+    if 'back' in _look:
+        _look.setdefault('back_low', _look['back'])
+
+
+# ---- what a line says
+
+# (pattern, kind, icon). The first one that fits counts.
+WORDS = [(re.compile(p), kind, icon) for p, kind, icon in (
+    (r"ripple", 'VOLTS', 'RIPPLE'), (r"^\S+ \w?W lost", 'HEAT', 'HEAT'), (r"\bF$", 'HEAT', 'TEMPERATURE'),
+    (r"(Fills|Gives back|flows on)", 'AMPS', 'AMPS'), (r"^from [-\d.]+ to", 'VOLTS', 'RIPPLE'),
+    (r"\bk?m?u?V\b", 'VOLTS', 'VOLTS'), (r"\d k?W$|\d m?u?k?M?W\b", 'WATTS', 'WATTS'), (r"\d m?u?k?A\b", 'AMPS', 'AMPS'),
+    (r"(\bm?u?k?J\b|\bk?Wh\b)", 'STORE', 'ENERGY'), (r"%? speed", 'OTHER', 'SPEED'), (r"\bpsi\b", 'FLUID', 'PRESSURE'),
+    (r"\bgpm\b", 'FLUID', 'FLOW'), (r"ft/s", 'FLUID', 'SPEED'), (r"\bgal\b", 'FLUID', 'VOLUME'),
+    (r"(mg|g)/L", 'STORE', 'CHEMICAL'))]
+NUMBER = re.compile(r"-?[\d,]*\.?\d+ ?(?:%|[A-Za-z]+/[A-Za-z]+|[kmuM]?[A-Za-z]{1,3}\b)?")
+
+
+def kind_of(line):
+    """(kind of value, icon) of a line."""
+    for pattern, kind, icon in WORDS:
+        if pattern.search(line):
+            return kind, icon
+    return 'OTHER', 'STATE'
+
+
+def pieces(line):
+    """[(text, whether it is the value)] of a line."""
+    out, last = [], 0
+    for found in NUMBER.finditer(line):
+        out += [(line[last:found.start()], False), (found.group(), True)]
+        last = found.end()
+    return [(text, value) for text, value in (*out, (line[last:], not last)) if text]
+
+
+# ---- settings
+
+def _redraw(_self=None, _context=None):
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type in {'VIEW_3D', 'NODE_EDITOR'}:
+                area.tag_redraw()
+
+
+def _tone(name, key):
+    return FloatVectorProperty(name=name, subtype='COLOR_GAMMA', size=3, min=0, max=1, default=DEFAULTS[key], update=_redraw)
+
+
+class FlowTags(bpy.types.PropertyGroup):
+    style: StringProperty(name="Style", default="Cards")
+    show: EnumProperty(name="Show", update=_redraw, default='ALL', items=(
+        ('ALL', "All Parts", "Every part, as far as there is room"),
+        ('CHOSEN', "Selected", "Only the selected parts, and those that the circuit check found something about"),
+        ('NONE', "None", "No labels")))
+    lines: IntProperty(name="Values", default=4, min=0, max=10, update=_redraw,
+                       description="The most values under each name. 0 shows only names")
+    size: FloatProperty(name="Text Size", default=12, min=6, max=40, update=_redraw)
+    title_size: FloatProperty(name="Title Size", default=1.15, min=0.6, max=2.5, update=_redraw,
+                              description="Next to the size of the other text")
+    bold: BoolProperty(name="Bold Title", default=True, update=_redraw)
+    mono: BoolProperty(name="Typewriter Font", default=False, update=_redraw)
+    capitals: BoolProperty(name="Title in Capitals", default=False, update=_redraw)
+    icons: BoolProperty(name="Icons", default=True, update=_redraw, description="A small picture for each unit")
+    graph: BoolProperty(name="Graph", default=False, update=_redraw,
+                        description="Draw the volts or the pressure over the whole run, with a dot at the current frame")
+    pointer: BoolProperty(name="Line to the Part", default=True, update=_redraw)
+    gap: FloatProperty(name="Distance", default=14, min=0, max=120, update=_redraw, description="From the part, in pixels")
+    padding: FloatProperty(name="Padding", default=7, min=0, max=30, update=_redraw)
+    corners: FloatProperty(name="Round Corners", default=6, min=0, max=30, update=_redraw)
+    edge: FloatProperty(name="Edge", default=1.2, min=0, max=6, update=_redraw, description="Width of the outline")
+    bar: EnumProperty(name="Side Bar", default='STATE', update=_redraw, items=(
+        ('NONE', "None", "No bar"),
+        ('STATE', "Health", "Green when all is well, yellow or red when the circuit check found something"),
+        ('VALUE', "Kind", "In the color of the first value")))
+    shadow: FloatProperty(name="Text Shadow", default=0.5, min=0, max=1, subtype='FACTOR', update=_redraw)
+    opacity: FloatProperty(name="Opacity", default=0.82, min=0, max=1, subtype='FACTOR', update=_redraw,
+                           description="Of the background")
+    glow: FloatProperty(name="Glow", default=0, min=0, max=1, subtype='FACTOR', update=_redraw,
+                        description="A soft light around the card, in the color of its edge")
+    marks: BoolProperty(name="Corner Marks", default=False, update=_redraw,
+                        description="Small brackets around the corners")
+    by_unit: BoolProperty(name="Color by Unit", default=True, update=_redraw,
+                          description="Volts, amps, watts and so on each have their own color")
+    back: _tone("Background", "back")
+    back_low: _tone("Background, Bottom", "back_low")
+    edge_color: _tone("Edge", "edge_color")
+    title_color: _tone("Title", "title_color")
+    text_color: _tone("Other Words", "text_color")
+    chosen_color: _tone("Selected", "chosen_color")
+    volts: _tone("Volts", "volts")
+    amps: _tone("Amps", "amps")
+    watts: _tone("Watts", "watts")
+    heat: _tone("Heat", "heat")
+    store: _tone("Stored", "store")
+    fluid: _tone("Fluid", "fluid")
+    other: _tone("Other Values", "other")
+
+
+def values(tags):
+    out = {}
+    for key in DEFAULTS:
+        value = getattr(tags, key)
+        out[key] = [round(x, 4) for x in value] if hasattr(value, '__len__') and not isinstance(value, str) else \
+            round(value, 4) if isinstance(value, float) else value
+    return out
+
+
+def differs(tags, settings):
+    for key, usual in DEFAULTS.items():
+        a, b = getattr(tags, key), settings.get(key, usual)
+        if isinstance(usual, tuple):
+            if any(abs(x - y) > 2e-3 for x, y in zip(a, b)):
+                return True
+        elif a != b if isinstance(usual, (str, bool)) else abs(a - b) > 1e-3:
+            return True
+    return False
+
+
+def _path(create=False):
+    return os.path.join(os.path.dirname(styles._path('FLUID', create)), "label_styles.json")
+
+
+def saved():
+    try:
+        with open(_path(), encoding='utf-8') as file:
+            data = json.load(file)
+        return {str(k): v for k, v in data.items() if isinstance(v, dict)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def every():
+    return {**PRESETS, **{k: v for k, v in saved().items() if k not in PRESETS}}
+
+
+def use(tags, name):
+    settings = every().get(name)
+    if settings is None:
+        return
+    for key, usual in DEFAULTS.items():
+        if key != 'show':
+            try:
+                setattr(tags, key, settings.get(key, usual))
+            except (TypeError, ValueError):     # a file that was changed by hand
+                setattr(tags, key, usual)
+    tags.style = name
+
+
+# ---- drawing
+
+_places = {}        # labels by region: {region pointer: Canvas with the places to click}
+_flash = {'name': None, 'at': 0.0}
+_runs = {}
+
+
+def glow(name):
+    """How strongly a clicked part still glows, from 1 to 0."""
+    if _flash['name'] != name:
+        return 0.0
+    return max(1.0 - (time.perf_counter() - _flash['at']) / FLASH, 0.0)
+
+
+def _fade():
+    _redraw()
+    return 0.03 if time.perf_counter() - _flash['at'] < FLASH + 0.05 else None
+
+
+def _curve(net, obj):
+    """(share of the height at some frames, share of the playhead) for the graph."""
+    for field in (net.electric_field, net.fluid_field):
+        if field is None or obj.name not in field.get('flow_part_names', ()):
+            continue
+        now = display.live.get(field.name)
+        if hasattr(now, 'swing'):
+            rows = now.rec['table'][:, now.names.index(obj.name), 0]
+            return _curve_of(rows, now.step() / max(len(rows) - 1, 1))
+        table, (start, count) = display.table_of(field)[0], display.span(field)
+        if count < 2:
+            return None
+        role = obj.flow_part.role
+        column = model.COLUMNS.index('across' if role in display.IN_LINE else 'pot')
+        key = field.name, obj.name
+        stamp = count, id(table)
+        if _runs.get(key, (None,))[0] != stamp:
+            if len(_runs) > 200:
+                _runs.clear()
+            k = list(field['flow_part_names']).index(obj.name)
+            _runs[key] = stamp, table[:, k, column]
+        at = (bpy.context.scene.frame_current - start) / (count - 1)
+        return _curve_of(_runs[key][1], min(max(at, 0.0), 1.0))
+    return None
+
+
+def _curve_of(rows, at):
+    rows = np.asarray(rows, float)
+    pick = np.linspace(0, len(rows) - 1, min(len(rows), 60)).astype(int)
+    low, high = min(float(rows.min()), 0.0), float(rows.max())
+    if np.ptp(rows) < 0.01 * max(high, -low, 1e-9):      # a straight line tells nothing
+        return None
+    share = (rows[pick] - low) / (high - low)
+    return share, at, float((rows[min(int(at * (len(rows) - 1)), len(rows) - 1)] - low) / (high - low))
+
+
+def _measure(pen, tags, name, lines, curve, ui):
+    """(width, height, rows) of a label. A row is (text pieces, kind, icon)."""
+    size, font = tags.size * ui, 1 if tags.mono else 0
+    title = tags.title_size * size
+    rows, wide = [], pen.wide(name, title, font, tags.bold)
+    for line in lines:
+        kind, icon = kind_of(line)
+        parts = pieces(line)
+        rows.append((parts, kind, icon))
+        wide = max(wide, sum(pen.wide(t, size, font) for t, _v in parts) + (size * 1.35 if tags.icons else 0))
+    tall = title * 1.25 + len(rows) * size * 1.38 + (size * 0.25 if rows else 0) + (size * 2.2 if curve else 0)
+    return (max(wide, size * 9) if curve else wide), tall, rows
+
+
+def _paint(pen, tags, name, x, y, wide, tall, rows, curve, state, chosen, lit, ui):
+    """One label with its lower left corner at x, y."""
+    size, font, pad = tags.size * ui, 1 if tags.mono else 0, tags.padding * ui
+    title, colors = tags.title_size * size, {k: (*getattr(tags, k.lower()), 1.0) for k in KINDS}
+    pick = (*tags.chosen_color, 1.0)
+    edge = pick if chosen else (*tags.edge_color, 1.0) if tags.edge else None
+    if tags.glow and not lit:
+        for k in range(5, 0, -1):
+            out = k * 2.2 * ui
+            pen.box(x - out, y - out, x + wide + 2 * pad + out, y + tall + 2 * pad + out,
+                    (*(pick if chosen else tags.edge_color)[:3], 0.07 * tags.glow), tags.corners * ui + out)
+    if tags.marks:
+        out, arm = 4 * ui, 9 * ui
+        for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            cx = x - out if sx < 0 else x + wide + 2 * pad + out
+            cy = y - out if sy < 0 else y + tall + 2 * pad + out
+            pen.line([(cx - sx * arm, cy), (cx, cy), (cx, cy - sy * arm)], pick if chosen else (*tags.edge_color, 1))
+    if lit:
+        for k in (3, 2, 1):
+            out = k * 3.5 * ui * (0.5 + lit / 2)
+            pen.box(x - out, y - out, x + wide + 2 * pad + out, y + tall + 2 * pad + out, (*pick[:3], 0.16 * lit),
+                    tags.corners * ui + out)
+    back, low = ([b + (p - b) * 0.3 * lit for b, p in zip(tone, pick)] for tone in (tags.back, tags.back_low))
+    pen.box(x, y, x + wide + 2 * pad, y + tall + 2 * pad, (*back, tags.opacity), tags.corners * ui, edge,
+            (*low, tags.opacity))
+    if tags.bar != 'NONE':
+        tone = {0: (0.3, 0.85, 0.4, 1), 1: (1.0, 0.8, 0.15, 1), 2: (1.0, 0.2, 0.15, 1)}[state] if tags.bar == 'STATE' \
+            else colors[rows[0][1]] if rows else colors['OTHER']
+        inset = min(tags.corners * ui * 0.6, tall / 3)
+        pen.box(x + 1.5 * ui, y + inset + 1.5 * ui, x + 4.5 * ui, y + tall + 2 * pad - inset - 1.5 * ui, tone, 1.5 * ui)
+    left, at = x + pad + (2.5 * ui if tags.bar != 'NONE' else 0), y + pad + tall - title * 0.95
+    pen.text(left, at, name, title, (*(pick[:3] if chosen and tags.edge == 0 else tags.title_color), 1), tags.bold, font)
+    at -= size * 0.25
+    for parts, kind, icon in rows:
+        at -= size * 1.38
+        tone, along = colors[kind] if tags.by_unit else colors['OTHER'], left
+        if tags.icons:
+            pen.icon(icon, along, at - size * 0.08, size * 0.92, tone)
+            along += size * 1.35
+        for text, value in parts:
+            along = pen.text(along, at, text, size, tone if value else (*tags.text_color, 1), False, font)
+    if curve:
+        share, now, height = curve
+        tone, low = colors[rows[0][1]] if rows and tags.by_unit else colors['OTHER'], y + pad
+        high, right = low + size * 1.7, x + pad + wide
+        spots = [(left + (right - left) * k / (len(share) - 1), low + (high - low) * s) for k, s in enumerate(share)]
+        for (a, b), (c, d) in zip(spots, spots[1:]):
+            pen.tris += [(a, low), (c, low), (c, d), (a, low), (c, d), (a, b)]
+            pen.tones += [(*tone[:3], 0.18)] * 6
+        pen.line(spots, tone)
+        pen.circle(left + (right - left) * now, low + (high - low) * height, 3 * ui, tone)
+
+
+SPOTS = ((1, 1), (-1, 1), (1, -1), (-1, -1), (1, 2.2), (-1, 2.2), (0, 3.2))     # where a label may go, the best one first
+
+
+def draw(readout, gauge):
+    """Draw the labels of all parts over a 3D view."""
+    import gpu
+    from bpy_extras.view3d_utils import location_3d_to_region_2d
+    context = bpy.context
+    net, tags, region = context.scene.flow_net, context.scene.flow_net.tags, context.region
+    ui, now = context.preferences.system.ui_scale, live.slow_now() if net.slow else None
+    now = now if now and now.ready else None
+    pen, rows, room = Canvas(ui), check.rows(net), margins(context)
+    found, marks, hands = [], [], []
+    for obj in model.parts_in(context.scene):
+        if not obj.visible_get():
+            continue
+        corners = [obj.matrix_world @ Vector(v) for v in obj.bound_box]
+        middle = sum(corners, Vector()) / 8
+        middle.z = max(c.z for c in corners)
+        spot = location_3d_to_region_2d(region, context.region_data, middle)
+        if spot is None:
+            continue
+        state, chosen = check.level(rows, obj.name), obj.select_get()
+        if state:
+            marks.append((state, spot))
+        if tags.show == 'NONE' or not net.show_labels or tags.show == 'CHOSEN' and not (chosen or state):
+            continue
+        depth = (context.region_data.view_matrix @ middle).z
+        found.append((not (now and now.swing(obj.name) or chosen or glow(obj.name)), -state,
+                      obj.flow_part.role in model.TUBES, -depth, obj.name, obj, spot, state, chosen))
+    taken, pad = [], tags.padding * ui
+    for *_order, name, obj, spot, state, chosen in sorted(found, key=lambda f: f[:5]):
+        lines = readout(context, obj)
+        curve = _curve(net, obj) if tags.graph and lines else None
+        head = name.upper() if tags.capitals else name
+        most = max(tags.lines, 3 if now and now.swing(name) else 0)
+        tries = [(lines[:most], curve)]
+        if lines[:most]:
+            tries += [(lines[:min(1, most)], None), ([], None)]
+        done = False
+        for some, graph in tries:
+            wide, tall, shown = _measure(pen, tags, head, some, graph, ui)
+            wide += 2.5 * ui if tags.bar != 'NONE' else 0
+            w, h = wide + 2 * pad, tall + 2 * pad
+            for sx, sy in SPOTS if chosen or some == tries[0][0] else SPOTS[:2]:
+                gap = tags.gap * ui
+                x = spot.x + (gap * sx if sx > 0 else -w - gap if sx < 0 else -w / 2)
+                y = spot.y + (gap * min(sy, 1) + (sy - 1) * h * 0.6 if sy > 0 else -h - gap * 2)
+                if room[0] < spot.x < room[2] and room[1] < spot.y < room[3]:      # keep it readable at the borders
+                    x = min(max(x, room[0] + 4), max(room[2] - w - 4, room[0] + 4))
+                    y = max(min(y, room[3] - h - 4), room[1] + 4)
+                if any(x < a + c + 3 and a < x + w + 3 and y < b + d + 3 and b < y + h + 3 for a, b, c, d in taken):
+                    continue
+                taken.append((x, y, w, h))
+                if tags.pointer and tags.gap > 3:
+                    end = min(max(spot.x, x), x + w), min(max(spot.y, y), y + h)
+                    tone = tags.chosen_color if chosen else tags.edge_color
+                    pen.line([tuple(spot), end], (*tone, 0.9))
+                    pen.circle(*spot, 2.2 * ui, (*tone, 1))
+                _paint(pen, tags, head, x, y, wide - (2.5 * ui if tags.bar != 'NONE' else 0), tall, shown, graph, state,
+                       chosen, glow(name), ui)
+                pen.spot(x, y, x + w, y + h, 'SELECT', name)
+                if now and now.swing(name) and obj.flow_part.role == 'CAPACITOR':
+                    hands.append((x - 16 * ui, y, max(h, 60 * ui), now.swing(name)))
+                done = True
+                break
+            if done:
+                break
+    pen.draw(max(tags.edge, 1.0), tags.shadow)
+    _places[region.as_pointer()] = pen
+    shader = gpu.shader.from_builtin('UNIFORM_COLOR')
+    gpu.state.blend_set('ALPHA')
+    for x, y, tall, swing in hands:
+        gauge(shader, x, y, tall, swing, ui)
+    gpu.state.blend_set('NONE')
+    return marks
+
+
+# ---- clicks
+
+def flash(name):
+    _flash.update(name=name, at=time.perf_counter())
+    if not bpy.app.background and not bpy.app.timers.is_registered(_fade):
+        bpy.app.timers.register(_fade)
+
+
+def bring(context, name):
+    """Scroll the open node editors so that the node of a part is in view."""
+    tree = context.scene.flow_net.tree
+    node = tree and nodes.part_nodes(tree).get(bpy.data.objects.get(name))
+    if not node:
+        return
+    for other in tree.nodes:
+        other.select = other == node
+    tree.nodes.active = node
+    for window in context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type != 'NODE_EDITOR' or area.spaces.active.tree_type != nodes.TREE:
+                continue
+            region = next(r for r in area.regions if r.type == 'WINDOW')
+            left, right, low, high = nodes._rect(node, context.preferences.system.ui_scale)
+            x0, y0 = region.view2d.view_to_region(left, low, clip=False)
+            x1, y1 = region.view2d.view_to_region(right, high, clip=False)
+            side = sum(r.width for r in area.regions if r.type == 'UI' and r.width > 1)
+            if x0 < 0 or y0 < 0 or x1 > region.width - side or y1 > region.height:
+                with context.temp_override(window=window, area=area, region=region):
+                    bpy.ops.node.view_selected()
+
+
+class FLOW_OT_tag_click(bpy.types.Operator):
+    bl_idname = "flow_sim.tag_click"
+    bl_label = "Select by Label"
+    bl_description = "Select the part of the label under the mouse, here and in the nodes"
+    bl_options = {'INTERNAL', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT' and context.region and context.region.type == 'WINDOW' \
+            and context.region.as_pointer() in _places and context.space_data.overlay.show_overlays
+
+    def invoke(self, context, event):
+        found = _places[context.region.as_pointer()].hit(event.mouse_region_x, event.mouse_region_y)
+        obj = found and context.view_layer.objects.get(found[5])
+        if obj is None:
+            return {'PASS_THROUGH'}
+        if not (event.shift and obj.select_get()):
+            for other in () if event.shift else context.selected_objects:
+                other.select_set(False)
+            obj.select_set(True)
+            context.view_layer.objects.active = obj
+        else:
+            obj.select_set(False)
+        bring(context, obj.name)
+        flash(obj.name)
+        return {'FINISHED'}
+
+
+# ---- styles
+
+class FLOW_OT_tag_style(bpy.types.Operator):
+    bl_idname = "flow_sim.tag_style"
+    bl_label = "Label Style"
+    bl_description = "Give the labels in the 3D view this look"
+    bl_options = {'REGISTER', 'UNDO'}
+    name: StringProperty(options={'SKIP_SAVE'})
+    step: IntProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    def execute(self, context):
+        tags, names = context.scene.flow_net.tags, list(every())
+        name = self.name
+        if self.step:
+            at = names.index(tags.style) if tags.style in names else 0
+            name = names[(at + self.step) % len(names)]
+        use(tags, name or tags.style)
+        return {'FINISHED'}
+
+
+class FLOW_OT_tag_save(bpy.types.Operator):
+    bl_idname = "flow_sim.tag_save"
+    bl_label = "Save Label Style"
+    bl_description = "Keep these settings under a name, for all your files"
+    name: StringProperty(name="Name", default="My Labels")
+
+    def invoke(self, context, _event):
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        name = self.name.strip()
+        if not name or name in PRESETS:
+            self.report({'ERROR'}, "Give it a name of its own")
+            return {'CANCELLED'}
+        with open(_path(True), 'w', encoding='utf-8') as file:
+            json.dump({**saved(), name: values(context.scene.flow_net.tags)}, file, indent=2)
+        context.scene.flow_net.tags.style = name
+        return {'FINISHED'}
+
+
+class FLOW_OT_tag_remove(bpy.types.Operator):
+    bl_idname = "flow_sim.tag_remove"
+    bl_label = "Delete Label Style"
+    bl_description = "Forget this saved style"
+
+    def execute(self, context):
+        tags, data = context.scene.flow_net.tags, saved()
+        if data.pop(tags.style, None) is None:
+            return {'CANCELLED'}
+        with open(_path(True), 'w', encoding='utf-8') as file:
+            json.dump(data, file, indent=2)
+        use(tags, "Cards")
+        return {'FINISHED'}
+
+
+class FLOW_MT_tags(bpy.types.Menu):
+    bl_idname = "FLOW_MT_tags"
+    bl_label = "Label Styles"
+
+    def draw(self, _context):
+        own = saved()
+        for name in every():
+            if name in own and name == next(iter(own)):
+                self.layout.separator()
+            self.layout.operator("flow_sim.tag_style", text=name).name = name
+
+
+def draw_settings(layout, tags):
+    """The Labels panel."""
+    known = every().get(tags.style)
+    row = layout.row(align=True)
+    row.operator("flow_sim.tag_style", text="", icon='TRIA_LEFT').step = -1
+    changed = known is not None and differs(tags, known)
+    row.menu("FLOW_MT_tags", text=tags.style + (" (changed)" if changed else ""))
+    row.operator("flow_sim.tag_style", text="", icon='TRIA_RIGHT').step = 1
+    if changed:
+        row.operator("flow_sim.tag_style", text="", icon='LOOP_BACK').name = tags.style
+    row.operator("flow_sim.tag_save", text="", icon='ADD')
+    if tags.style in saved():
+        row.operator("flow_sim.tag_remove", text="", icon='TRASH')
+    layout.row().prop(tags, "show", expand=True)
+    col = layout.column(align=True)
+    col.prop(tags, "lines")
+    col.prop(tags, "size")
+    grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
+    for key, icon in (("icons", 'IMAGE_DATA'), ("graph", 'GRAPH'), ("by_unit", 'COLOR'), ("pointer", 'TRACKING_FORWARDS_SINGLE')):
+        grid.prop(tags, key, icon=icon, toggle=True)
+    for key, title, names in (
+            ("text", "Text", ("title_size", "bold", "capitals", "mono", "shadow")),
+            ("card", "Card", ("opacity", "corners", "edge", "glow", "marks", "padding", "gap", "bar")),
+            ("colors", "Colors", ("title_color", "text_color", "back", "back_low", "edge_color", "chosen_color", None, "volts", "amps",
+                                  "watts", "heat", "store", "fluid", "other"))):
+        head, body = layout.panel(f"flow_tags_{key}", default_closed=True)
+        head.label(text=title)
+        if body:
+            body.use_property_split = True
+            body.use_property_decorate = False
+            col = body.column(align=True)
+            for name in names:
+                if name is None:
+                    col.separator()
+                else:
+                    col.prop(tags, name)
+
+
+CLASSES = (FlowTags, FLOW_OT_tag_click, FLOW_OT_tag_style, FLOW_OT_tag_save, FLOW_OT_tag_remove, FLOW_MT_tags)
+_keys = []
+
+
+def start():
+    keys = bpy.context.window_manager.keyconfigs.addon
+    if keys:
+        table = keys.keymaps.new(name="3D View", space_type='VIEW_3D')
+        for shift in (False, True):
+            _keys.append((table, table.keymap_items.new(FLOW_OT_tag_click.bl_idname, 'LEFTMOUSE', 'PRESS', shift=shift,
+                                                        head=True)))
+
+
+def stop():
+    for table, item in _keys:
+        table.keymap_items.remove(item)
+    _keys.clear()
+    _places.clear()
+    if bpy.app.timers.is_registered(_fade):
+        bpy.app.timers.unregister(_fade)

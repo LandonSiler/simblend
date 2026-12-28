@@ -490,7 +490,7 @@ def _playing():
 
 def _held():
     """Whether the user is in the middle of dragging something."""
-    return any(op.bl_idname.startswith(HOLDING) for w in bpy.context.window_manager.windows
+    return any(op is not None and op.bl_idname.startswith(HOLDING) for w in bpy.context.window_manager.windows
                for op in getattr(w, 'modal_operators', ()))
 
 

@@ -1,4 +1,4 @@
-# Flow Network 0.12.0
+# Flow Network 0.13.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -12,7 +12,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.12.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.13.0.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -154,6 +154,19 @@ length. Move the cable itself to take it off. **Cables Follow Parts**, on the Si
   it, use a coil or a resistor with a capacitor on the cable behind it, or connect a motor or lamp directly. It
   has a diode inside that keeps the current of a coil going.
 
+### Parts Guide
+
+Press **Parts Guide** at the top of the node editor, next to Network. It is a directory of all parts: what each one does, what
+to use it for, where it fits best, what to watch out for, and which settings matter. Every part has its symbol from circuit
+drawings and its 3D model, which grows and turns under the mouse.
+
+- Click a part for its page, and a part under **Goes well with** to go on from there. Escape goes back, and the left and
+  right arrow keys turn the pages.
+- **Search** finds parts by any word on their page, such as *heat* or *dim*.
+- **Add to Scene** puts the part at the 3D cursor.
+- The pause button stops the models from turning. **Fill Window** gives the guide the whole window.
+- The question mark on a node opens the page of that part.
+
 ### Circuit check
 
 The circuit is tested all the time while Live is on, and after every Calculate. Only fuses really break the
@@ -241,6 +254,16 @@ its sidebar (press N over it).
   With a calculated result, go to a frame and press **Capture at This Frame** to look there.
 - With a PWM switch, a Close Up shows its pulses, and AC as RMS values. **Follow** in the sidebar swaps the two.
 - Next to each signal are its lowest, highest, average and RMS value.
+
+### Labels in the 3D view
+
+Each part has a label with its values. Click one to select the part, here and in the nodes. Shift adds to the selection.
+
+The look is under **Labels** on the Look page. Pick a style with the arrows or the menu: Cards, Hologram, Plain, Neon, Blueprint,
+Terminal, Paper, Glass, Dashboard, High Contrast or Names Only. Everything in it can be changed: the number of values, text size,
+bold title, icons, a color for each unit, the card, its glow and corners, the line to the part, and a small graph of the volts over
+the whole run. The plus button saves your own style for all your files. **Show** limits the labels to selected parts, plus
+those that the circuit check found something about.
 
 ### Slow motion
 

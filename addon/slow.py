@@ -86,6 +86,7 @@ class Slow:
         self.share, self.moved = self.routes.follow(rec['q'], self.top)
         self.rides = np.concatenate((np.zeros((1, self.moved.shape[1])), np.cumsum(self.moved, axis=0))) / STEPS
         self.brightest = display.largest(self.points.values(rec), sim.net)
+        self.names = [part.obj.name for part in self.points.parts]
         self.volts, self.amps = {}, {}
         for k, part in enumerate(self.points.parts):
             if part.role in {'CAPACITOR', 'INDUCTOR'} and not part.off:

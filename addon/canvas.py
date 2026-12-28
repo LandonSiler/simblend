@@ -1,0 +1,247 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Flat drawing for the labels and for the pages that the add-on draws itself.
+
+Shapes are collected with their colors and drawn in one go, texts after them.
+"""
+import math
+
+ROUND = 5       # points in each rounded corner
+_widths = {}
+
+
+def margins(context):
+    """(left, low, right, high) of the part of a region that no toolbar, sidebar or header covers."""
+    region = context.region
+    left, low, right, high = 0, 0, region.width, region.height
+    for other in context.area.regions:
+        if other.type == 'WINDOW' or other.width < 2 or other.height < 2:
+            continue
+        x, y = other.x - region.x, other.y - region.y
+        if x >= region.width or y >= region.height or x + other.width <= 0 or y + other.height <= 0:
+            continue
+        if other.alignment == 'TOP':
+            high = min(high, y)
+        elif other.alignment == 'BOTTOM':
+            low = max(low, y + other.height)
+        elif other.alignment == 'LEFT':
+            left = max(left, x + other.width)
+        elif other.alignment == 'RIGHT':
+            right = min(right, x)
+    return left, low, right, high
+
+
+class Canvas:
+    def __init__(self, ui=1.0):
+        self.ui, self.fade = ui, 1.0
+        self.clear()
+
+    def clear(self):
+        self.tris, self.tones, self.ends, self.end_tones, self.texts = [], [], [], [], []
+        self.spots = []     # (left, low, right, high, action, what), the last one lies on top
+
+    # ---- shapes
+
+    def _dim(self, color):
+        return (color[0], color[1], color[2], color[3] * self.fade)
+
+    def fan(self, ring, color, middle=None, low=None):
+        """A filled shape that its middle can see all of. With low, the color at the bottom, it blends down to that."""
+        middle = middle or (sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring))
+        color = self._dim(color)
+        if low is not None:
+            low = self._dim(low)
+            y0, y1 = min(p[1] for p in ring), max(p[1] for p in ring)
+
+            def tone(p):
+                k = (p[1] - y0) / max(y1 - y0, 1e-6)
+                return tuple(a + (b - a) * k for a, b in zip(low, color))
+            for a, b in zip(ring, [*ring[1:], ring[0]]):
+                self.tris += [middle, a, b]
+                self.tones += [tone(middle), tone(a), tone(b)]
+            return
+        for a, b in zip(ring, [*ring[1:], ring[0]]):
+            self.tris += [middle, a, b]
+        self.tones += [color] * (3 * len(ring))
+
+    def line(self, points, color, closed=False):
+        points, color = list(points), self._dim(color)
+        for a, b in zip(points, points[1:] + (points[:1] if closed else [])):
+            self.ends += [a, b]
+            self.end_tones += [color] * 2
+
+    @staticmethod
+    def ring(x0, y0, x1, y1, r):
+        r = min(max(r, 0), (x1 - x0) / 2, (y1 - y0) / 2)
+        if r < 0.5:
+            return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        out = []
+        for cx, cy, start in ((x1 - r, y0 + r, -90), (x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180)):
+            for k in range(ROUND + 1):
+                a = math.radians(start + 90 * k / ROUND)
+                out.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+        return out
+
+    def box(self, x0, y0, x1, y1, color, r=0.0, edge=None, low=None):
+        ring = self.ring(x0, y0, x1, y1, r)
+        if color and color[3] > 0:
+            self.fan(ring, color, low=low)
+        if edge and edge[3] > 0:
+            self.line(ring, edge, True)
+        elif color and color[3] > 0 and r > 0:
+            self.line(ring, (*color[:3], color[3] * 0.5), True)     # hides the steps of the corners
+
+    def circle(self, x, y, r, color, count=16):
+        self.fan([(x + r * math.cos(2 * math.pi * k / count), y + r * math.sin(2 * math.pi * k / count))
+                  for k in range(count)], color, (x, y))
+
+    def icon(self, key, x, y, size, color):
+        """One of ICONS in a square with its lower left corner at x, y."""
+        self.shape(ICONS.get(key, ()), x, y, size, color)
+
+    def shape(self, rows, x, y, size, color):
+        for kind, points in rows:
+            spots = [(x + a * size, y + b * size) for a, b in points]
+            if kind == 'FILL':
+                self.fan(spots, color)
+            else:
+                self.line(spots, color, kind == 'LOOP')
+
+    # ---- text
+
+    @staticmethod
+    def wide(text, size, font=0, bold=False):
+        key = text, round(size, 2), font
+        if key not in _widths:
+            import blf
+            if len(_widths) > 6000:
+                _widths.clear()
+            blf.size(font, size)
+            _widths[key] = blf.dimensions(font, text)[0]
+        return _widths[key] + (size * 0.06 if bold else 0)
+
+    def text(self, x, y, text, size, color, bold=False, font=0, apart=0.0):
+        """Returns where it ends. apart: extra room between the letters."""
+        color = self._dim(color)
+        if apart:
+            for k, letter in enumerate(text):
+                if letter != " ":
+                    self.texts.append((x + self.wide(text[:k], size, font) + k * apart, y, letter, size, color, bold, font))
+            return x + self.wide(text, size, font, bold) + len(text) * apart
+        self.texts.append((x, y, text, size, color, bold, font))
+        return x + self.wide(text, size, font, bold)
+
+    def wrap(self, text, size, room, font=0):
+        """Break a text into lines that fit."""
+        out, line = [], ""
+        for word in text.split():
+            if line and self.wide(f"{line} {word}", size, font) > room:
+                out.append(line)
+                line = word
+            else:
+                line = f"{line} {word}".strip()
+        return out + [line] if line else out
+
+    def paragraph(self, x, top, room, text, size, color, bold=False, gap=1.45):
+        """A text over several lines. Returns the height below it."""
+        for line in self.wrap(text, size, room):
+            top -= size * gap
+            self.text(x, top + size * 0.3, line, size, color, bold)
+        return top
+
+    def fit(self, text, size, room, font=0, bold=False):
+        if self.wide(text, size, font, bold) <= room:
+            return text
+        while text and self.wide(text + "...", size, font, bold) > room:
+            text = text[:-1]
+        return text.rstrip() + "..."
+
+    # ---- places to click
+
+    def spot(self, x0, y0, x1, y1, action, what=None):
+        self.spots.append((x0, y0, x1, y1, action, what))
+
+    def hit(self, x, y):
+        return next((s for s in reversed(self.spots) if s[0] <= x <= s[2] and s[1] <= y <= s[3]), None)
+
+    # ---- drawing
+
+    def draw(self, wide=1.5, shadow=0.0):
+        import blf
+        import gpu
+        from gpu_extras.batch import batch_for_shader
+        gpu.state.blend_set('ALPHA')
+        if self.tris:
+            shader = gpu.shader.from_builtin('SMOOTH_COLOR')
+            shader.bind()
+            batch_for_shader(shader, 'TRIS', {"pos": [(*p, 0.0) for p in self.tris], "color": self.tones}).draw(shader)
+        if self.ends:
+            shader = gpu.shader.from_builtin('POLYLINE_FLAT_COLOR')
+            shader.bind()
+            shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+            shader.uniform_float("lineWidth", wide * self.ui)
+            batch_for_shader(shader, 'LINES', {"pos": [(*p, 0.0) for p in self.ends], "color": self.end_tones}).draw(shader)
+        for font in {t[6] for t in self.texts}:
+            if shadow:
+                blf.enable(font, blf.SHADOW)
+                blf.shadow(font, 5, 0, 0, 0, shadow)
+            for x, y, text, size, color, bold, own in self.texts:
+                if own != font:
+                    continue
+                blf.size(font, size)
+                blf.color(font, *color)
+                for step in (0, 0.03, 0.06) if bold else (0,):      # the built-in font has no bold kind
+                    blf.position(font, x + step * size, y, 0)
+                    blf.draw(font, text)
+            if shadow:
+                blf.disable(font, blf.SHADOW)
+        gpu.state.blend_set('NONE')
+
+
+def _arc(cx, cy, r, start, stop, count=10):
+    return [(cx + r * math.cos(math.radians(start + (stop - start) * k / (count - 1))),
+             cy + r * math.sin(math.radians(start + (stop - start) * k / (count - 1)))) for k in range(count)]
+
+
+# Small pictures in a square from 0 to 1. LINE, LOOP and FILL say how the points are used.
+ICONS = {
+    'VOLTS': [('FILL', [(0.62, 1.0), (0.2, 0.42), (0.47, 0.42)]), ('FILL', [(0.38, 0.0), (0.8, 0.58), (0.53, 0.58)]),
+              ('FILL', [(0.47, 0.42), (0.53, 0.42), (0.53, 0.58), (0.47, 0.58)])],
+    'AMPS': [('LINE', [(0.02, 0.5), (0.6, 0.5)]), ('FILL', [(0.55, 0.2), (1.0, 0.5), (0.55, 0.8)]),
+             ('LINE', [(0.1, 0.78), (0.4, 0.78)]), ('LINE', [(0.1, 0.22), (0.4, 0.22)])],
+    'WATTS': [('LOOP', _arc(0.5, 0.62, 0.32, -50, 230, 14)), ('LINE', [(0.36, 0.22), (0.64, 0.22)]),
+              ('LINE', [(0.4, 0.07), (0.6, 0.07)])],
+    'HEAT': [('FILL', [(0.5, 1.0), (0.24, 0.6), (0.14, 0.32), (0.26, 0.08), (0.5, 0.0), (0.74, 0.08), (0.86, 0.32),
+                       (0.78, 0.55), (0.66, 0.48), (0.62, 0.72)])],
+    'TEMPERATURE': [('LOOP', [*_arc(0.5, 0.85, 0.12, 0, 180, 6), *_arc(0.5, 0.2, 0.2, 128, 412, 12)]),
+                    ('FILL', _arc(0.5, 0.2, 0.11, 0, 324, 10)), ('LINE', [(0.5, 0.2), (0.5, 0.62)])],
+    'ENERGY': [('LOOP', [(0.04, 0.25), (0.86, 0.25), (0.86, 0.75), (0.04, 0.75)]),
+               ('FILL', [(0.88, 0.4), (1.0, 0.4), (1.0, 0.6), (0.88, 0.6)]),
+               ('FILL', [(0.14, 0.35), (0.5, 0.35), (0.5, 0.65), (0.14, 0.65)])],
+    'RIPPLE': [('LINE', [(k / 14, 0.5 + 0.32 * math.sin(k / 14 * 4 * math.pi)) for k in range(15)])],
+    'SPEED': [('LINE', _arc(0.5, 0.35, 0.45, 200, -20, 12)), ('LINE', [(0.5, 0.35), (0.78, 0.66)])],
+    'PRESSURE': [('LOOP', _arc(0.5, 0.5, 0.46, 0, 337, 16)), ('LINE', [(0.5, 0.5), (0.74, 0.74)]),
+                 ('LINE', [(0.3, 0.26), (0.7, 0.26)])],
+    'FLOW': [('FILL', [(0.5, 1.0), (0.26, 0.6), (0.16, 0.36), (0.26, 0.12), (0.5, 0.02), (0.74, 0.12), (0.84, 0.36),
+                       (0.74, 0.6)])],
+    'VOLUME': [('LINE', [(0.08, 0.95), (0.08, 0.06), (0.92, 0.06), (0.92, 0.95)]),
+               ('FILL', [(0.16, 0.13), (0.84, 0.13), (0.84, 0.55), (0.16, 0.55)])],
+    'CHEMICAL': [('LOOP', [(0.38, 0.95), (0.62, 0.95), (0.62, 0.6), (0.92, 0.05), (0.08, 0.05), (0.38, 0.6)]),
+                 ('FILL', [(0.18, 0.1), (0.82, 0.1), (0.68, 0.35), (0.32, 0.35)])],
+    'STATE': [('LOOP', _arc(0.5, 0.5, 0.42, 0, 330, 12)), ('FILL', _arc(0.5, 0.5, 0.2, 0, 324, 10))],
+    'GROUND': [('LINE', [(0.5, 1.0), (0.5, 0.55)]), ('LINE', [(0.05, 0.55), (0.95, 0.55)]),
+               ('LINE', [(0.22, 0.33), (0.78, 0.33)]), ('LINE', [(0.4, 0.11), (0.6, 0.11)])],
+    'WARNING': [('LOOP', [(0.5, 0.95), (0.03, 0.08), (0.97, 0.08)]), ('LINE', [(0.5, 0.65), (0.5, 0.36)]),
+                ('LINE', [(0.5, 0.24), (0.5, 0.19)])],
+    'BACK': [('LINE', [(0.65, 0.95), (0.2, 0.5), (0.65, 0.05)])],
+    'NEXT': [('LINE', [(0.35, 0.95), (0.8, 0.5), (0.35, 0.05)])],
+    'PLUS': [('LINE', [(0.5, 0.1), (0.5, 0.9)]), ('LINE', [(0.1, 0.5), (0.9, 0.5)])],
+    'CHECK': [('LINE', [(0.08, 0.5), (0.38, 0.16), (0.94, 0.86)])],
+    'TARGET': [('LOOP', _arc(0.5, 0.5, 0.3, 0, 330, 12)), ('LINE', [(0.5, 1), (0.5, 0.7)]), ('LINE', [(0.5, 0), (0.5, 0.3)]),
+               ('LINE', [(0, 0.5), (0.3, 0.5)]), ('LINE', [(1, 0.5), (0.7, 0.5)])],
+    'TUNE': [('LINE', [(0, 0.75), (1, 0.75)]), ('LINE', [(0, 0.25), (1, 0.25)]), ('FILL', _arc(0.3, 0.75, 0.14, 0, 330, 10)),
+             ('FILL', _arc(0.7, 0.25, 0.14, 0, 330, 10))],
+    'LINKS': [('LOOP', _arc(0.2, 0.5, 0.17, 0, 330, 10)), ('LOOP', _arc(0.82, 0.82, 0.15, 0, 330, 10)),
+              ('LOOP', _arc(0.82, 0.18, 0.15, 0, 330, 10)), ('LINE', [(0.36, 0.58), (0.68, 0.75)]), ('LINE', [(0.36, 0.42), (0.68, 0.25)])],
+    'BOOK': [('LOOP', [(0.5, 0.82), (0.05, 0.92), (0.05, 0.14), (0.5, 0.05), (0.95, 0.14), (0.95, 0.92)]),
+             ('LINE', [(0.5, 0.82), (0.5, 0.05)])],
+}

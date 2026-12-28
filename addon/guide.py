@@ -1,0 +1,855 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Parts Guide: a directory of all parts, drawn by the add-on itself in an editor of its own."""
+import math
+import time
+
+import bpy
+import numpy as np
+
+from . import guide_text, model, models, nodes
+from .canvas import Canvas, margins
+
+EDITOR = 'FlowGuideTree'
+WHITE, ICE = (1.0, 1.0, 1.0), (0.84, 0.925, 0.98)
+CYAN, INK, SOFT, WARM = (0.16, 0.68, 0.92), (0.1, 0.19, 0.3), (0.4, 0.5, 0.61), (1.0, 0.42, 0.18)
+CHAPTER = {role: chapter for chapter in guide_text.CHAPTERS for role in chapter[4]}
+ORDER = [role for chapter in guide_text.CHAPTERS for role in chapter[4]]
+PICTURE = 384       # pixels of a model's picture
+
+# What is on the screen. hover and the like go from 0 to 1 and follow their goals over a few frames.
+now = {'page': None, 'chapter': 'ALL', 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0,
+       'clock': 0.0, 'tick': 0.0, 'added': None, 'home': 0.0}
+_ease = {}          # {what: how far it is lit up}
+_turn = {}          # {role: how far its model is turned}
+_canvas = {}        # {region pointer: Canvas with the places to click}
+names, field_names = {}, None       # filled by __init__
+
+
+def _mix(a, b, k):
+    return tuple(x + (y - x) * k for x, y in zip(a, b))
+
+
+def _smooth(x):
+    x = min(max(x, 0.0), 1.0)
+    return 1 - (1 - x) ** 3
+
+
+# ---- models
+
+_shapes, _pictures, _shaders = {}, {}, {}
+
+
+def _tube(path, radius, paint, sides=10):
+    """A bent tube along points in the XZ plane or beyond."""
+    path = np.array(path, float)
+    way = np.gradient(path, axis=0)
+    way /= np.linalg.norm(way, axis=1)[:, None]
+    side = np.cross(way, (0.13, 0.97, 0.21))
+    side /= np.linalg.norm(side, axis=1)[:, None]
+    up, n = np.cross(way, side), sides
+    verts = [p + radius * (math.cos(2 * math.pi * k / n) * s + math.sin(2 * math.pi * k / n) * u)
+             for p, s, u in zip(path, side, up) for k in range(n)]
+    faces = [(r * n + k, r * n + (k + 1) % n, (r + 1) * n + (k + 1) % n, (r + 1) * n + k)
+             for r in range(len(path) - 1) for k in range(n)]
+    faces += [tuple(range(n))[::-1], tuple(range((len(path) - 1) * n, len(path) * n))]
+    return verts, faces, [paint] * len(faces)
+
+
+def _body(role):
+    """(vertices, faces, colors by name) of the model that stands for a part."""
+    made = models.Model()
+    if role == 'CABLE':
+        turn = np.linspace(0, 5 * math.pi, 70)
+        made._add(*_tube(np.c_[0.62 * np.cos(turn), 0.62 * np.sin(turn), 0.035 * turn - 0.27], 0.075, 'Cable'))
+        for z, a in ((-0.27, 0.0), (0.035 * 5 * math.pi - 0.27, math.pi)):
+            x = 0.62 * math.cos(a)
+            made._add(*_tube([(x, -0.02, z), (x, -0.16 if a == 0 else 0.16, z)], 0.045, 'Copper'))
+    elif role == 'PIPE':
+        bend = [(-0.7, 0, 0), (-0.45, 0, 0), *[(-0.2 + 0.35 * math.sin(a), 0, 0.35 - 0.35 * math.cos(a))
+                                               for a in np.linspace(0, math.pi / 2, 8)], (0.15, 0, 0.6), (0.15, 0, 0.8)]
+        made._add(*_tube(bend, 0.17, 'Pipe', 16))
+        made.rod(-0.74, -0.62, 0.25, 'Steel', sides=16)
+        made.rod(0.7, 0.82, 0.25, 'Steel', axis='Z', at=(0.15, 0, 0), sides=16)
+    else:
+        key = models.usual(role)
+        models.MODELS[key][0](made)
+        verts = np.array(made.verts)
+        size = np.ptp(verts, axis=0)
+        return verts * (np.array(models.MODELS[key][2]) / size), made.faces, made.paint
+    return np.array(made.verts), made.faces, made.paint
+
+
+# Dark colors are lifted, so that the models look like glazed toys and not like holes in the white page.
+def _paint(name):
+    color = np.array(models.MATERIALS[name][0]) ** (1 / 2.2)
+    return color * 0.86 + 0.14
+
+
+def _shape(role):
+    """Triangles with normals and colors, and the edges worth drawing, for the graphics card."""
+    if role in _shapes:
+        return _shapes[role]
+    verts, faces, paint = _body(role)
+    verts = np.asarray(verts, float)
+    verts = verts - (verts.min(0) + verts.max(0)) / 2
+    verts /= np.linalg.norm(verts, axis=1).max()
+    spots, normals, tones, sides = [], [], [], {}
+    for face, name in zip(faces, paint):
+        ring = verts[list(face)]
+        normal = np.cross(ring, np.roll(ring, -1, 0)).sum(0)
+        size = np.linalg.norm(normal)
+        if size < 1e-12:
+            continue
+        normal /= size
+        color = _paint(name)
+        for k in range(1, len(face) - 1):
+            spots += [ring[0], ring[k], ring[k + 1]]
+            normals += [normal] * 3
+            tones += [color] * 3
+        for a, b in zip(face, (*face[1:], face[0])):
+            sides.setdefault((min(a, b), max(a, b)), []).append(normal)
+    edges = [verts[k] for pair, found in sides.items() if len(found) != 2 or found[0] @ found[1] < 0.75 for k in pair]
+    _shapes[role] = np.array(spots, 'f'), np.array(normals, 'f'), np.array(tones, 'f'), np.array(edges, 'f') * 1.004
+    return _shapes[role]
+
+
+def _shader():
+    if 'model' not in _shaders:
+        import gpu
+        info = gpu.types.GPUShaderCreateInfo()
+        info.push_constant('MAT4', "view")
+        info.push_constant('MAT4', "turn")
+        info.push_constant('VEC4', "glow")          # color, and how lit up it is
+        info.push_constant('FLOAT', "sweep")        # height of the bright line that runs over it
+        info.vertex_in(0, 'VEC3', "pos")
+        info.vertex_in(1, 'VEC3', "normal")
+        info.vertex_in(2, 'VEC3', "tone")
+        between = gpu.types.GPUStageInterfaceInfo("flow_guide_between")
+        between.smooth('VEC3', "side")
+        between.smooth('VEC3', "paint")
+        between.smooth('FLOAT', "height")
+        info.vertex_out(between)
+        info.fragment_out(0, 'VEC4', "result")
+        info.vertex_source("""void main() {
+            vec4 at = turn * vec4(pos, 1.0);
+            side = (turn * vec4(normal, 0.0)).xyz;
+            paint = tone;
+            height = at.y;
+            gl_Position = view * at;
+        }""")
+        info.fragment_source("""void main() {
+            vec3 n = normalize(side);
+            float key = clamp(dot(n, normalize(vec3(-0.45, 0.75, 0.6))), 0.0, 1.0);
+            float sky = 0.5 + 0.5 * n.y;
+            vec3 color = paint * (0.42 + 0.62 * key) + vec3(0.16, 0.2, 0.24) * sky;
+            float rim = pow(1.0 - clamp(n.z, 0.0, 1.0), 2.5);
+            color += rim * mix(vec3(0.3, 0.38, 0.42), glow.rgb, 0.65) * (0.5 + 0.7 * glow.a);
+            float shine = pow(clamp(dot(n, normalize(vec3(-0.3, 0.5, 1.0))), 0.0, 1.0), 24.0);
+            color += shine * 0.28;
+            float line = exp(-pow((height - sweep) / 0.07, 2.0));
+            color += line * (glow.rgb * 0.7 + 0.35);
+            result = vec4(clamp(color, 0.0, 1.0), 1.0);
+        }""")
+        _shaders['model'] = gpu.shader.create_from_info(info)
+    return _shaders['model']
+
+
+def _matrices(angle, grow):
+    from mathutils import Matrix
+    turn = Matrix.Rotation(math.radians(20), 4, 'X') @ Matrix.Rotation(angle, 4, 'Y') @ Matrix.Rotation(-math.pi / 2, 4, 'X')
+    r = 1.0 / grow
+    view = Matrix(((1 / r, 0, 0, 0), (0, 1 / r, 0, 0), (0, 0, -0.5, 0), (0, 0, 0, 1)))
+    return view, turn
+
+
+def _picture(role, angle, lit, sweep):
+    """The model in a square of its own. It is only drawn again when something about it changed."""
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+    state = round(angle, 3), round(lit, 3), round(sweep, 3)
+    found = _pictures.get(role)
+    if found and found[1] == state:
+        return found[0].texture_color
+    canvas = found[0] if found else gpu.types.GPUOffScreen(PICTURE, PICTURE)
+    shader = _shader()
+    if ('body', role) not in _shaders:
+        spots, normals, tones, edges = _shape(role)
+        _shaders['body', role] = batch_for_shader(shader, 'TRIS', {"pos": spots, "normal": normals, "tone": tones})
+        _shaders['edges', role] = batch_for_shader(gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR'), 'LINES', {"pos": edges}) \
+            if len(edges) else None
+    view, turn = _matrices(angle, 0.86 + 0.1 * lit)
+    glow = CHAPTER[role][3]
+    with canvas.bind():
+        gpu.state.active_framebuffer_get().clear(color=(0, 0, 0, 0), depth=1.0)
+        gpu.state.depth_test_set('LESS_EQUAL')
+        gpu.state.depth_mask_set(True)
+        gpu.state.blend_set('NONE')
+        shader.bind()
+        shader.uniform_float("view", view)
+        shader.uniform_float("turn", turn)
+        shader.uniform_float("glow", (*glow, lit))
+        shader.uniform_float("sweep", sweep)
+        _shaders['body', role].draw(shader)
+        edges = _shaders['edges', role]
+        if edges:
+            gpu.state.blend_set('ALPHA')
+            with gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
+                gpu.matrix.load_projection_matrix(view)
+                gpu.matrix.load_matrix(turn)
+                lines = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
+                lines.bind()
+                lines.uniform_float("viewportSize", (PICTURE, PICTURE))
+                lines.uniform_float("lineWidth", 1.6 + 0.8 * lit)
+                lines.uniform_float("color", (*_mix((0.3, 0.42, 0.52), _mix(glow, WHITE, 0.45), lit), 0.35 + 0.55 * lit))
+                edges.draw(lines)
+        gpu.state.depth_mask_set(False)
+        gpu.state.depth_test_set('NONE')
+        gpu.state.blend_set('NONE')
+    _pictures[role] = canvas, state
+    return canvas.texture_color
+
+
+def _stamp(texture, x, y, size, fade=1.0):
+    import gpu
+    from gpu_extras.batch import batch_for_shader
+    shader = gpu.shader.from_builtin('IMAGE_COLOR')
+    gpu.state.blend_set('ALPHA_PREMULT')
+    shader.bind()
+    shader.uniform_sampler("image", texture)
+    shader.uniform_float("color", (fade, fade, fade, fade))
+    batch_for_shader(shader, 'TRI_FAN', {"pos": [(x, y), (x + size, y), (x + size, y + size), (x, y + size)],
+                                         "texCoord": [(0, 0), (1, 0), (1, 1), (0, 1)]}).draw(shader)
+    gpu.state.blend_set('NONE')
+
+
+# ---- pages
+
+def _lit(what):
+    return _ease.get(what, 0.0)
+
+
+def shown():
+    """The parts that the home page lists now."""
+    wanted = bpy.context.window_manager.flow_guide_search.strip().lower()
+    out = []
+    for role in ORDER:
+        if now['chapter'] not in {'ALL', CHAPTER[role][0]}:
+            continue
+        page = guide_text.PAGES[role]
+        words = " ".join((names[role], page.line, page.what, page.niche, *page.uses, *page.caveats)).lower()
+        if all(w in words for w in wanted.split()):
+            out.append(role)
+    return out
+
+
+def _backdrop(pen, x0, y0, x1, y1, ui):
+    pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (*WHITE, 1), low=(*ICE, 1))
+    beat, wide, tall = now['clock'], x1 - x0, y1 - y0
+    for k, (share, thick) in enumerate(((0.12, 0.09), (0.38, 0.05), (0.55, 0.14), (0.86, 0.07))):     # shafts of light
+        x = x0 + wide * ((share + 0.012 * math.sin(beat * 0.25 + k)) % 1.0)
+        lean = tall * 0.6
+        pen.fan([(x, y0), (x + wide * thick, y0), (x + wide * thick + lean, y1), (x + lean, y1)], (1, 1, 1, 0.55),
+                low=(1, 1, 1, 0.0))
+    cx, cy, size = x1 - 0.1 * wide, y0 + 0.1 * tall, max(tall, 240 * ui)
+    for k, (r, start, long, speed) in enumerate(((0.5, 20, 200, 3), (0.56, 90, 120, -5), (0.72, 0, 300, 2), (0.76, 200, 60, 7))):
+        a = start + beat * speed
+        pen.line([(cx + size * r * math.cos(math.radians(a + long * j / 40)), cy + size * r * math.sin(math.radians(a + long * j / 40)))
+                  for j in range(41)], (*CYAN, 0.2))
+    for j in range(36):
+        a = math.radians(j * 10 + beat * 2)
+        pen.line([(cx + size * r * math.cos(a), cy + size * r * math.sin(a)) for r in (0.62, 0.64 if j % 3 else 0.67)], (*CYAN, 0.22))
+
+
+def _brackets(pen, x0, y0, x1, y1, out, arm, color):
+    for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+        x, y = (x0 - out if sx < 0 else x1 + out), (y0 - out if sy < 0 else y1 + out)
+        pen.line([(x - sx * arm, y), (x, y), (x, y - sy * arm)], color)
+
+
+def _panel(x0, y0, x1, y1, cut):
+    """A panel with two cut corners."""
+    return [(x0, y0), (x1 - cut, y0), (x1, y0 + cut), (x1, y1), (x0 + cut, y1), (x0, y1 - cut)]
+
+
+def _rail(pen, x0, y0, x1, y1, ui):
+    """The list of chapters at the left."""
+    pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.75), low=(1, 1, 1, 0.35))
+    pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
+    left, y = x0 + 16 * ui, y1 - 30 * ui
+    pen.text(left, y, "PARTS GUIDE", 14 * ui, (*INK, 1), True, apart=1.6 * ui)
+    pen.text(left, y - 15 * ui, "部品図鑑", 9 * ui, (*CYAN, 1), apart=4 * ui)
+    pen.line([(left, y - 24 * ui), (x1 - 14 * ui, y - 24 * ui)], (*CYAN, 0.6))
+    rows = [('ALL', "All Parts", "全部", CYAN, ORDER), *guide_text.CHAPTERS]
+    tall = min((y - 32 * ui - y0) / len(rows), 34 * ui)
+    top = y - 30 * ui
+    for k, (key, title, small, color, roles) in enumerate(rows):
+        high = top - k * tall
+        low, chosen, lit = high - tall + 3 * ui, now['chapter'] == key, _lit(('CHAPTER', key))
+        k = max(lit * 0.6, 1.0 if chosen else 0.0)
+        if k > 0.01:
+            pen.fan([(x0 + 8 * ui, low), (x1 - 12 * ui, low), (x1 - 4 * ui, (low + high) / 2), (x1 - 12 * ui, high),
+                     (x0 + 8 * ui, high)], (*color, 0.26 * k), low=(*color, 0.1 * k))
+        pen.box(x0 + 8 * ui, low, x0 + (11 + 2 * k) * ui, high, (*color, 0.55 + 0.45 * k))
+        middle = (low + high) / 2 - 4 * ui
+        pen.text(x0 + (20 + 4 * lit) * ui, middle, title, 11.5 * ui, (*_mix(SOFT, INK, 0.45 + 0.55 * k), 1), chosen)
+        count = f"{len(roles):02d}"
+        pen.text(x1 - 20 * ui - pen.wide(count, 9 * ui), middle + 0.5 * ui, count, 9 * ui, (*color, 1))
+        pen.spot(x0, low, x1, high, 'CHAPTER', key)
+
+
+def _card(under, over, role, x, y, wide, tall, ui, fade):
+    """One part on the home page. Returns where its picture goes."""
+    page, color, lit = guide_text.PAGES[role], CHAPTER[role][3], _lit(('PART', role))
+    out = 4 * ui * lit
+    x0, y0, x1, y1 = x - out, y - out, x + wide + out, y + tall + out
+    under.fade = over.fade = fade
+    for k in range(6, 0, -1):       # a soft shadow that turns into a glow
+        s = k * (1.2 + 1.6 * lit) * ui
+        under.fan(_panel(x0 - s, y0 - s - 2 * ui, x1 + s, y1 + s - 2 * ui, 14 * ui + s), (*_mix((0.35, 0.55, 0.7), color, lit), 0.022 + 0.035 * lit))
+    ring = _panel(x0, y0, x1, y1, 14 * ui)
+    under.fan(ring, (1, 1, 1, 0.94), low=(*_mix(ICE, color, 0.10 + 0.25 * lit), 0.94))
+    under.line(ring, (*_mix(_mix(ICE, CYAN, 0.45), color, lit), 0.9), True)
+    under.fan([(x1 - 40 * ui, y1), (x1, y1), (x1, y1 - 3 * ui), (x1 - 43 * ui, y1 - 3 * ui)], (*color, 0.9))
+    size = tall - 52 * ui
+    cx, cy = (x0 + x1) / 2, y0 + 44 * ui + (y1 - y0 - 44 * ui) / 2 - 2 * ui
+    for r, thin in ((0.5, 0.5), (0.41, 0.25)):
+        under.line([(cx + size * r * (1 + 0.12 * lit) * math.cos(a) * 1.25, cy - size * 0.33 + size * r * 0.3 * math.sin(a))
+                    for a in np.linspace(0, 2 * math.pi, 36)], (*color, thin * (0.35 + 0.65 * lit)))
+    if lit > 0.02:
+        _brackets(over, x0, y0, x1, y1, 5 * ui * lit, 12 * ui, (*color, lit))
+    over.shape(guide_text.SYMBOLS[role], x0 + 14 * ui, y1 - 32 * ui, 19 * ui, (*_mix(INK, color, 0.25 + 0.5 * lit), 0.95))
+    title = over.fit(names[role], 13 * ui, wide - 40 * ui, 0, True)
+    over.text(x0 + 12 * ui, y0 + 25 * ui, title, 13 * ui, (*INK, 1), True)
+    line = over.fit(page.line, 9.5 * ui, x1 - x0 - 24 * ui)
+    over.text(x0 + 12 * ui, y0 + 10 * ui, line, 9.5 * ui, (*SOFT, 1))
+    number = f"{ORDER.index(role) + 1:02d}"
+    over.text(x1 - 14 * ui - over.wide(number, 9 * ui), y0 + 26 * ui, number, 9 * ui, (*color, 1))
+    over.spot(x, y, x + wide, y + tall, 'PART', role)
+    under.fade = over.fade = 1.0
+    grow = size * (1.02 + 0.2 * lit)
+    return cx - grow / 2, cy - grow / 2 + 3 * ui * lit, grow
+
+
+def _home(under, over, room, ui):
+    x0, y0, x1, y1 = room
+    roles, plain = shown(), ui
+    for more in (1.9, 1.7, 1.5, 1.35, 1.2, 1.1, 1.0):       # as large as fits without scrolling
+        ui = plain * more
+        gap = 14 * ui
+        inner = x1 - x0 - 2 * gap - 8 * ui
+        count = max(int((inner + gap) / (190 * ui)), 1)
+        wide, tall = (inner - gap * (count - 1)) / count, 158 * ui
+        rows = math.ceil(len(roles) / count)
+        if rows * (tall + gap) + gap <= y1 - y0:
+            break
+    wide = min(wide, 250 * ui)
+    now['most'] = max(rows * (tall + gap) + gap - (y1 - y0), 0.0)
+    pictures = []
+    for k, role in enumerate(roles):
+        x = x0 + gap + (k % count) * (wide + gap)
+        y = y1 - gap - tall - (k // count) * (tall + gap) + now['scroll']
+        if y > y1 or y + tall < y0:
+            continue
+        come = _smooth((now['clock'] - now['home'] - 0.025 * k) / 0.35)
+        spot = _card(under, over, role, x, y - (1 - come) * 18 * ui, wide, tall, ui, come)
+        pictures.append((role, *spot, come))
+    if not roles:
+        over.text(x0 + gap * 2, (y0 + y1) / 2, "Nothing found. Try another word", 13 * ui, (*SOFT, 1))
+    _bar(over, x1, y0, y1, plain)
+    return pictures
+
+
+def _bar(pen, x1, y0, y1, ui):
+    if now['most'] > 1:
+        tall = y1 - y0
+        size = tall * tall / (tall + now['most'])
+        high = y1 - (tall - size) * now['scroll'] / now['most']
+        pen.box(x1 - 6 * ui, high - size, x1 - 3 * ui, high, (*CYAN, 0.7), 1.5 * ui)
+
+
+def _button(pen, x, y, text, icon, action, what, ui, color=CYAN, strong=False):
+    """A capsule. Returns where it ends."""
+    lit = _lit((action, what))
+    wide, tall = pen.wide(text, 11.5 * ui, 0, True) + 40 * ui, 24 * ui
+    if lit > 0.02:
+        for k in (3, 2, 1):
+            s = k * 1.8 * ui
+            pen.box(x - s, y - s, x + wide + s, y + tall + s, (*color, 0.1 * lit), tall)
+    fill = 0.85 + 0.15 * lit if strong else 0.35 * lit
+    pen.box(x, y, x + wide, y + tall, (*_mix(WHITE, color, fill), 1), tall / 2, (*color, 0.9), (*_mix(ICE, color, fill), 1))
+    ink = WHITE if strong else INK
+    pen.icon(icon, x + 12 * ui, y + 7 * ui, 10 * ui, (*ink, 1))
+    pen.text(x + 28 * ui, y + 8 * ui, text, 11.5 * ui, (*ink, 1), True)
+    pen.spot(x, y, x + wide, y + tall, action, what)
+    return x + wide
+
+
+def _detail(under, over, role, room, ui):
+    """The page of one part."""
+    x0, y0, x1, y1 = room
+    ui *= min(max(min((y1 - y0) / (430 * ui), (x1 - x0) / (1250 * ui)), 1.0), 1.7)     # larger where there is room
+    page, (_key, chapter, small, color, _roles) = guide_text.PAGES[role], CHAPTER[role]
+    age, wide, tall = now['clock'] - now['opened'], x1 - x0, y1 - y0
+    stage = min(max(wide * 0.27, 200 * ui), 380 * ui) if wide > 560 * ui else 0
+    come = _smooth(age / 0.45)
+    pictures = []
+    if stage:
+        cx, cy = x0 + stage / 2 + 6 * ui, y0 + tall * 0.54
+        size = min(stage * 0.98, tall * 0.78)
+        beat = now['clock']
+        for r, start, long, speed, strong in ((0.55, 0, 100, 25, 0.9), (0.55, 180, 100, 25, 0.9), (0.6, 40, 60, -18, 0.6),
+                                              (0.6, 220, 60, -18, 0.6), (0.49, 0, 360, 0, 0.3)):
+            a0 = start + beat * speed + (1 - come) * 160
+            under.line([(cx + size * r * come * math.cos(math.radians(a0 + long * j / 48)),
+                         cy + size * r * come * math.sin(math.radians(a0 + long * j / 48))) for j in range(49)], (*color, strong * come))
+        for j in range(60):
+            a = math.radians(j * 6 - beat * 4)
+            r = 0.51, 0.53 if j % 5 else 0.545
+            under.line([(cx + size * q * come * math.cos(a), cy + size * q * come * math.sin(a)) for q in r], (*color, 0.4 * come))
+        for k in range(10, 0, -1):
+            under.circle(cx, cy, size * 0.047 * k * come, (*_mix(WHITE, color, 0.3), 0.07), 36)
+        lit = _lit(('MODEL', role))
+        grow = size * (0.55 + 0.35 * come + 0.13 * lit)
+        pictures.append((role, cx - grow / 2, cy - grow / 2, grow, come))
+        over.spot(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, 'MODEL', role)
+        low = y0 + 12 * ui
+        over.shape(guide_text.SYMBOLS[role], x0 + 16 * ui, low, 30 * ui, (*INK, come))
+        over.text(x0 + 54 * ui, low + 17 * ui, "SYMBOL", 8 * ui, (*color, come), True, apart=1.2 * ui)
+        over.text(x0 + 54 * ui, low + 4 * ui, "In circuit drawings" if CHAPTER[role][0] != 'FLUID' else "In pipe drawings",
+                  9.5 * ui, (*SOFT, come))
+    left = x0 + stage + 22 * ui
+    # Title
+    slide = (1 - _smooth(age / 0.3)) * 30 * ui
+    over.fade = _smooth(age / 0.3)
+    top = y1 - 34 * ui
+    end = over.text(left + slide, top, names[role], 22 * ui, (*INK, 1), True)
+    over.text(end + 12 * ui, top + 1 * ui, f"{chapter.upper()}  {small}", 9 * ui, (*color, 1), True, apart=1 * ui)
+    over.text(left + slide, top - 18 * ui, over.fit(page.line, 12.5 * ui, x1 - left - 20 * ui), 12.5 * ui, (*SOFT, 1))
+    over.fade = 1.0
+    under.line([(left, top - 27 * ui), (left + (x1 - left - 18 * ui) * come, top - 27 * ui)], (*color, 0.8))
+    under.fan([(left, top - 28 * ui), (left + 60 * ui * come, top - 28 * ui), (left + 56 * ui * come, top - 31 * ui),
+               (left, top - 31 * ui)], (*color, 1))
+    # Buttons sit at the right of the title, or below it where there is no room
+    texts = (("Back", 'BACK', 'HOME', ""), ("Add to Scene" if now['added'] != role else "Added",
+                                          'PLUS' if now['added'] != role else 'CHECK', 'ADD', role))
+    total = sum(over.wide(t[0], 11.5 * ui, 0, True) + 48 * ui for t in texts)
+    x, y = x1 - total - 10 * ui, y1 - 34 * ui
+    if x < end + 120 * ui:
+        x, y = left, top - 62 * ui
+        top -= 32 * ui
+    for text, icon, action, what in texts:
+        x = _button(over, x, y, text, icon, action, what, ui, color, action == 'ADD') + 8 * ui
+    # Sections
+    sections = [("What it does", "機能", 'STATE', color, [page.what], False),
+                ("Use it for", "用途", 'TARGET', color, page.uses, True),
+                ("Where it fits best", "特徴", 'BOOK', color, [page.niche], False),
+                ("Watch out for", "注意", 'WARNING', WARM, page.caveats, True),
+                ("Settings that matter", "設定", 'TUNE', color,
+                 [(field_names(role, key), text) for key, text in page.settings.items()], True)]
+    low, high = y0 + 8 * ui, top - 42 * ui
+    count = max(min(int((x1 - left) / (250 * ui)), 3), 1)
+    gap = 14 * ui
+    room_wide = (x1 - left - 14 * ui - gap * (count - 1)) / count
+    size, step = 11 * ui, 15 * ui
+    blocks = []
+    for title, jp, icon, tone, texts, dots in sections:
+        lines = []
+        for text in texts:
+            head, text = text if isinstance(text, tuple) else (None, text)
+            for k, line in enumerate(over.wrap(f"{head}: {text}" if head else text, size, room_wide - (34 if dots else 24) * ui)):
+                lines.append((line, k == 0, len(head) + 1 if head and k == 0 else 0))
+        blocks.append((title, jp, icon, tone, lines, dots, 32 * ui + step * len(lines) + 8 * ui))
+    chips = [(names[r], r) for r in page.related]
+    blocks.append(("Goes well with", "関連", 'LINKS', color, chips, None, 32 * ui + 28 * ui * len(chips) + 9 * ui))
+    # Every split of the blocks into columns, for the one whose longest column is shortest
+    talls, best = [b[6] for b in blocks], None
+    cuts = [()] if count == 1 else [(a,) for a in range(1, 6)] if count == 2 else [(a, b) for a in range(1, 5) for b in range(a + 1, 6)]
+    for cut in cuts:
+        marks = (0, *cut, len(blocks))
+        most = max(sum(talls[a:b]) + gap * (b - a - 1) for a, b in zip(marks, marks[1:]))
+        if best is None or most < best[0] - 1:
+            best = most, marks
+    now['most'] = max(best[0] - (high - low), 0.0)
+    order = 0
+    for c, (a, b) in enumerate(zip(best[1], best[1][1:])):
+        x, y = left + c * (room_wide + gap), high + now['scroll']
+        for title, jp, icon, tone, lines, dots, block in blocks[a:b]:
+            order += 1
+            k = _smooth((age - 0.06 * order) / 0.35)
+            under.fade = over.fade = k
+            sx, y_low = x + (1 - k) * 24 * ui, y - block
+            if y_low < high + 2 * ui and y > y0:
+                # Text that scrolled up under the title is left out
+                edge = min(y, high + 8 * ui)
+                ring = _panel(sx, y_low, sx + room_wide, edge, min(10 * ui, max((edge - y_low) / 2, 0)))
+                under.fan(ring, (1, 1, 1, 0.85), low=(*_mix(ICE, tone, 0.1), 0.75))
+                under.line(ring, (*_mix(_mix(ICE, CYAN, 0.4), tone, 0.35), 0.8), True)
+                at = y - 20 * ui
+                if at < high:
+                    over.icon(icon, sx + 12 * ui, at - 1 * ui, 11 * ui, (*tone, 1))
+                    stop = over.text(sx + 30 * ui, at, title, 11.5 * ui, (*INK, 1), True)
+                    over.text(stop + 8 * ui, at + 0.5 * ui, jp, 8.5 * ui, (*tone, 0.9), apart=2 * ui)
+                if dots is None:
+                    at -= 5 * ui
+                    for text, other in lines:
+                        at -= 28 * ui
+                        if at < high - 12 * ui:
+                            _chip(over, sx + 10 * ui, at, room_wide - 20 * ui, text, other, ui)
+                else:
+                    at -= 4 * ui
+                    for line, first, bold in lines:
+                        at -= step
+                        if at > high or at < y0 - step:
+                            continue
+                        tx = sx + 12 * ui
+                        if dots:
+                            if first:
+                                over.fan([(tx, at + 1 * ui), (tx + 5 * ui, at + 4 * ui), (tx, at + 7 * ui)], (*tone, 1))
+                            tx += 11 * ui
+                        if bold:
+                            tx = over.text(tx, at, line[:bold], size, (*INK, 1), True)
+                            line = line[bold:]
+                        over.text(tx, at, line, size, (*_mix(INK, SOFT, 0.35), 1))
+            y = y_low - gap
+    under.fade = over.fade = 1.0
+    _bar(over, x1, low, high, ui)
+    return pictures
+
+
+def _chip(pen, x, y, wide, text, role, ui):
+    lit, color = _lit(('LINK', role)), CHAPTER[role][3]
+    pen.box(x, y, x + wide, y + 23 * ui, (*_mix(WHITE, color, 0.3 * lit), 1), 11 * ui, (*color, 0.45 + 0.55 * lit),
+            (*_mix(ICE, color, 0.1 + 0.4 * lit), 1))
+    pen.shape(guide_text.SYMBOLS[role], x + 10 * ui, y + 4 * ui, 15 * ui, (*_mix(INK, color, 0.4), 1))
+    pen.text(x + 33 * ui, y + 7.5 * ui, text, 11 * ui, (*INK, 1), True)
+    pen.icon('NEXT', x + wide - (18 - 4 * lit) * ui, y + 7.5 * ui, 8 * ui, (*color, 1))
+    pen.spot(x, y, x + wide, y + 23 * ui, 'LINK', role)
+
+
+def draw():
+    context = bpy.context
+    space = context.space_data
+    if space.tree_type != EDITOR:
+        return
+    if not bpy.app.timers.is_registered(_animate):
+        now['tick'] = time.perf_counter()
+        bpy.app.timers.register(_animate, first_interval=0.02)
+    ui, region = context.preferences.system.ui_scale, context.region
+    x0, y0, x1, y1 = margins(context)
+    back, under, over = Canvas(ui), Canvas(ui), Canvas(ui)
+    _backdrop(back, 0, 0, region.width, region.height, ui)
+    rail = 172 * ui if x1 - x0 > 420 * ui else 0
+    if rail:
+        _rail(over, x0, y0, x0 + rail, y1, ui)
+    room = x0 + rail, y0, x1, y1
+    pictures = _detail(under, over, now['page'], room, ui) if now['page'] else _home(under, over, room, ui)
+    back.draw(1.0)
+    under.draw(1.2)
+    for role, x, y, size, fade in pictures:
+        lit = _lit(('PART', role)) if not now['page'] else 0.35 + 0.65 * _lit(('MODEL', role))
+        sweep = 2.0
+        if now['page']:
+            since = (now['clock'] - now['opened']) % 4.0
+            sweep = 1.3 - since * 1.8
+        elif lit > 0.01:
+            sweep = 1.3 - 2.8 * lit if now['pick'] == ('PART', role) else 2.0
+        _stamp(_picture(role, _turn.get(role, 0.0) + START, lit, max(sweep, -2.0)), x, y, size, fade)
+    over.draw(1.4)
+    _canvas[region.as_pointer()] = over
+
+
+START = math.radians(-32)
+
+
+# ---- movement
+
+def places():
+    return [(w, a) for w in bpy.context.window_manager.windows for a in w.screen.areas
+            if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type == EDITOR]
+
+
+def step(seconds):
+    """Move everything on by that many seconds. Returns whether anything still moves."""
+    now['clock'] += seconds
+    busy, near = False, 1 - math.exp(-seconds * 11)
+    if now['pick']:
+        _ease.setdefault(now['pick'], 0.0)
+    for what, value in list(_ease.items()):
+        goal = 1.0 if what == now['pick'] else 0.0
+        value += (goal - value) * near
+        if abs(goal - value) < 0.004:
+            value = goal
+        else:
+            busy = True
+        _ease[what] = value
+        if not value and not goal:
+            del _ease[what]
+    still = bpy.context.window_manager.flow_guide_still
+    spin = now['page'] if now['page'] else now['pick'][1] if now['pick'] and now['pick'][0] == 'PART' else None
+    for role in {*_turn, *((spin,) if spin else ())}:
+        angle = _turn.get(role, 0.0)
+        if role == spin and not still:
+            angle += seconds * (0.55 + 0.9 * _lit(('MODEL', role)) if now['page'] else 1.5)
+            busy = True
+        else:       # back to the front, the short way around
+            angle = (angle + math.pi) % (2 * math.pi) - math.pi
+            angle -= angle * near * 0.7
+            busy |= abs(angle) > 0.003
+        _turn[role] = angle
+        if role != spin and abs(angle) <= 0.003:
+            del _turn[role]
+    now['goal'] = min(max(now['goal'], 0.0), now['most'])
+    move = now['goal'] - now['scroll']
+    now['scroll'] = now['goal'] if abs(move) < 0.5 else now['scroll'] + move * (1 - math.exp(-seconds * 16))
+    fresh = min(now['clock'] - now['opened'], now['clock'] - now['home']) < 1.6
+    return busy or abs(move) >= 0.5 or fresh or now['page'] is not None and not still
+
+
+def _animate():
+    found = places()
+    if not found:
+        _pictures.clear()
+        return None
+    at = time.perf_counter()
+    busy = step(min(at - now['tick'], 0.1))
+    now['tick'] = at
+    if busy:
+        for _window, area in found:
+            area.tag_redraw()
+    return 1 / 40 if busy else 0.15
+
+
+def _redraw(*_):
+    now['goal'] = now['scroll'] = 0.0
+    for _window, area in places():
+        area.tag_redraw()
+
+
+def turn_to(role):
+    """Open the page of a part, or the home page with None."""
+    now.update(page=role, scroll=0.0, goal=0.0, pick=None, added=None)
+    now['opened' if role else 'home'] = now['clock']
+    if role:
+        _turn[role] = -1.2      # it swings in
+    _redraw()
+
+
+def show(context, role=None, area=None):
+    """Turn a node editor to the guide."""
+    if area is None:
+        found = places()
+        if found:
+            area = found[0][1]
+        elif context.area and context.area.type == 'NODE_EDITOR':
+            area = context.area
+        else:
+            area = next((a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type == nodes.TREE), None)
+    if area is None:
+        return False
+    space = area.spaces.active
+    if space.tree_type != EDITOR:
+        _bars[area.as_pointer()] = space.show_region_ui, space.show_region_toolbar
+        space.tree_type = EDITOR
+        space.show_region_ui = space.show_region_toolbar = False
+    turn_to(role)
+    return True
+
+
+_bars = {}      # {area: whether its sidebar and toolbar were open before the guide}
+
+
+def leave(area):
+    space = area.spaces.active
+    space.tree_type = nodes.TREE
+    space.show_region_ui, space.show_region_toolbar = _bars.pop(area.as_pointer(), (True, False))
+
+
+class FlowGuideTree(bpy.types.NodeTree):
+    """What each part does, what it is good for and what to watch out for"""
+    bl_idname = EDITOR
+    bl_label = "Parts Guide"
+    bl_icon = 'HELP'
+
+
+class FLOW_OT_guide(bpy.types.Operator):
+    bl_idname = "flow_sim.guide"
+    bl_label = "Parts Guide"
+    bl_description = "Read what each part does, what it is good for and what to watch out for"
+    role: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, _context, props):
+        return f"Read about this part in the Parts Guide: {names[props.role]}" if props.role in names else cls.bl_description
+
+    def execute(self, context):
+        if not show(context, self.role or None):
+            self.report({'WARNING'}, "Open a node editor first, for example in the Sim tab")
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class FLOW_OT_network(bpy.types.Operator):
+    bl_idname = "flow_sim.network"
+    bl_label = "Network"
+    bl_description = "The nodes and wires of your parts"
+
+    def execute(self, context):
+        if context.space_data.tree_type != nodes.TREE:
+            leave(context.area)
+        return {'FINISHED'}
+
+
+class FLOW_OT_guide_watch(bpy.types.Operator):
+    """Follows the mouse over the guide, and ends when it leaves"""
+    bl_idname = "flow_sim.guide_watch"
+    bl_label = "Parts Guide"
+    bl_options = {'INTERNAL'}
+    seen = -1.0         # when the running one last got an event
+
+    @classmethod
+    def poll(cls, context):
+        space = context.space_data
+        return space and space.type == 'NODE_EDITOR' and space.tree_type == EDITOR and context.region.type == 'WINDOW'
+
+    def invoke(self, context, event):
+        cls = FLOW_OT_guide_watch
+        if time.perf_counter() - cls.seen < 0.5:
+            return {'PASS_THROUGH'}
+        self.area, self.region = context.area, context.region
+        done = self.modal(context, event)
+        if 'FINISHED' in done:
+            return done
+        context.window_manager.modal_handler_add(self)
+        return {'RUNNING_MODAL', *(done & {'PASS_THROUGH'})}
+
+    def _over(self, context, event):
+        """Where the mouse is in the guide, or None outside of it."""
+        area = next((a for a in context.screen.areas if a == self.area), None)
+        if area is None or area.type != 'NODE_EDITOR' or area.spaces.active.tree_type != EDITOR:
+            return None
+        x, y = event.mouse_x - self.region.x, event.mouse_y - self.region.y
+        if not (0 <= x < self.region.width and 0 <= y < self.region.height):
+            return None
+        for other in area.regions:
+            if other.type != 'WINDOW' and other.width > 1 and other.height > 1 \
+                    and 0 <= event.mouse_x - other.x < other.width and 0 <= event.mouse_y - other.y < other.height:
+                return None
+        return x, y
+
+    def cancel(self, _context):
+        FLOW_OT_guide_watch.seen = -1.0
+        now['pick'] = None
+
+    def modal(self, context, event):
+        spot = self._over(context, event)
+        if spot is None:
+            self.cancel(context)
+            return {'FINISHED', 'PASS_THROUGH'}
+        FLOW_OT_guide_watch.seen = time.perf_counter()
+        pen = _canvas.get(self.region.as_pointer())
+        found = pen.hit(*spot) if pen else None
+        pick = (found[4], found[5]) if found else None
+        if pick != now['pick']:
+            now['pick'] = pick
+            self.area.tag_redraw()
+        kind = event.type
+        if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN'}:
+            move = 90 * context.preferences.system.ui_scale * (1 if kind == 'WHEELDOWNMOUSE' else -1)
+            now['goal'] += event.mouse_y - event.mouse_prev_y if kind == 'TRACKPADPAN' else move
+            return {'RUNNING_MODAL'}
+        if kind == 'LEFTMOUSE':
+            if event.value == 'PRESS' and pick:
+                self._click(context, *pick)
+            return {'RUNNING_MODAL'}
+        if kind in {'ESC', 'BACK_SPACE', 'BUTTON4MOUSE'} and event.value == 'PRESS' and now['page']:
+            turn_to(None)
+            return {'RUNNING_MODAL'}
+        if kind in {'LEFT_ARROW', 'RIGHT_ARROW'} and event.value == 'PRESS' and now['page']:
+            turn_to(ORDER[(ORDER.index(now['page']) + (1 if kind == 'RIGHT_ARROW' else -1)) % len(ORDER)])
+            return {'RUNNING_MODAL'}
+        return {'PASS_THROUGH'}
+
+    def _click(self, context, action, what):
+        if action in {'PART', 'LINK'}:
+            turn_to(what)
+        elif action == 'CHAPTER':
+            now['chapter'] = what
+            turn_to(None)
+        elif action == 'HOME':
+            turn_to(None)
+        elif action == 'ADD':
+            add(context, what)
+
+
+def add(context, role):
+    """Put a part into the scene from the guide."""
+    if context.mode != 'OBJECT':
+        return
+    bpy.ops.flow_sim.add_model('INVOKE_DEFAULT', model=role if role in model.TUBES else models.usual(role))
+    nodes.schedule(survey=True)
+    bpy.ops.ed.undo_push(message=f"Add {names[role]}")
+    now['added'] = role
+
+
+def draw_tabs(self, context):
+    """The sub tabs, at the left of the header."""
+    kind = context.space_data.tree_type
+    if kind not in {nodes.TREE, EDITOR}:
+        return
+    row = self.layout.row(align=True)
+    row.operator("flow_sim.network", icon='NODETREE', depress=kind == nodes.TREE)
+    row.operator("flow_sim.guide", icon='HELP', depress=kind == EDITOR)
+    if kind == EDITOR:
+        window = context.window_manager
+        self.layout.prop(window, "flow_guide_search", text="", icon='VIEWZOOM')
+        self.layout.prop(window, "flow_guide_still", text="", icon='PAUSE')
+        full = self.layout.operator("screen.screen_full_area", text="Normal Size" if context.screen.show_fullscreen else
+                                    "Fill Window", icon='FULLSCREEN_EXIT' if context.screen.show_fullscreen else 'FULLSCREEN_ENTER')
+        full.use_hide_panels = False
+
+
+CLASSES = (FlowGuideTree, FLOW_OT_guide, FLOW_OT_network, FLOW_OT_guide_watch)
+_handle, _keys = None, []
+
+
+def start():
+    global _handle
+    window = bpy.types.WindowManager
+    window.flow_guide_search = bpy.props.StringProperty(name="Search", description="Find parts by any word on their page, such as heat or dim",
+                                                        update=_search, options={'SKIP_SAVE', 'TEXTEDIT_UPDATE'})
+    window.flow_guide_still = bpy.props.BoolProperty(name="Hold Still", description="Stop the models from turning",
+                                                     options={'SKIP_SAVE'})
+    if not bpy.app.background:
+        _handle = bpy.types.SpaceNodeEditor.draw_handler_add(draw, (), 'WINDOW', 'POST_PIXEL')
+    bpy.types.NODE_HT_header.prepend(draw_tabs)
+    keys = bpy.context.window_manager.keyconfigs.addon
+    if keys:
+        table = keys.keymaps.new(name="Node Editor", space_type='NODE_EDITOR')
+        for kind, value in (('MOUSEMOVE', 'ANY'), ('LEFTMOUSE', 'PRESS'), ('WHEELUPMOUSE', 'PRESS'), ('WHEELDOWNMOUSE', 'PRESS')):
+            _keys.append((table, table.keymap_items.new(FLOW_OT_guide_watch.bl_idname, kind, value, head=True)))
+
+
+def _search(_self, _context):
+    if now['page']:
+        turn_to(None)
+    now['home'] = now['clock'] - 1.0
+    _redraw()
+
+
+def stop():
+    global _handle
+    FLOW_OT_guide_watch.seen = -1.0
+    if bpy.app.timers.is_registered(_animate):
+        bpy.app.timers.unregister(_animate)
+    for _window, area in places():
+        leave(area)
+    for table, item in _keys:
+        table.keymap_items.remove(item)
+    _keys.clear()
+    bpy.types.NODE_HT_header.remove(draw_tabs)
+    if _handle:
+        bpy.types.SpaceNodeEditor.draw_handler_remove(_handle, 'WINDOW')
+        _handle = None
+    for store in (_shapes, _pictures, _shaders, _canvas, _ease, _turn, _bars):
+        store.clear()
+    del bpy.types.WindowManager.flow_guide_search, bpy.types.WindowManager.flow_guide_still

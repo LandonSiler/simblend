@@ -12,7 +12,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
 from mathutils import Matrix, Vector
 
 from . import anchor, batteries, build, check, chemistry, components, display, examples, fix, geometry, grow, live, look, \
-    model, models, nodes, packs, scope, slow, stepdown, styles, \
+    model, models, nodes, packs, scope, slow, stepdown, styles, tags, guide, \
     workspace
 
 ROLES = (
@@ -465,6 +465,7 @@ class FlowNet(bpy.types.PropertyGroup):
                             description="Continue at the last frame's state instead of starting over")
     look: PointerProperty(type=FlowLook)
     scope: PointerProperty(type=scope.FlowScope)
+    tags: PointerProperty(type=tags.FlowTags)
     power_look: PointerProperty(type=FlowLook)
     look_page: EnumProperty(name="Style Of", default='FLUID', items=(
         ('FLUID', "Fluid", "How fluid looks in tanks and pipes", 'MATFLUID', 0),
@@ -1517,13 +1518,25 @@ class FLOW_PT_color(LookPanel, bpy.types.Panel):
         _own_color(layout, net.look)
 
 
+class FLOW_PT_tags(LookPanel, bpy.types.Panel):
+    bl_label = "Labels"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw_header_preset(self, context):
+        self.layout.prop(context.scene.flow_net, "show_labels", text="")
+
+    def draw(self, context):
+        self.layout.active = context.scene.flow_net.show_labels
+        tags.draw_settings(self.layout, context.scene.flow_net.tags)
+
+
 class FLOW_PT_display(LookPanel, bpy.types.Panel):
     bl_label = "Show"
 
     def draw(self, context):
         layout, net = self.layout, context.scene.flow_net
         grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
-        for key, text, icon in (("show_labels", "Numbers", 'LINENUMBERS_ON'),
+        for key, text, icon in (("show_labels", "Labels", 'LINENUMBERS_ON'),
                                 ("see_through", "See-Through", 'XRAY'),
                                 ("show_field", "Contents", 'SNAP_VOLUME'),
                                 ("show_particles", "Moving Pieces", 'PARTICLES'),
@@ -1613,56 +1626,15 @@ def draw_labels():
     net = context.scene.flow_net
     if not (net.electric_field or net.fluid_field) or not context.space_data.overlay.show_overlays:
         return
-    now = live.slow_now() if net.slow else None
-    now = now if now and now.ready else None
     if net.slow:
         draw_banner(context, slow.banner(context.scene))
-    rows = check.rows(net)
-    size = 12 * context.preferences.system.ui_scale
-    blf.size(0, size)
+    marks = tags.draw(readout, _gauge)
+    if not marks:
+        return
     blf.enable(0, blf.SHADOW)
     blf.shadow(0, 5, 0, 0, 0, 0.9)
-    shader = gpu.shader.from_builtin('UNIFORM_COLOR')
+    shader, ui = gpu.shader.from_builtin('UNIFORM_COLOR'), context.preferences.system.ui_scale
     gpu.state.blend_set('ALPHA')
-    taken, found, marks = [], [], []
-    ui = context.preferences.system.ui_scale
-    for obj in model.parts_in(context.scene):
-        if not obj.visible_get():
-            continue
-        corners = [obj.matrix_world @ Vector(v) for v in obj.bound_box]
-        middle = sum(corners, Vector()) / 8
-        middle.z = max(c.z for c in corners)
-        spot = location_3d_to_region_2d(context.region, context.region_data, middle)
-        if spot is not None:
-            depth = (context.region_data.view_matrix @ middle).z
-            if check.level(rows, obj.name):
-                marks.append((check.level(rows, obj.name), spot))
-            found.append((not (now and now.swing(obj.name) or obj.select_get()), -check.level(rows, obj.name),
-                          obj.flow_part.role in model.TUBES, -depth, obj.name, obj, spot))
-    # Selected parts come first, then the nearest. Text that would cover other text is
-    # shortened to the name, or left out.
-    for *_order, name, obj, spot in sorted(found, key=lambda f: f[:5]):
-        if not net.show_labels:
-            continue
-        lines = readout(context, obj)
-        for text in ([name] + lines[:4], [name] + lines[:1], [name]) if lines else ():
-            wide = max(blf.dimensions(0, line)[0] for line in text)
-            x, y, tall = spot.x + 6, spot.y + 6, len(text) * size * 1.25
-            if any(x < a + w and a < x + wide and y < b + h and b < y + tall
-                   for a, b, w, h in taken):
-                continue
-            taken.append((x, y, wide, tall))
-            shader.uniform_float("color", (0.05, 0.06, 0.08, 0.55))
-            corners = [(x - 4 + a * (wide + 8), y - 5 + b * (tall + 4))
-                       for a, b in ((0, 0), (1, 0), (0, 1), (1, 1))]
-            batch_for_shader(shader, 'TRI_STRIP', {"pos": corners}).draw(shader)
-            for k, line in enumerate(reversed(text)):
-                blf.color(0, *((1, 1, 1, 1) if k == len(text) - 1 else (0.8, 0.9, 1, 1)))
-                blf.position(0, x, y + k * size * 1.25, 0)
-                blf.draw(0, line)
-            if now and now.swing(name) and obj.flow_part.role == 'CAPACITOR':
-                _gauge(shader, x - 22 * ui, y - 3 * ui, max(tall, 60 * ui), now.swing(name), ui)
-            break
     for level, spot in sorted(marks, key=lambda m: m[0]):       # on top of every text
         _warn(shader, spot.x - 12 * ui, spot.y + 12 * ui, 11 * ui, level == 2)
     gpu.state.blend_set('NONE')
@@ -1697,6 +1669,7 @@ def draw_node(node, context, layout):
     """The body of a node: its mesh, its main settings and its values right now."""
     row = layout.row(align=True)
     row.prop(node, "part", text="")
+    row.operator("flow_sim.guide", text="", icon='HELP', emboss=False).role = node.role
     if node.part is None:
         col = layout.column(align=True)
         for source, text, icon in (('SELECTED', "Use Selected Mesh", 'RESTRICT_SELECT_OFF'),
@@ -1801,6 +1774,10 @@ class FLOW_OT_check(bpy.types.Operator):
         draw_findings(self.layout, context.scene.flow_net, 420)
 
 
+def _field_name(role, key):
+    return LABELS.get((role, key)) or FlowPart.bl_rna.properties[key].name
+
+
 def _in_tree(context):
     space = context.space_data
     return space.type == 'NODE_EDITOR' and space.tree_type == nodes.TREE
@@ -1903,7 +1880,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
 
 
 CLASSES = (FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
-           *scope.CLASSES, FlowNet,
+           *scope.CLASSES, *tags.CLASSES, *guide.CLASSES, FlowNet,
            FLOW_OT_run,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
@@ -1913,7 +1890,7 @@ CLASSES = (FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemica
            FLOW_OT_select_part, FLOW_OT_check, stepdown.FLOW_OT_step_down, fix.FLOW_OT_fix, slow.FLOW_OT_slow,
            FLOW_PT_network, FLOW_PT_check, FLOW_PT_part, FLOW_PT_links,
            FLOW_PT_chemistry, FLOW_PT_examples,
-           FLOW_PT_look, FLOW_PT_color, FLOW_PT_display,
+           FLOW_PT_look, FLOW_PT_color, FLOW_PT_tags, FLOW_PT_display,
            FLOW_MT_selected, FLOW_MT_examples, FLOW_MT_models, FLOW_MT_add_model,
            FlowPreferences, workspace.FLOW_OT_workspace)
 CLASSES += tuple(_twin(c) for c in CLASSES if issubclass(c, FlowPanel))
@@ -1928,6 +1905,7 @@ CLASSES += (nodes.FlowNodeTree,)
 def register():
     global _handle
     nodes.draw_node = draw_node
+    guide.names, guide.field_names = NAMES, _field_name
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Object.flow_part = PointerProperty(type=FlowPart)
@@ -1944,10 +1922,14 @@ def register():
     scope.start()
     workspace.start()
     styles.start()
+    tags.start()
+    guide.start()
 
 
 def unregister():
     global _handle
+    guide.stop()
+    tags.stop()
     styles.stop()
     workspace.stop()
     scope.stop()
