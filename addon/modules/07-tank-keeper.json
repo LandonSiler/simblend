@@ -1,0 +1,563 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Tank Keeper",
+ "line": "Fills a tank with a pump and stops at the right level",
+ "about": "A level sensor in the high tank tells the board how full it is. Below the threshold, the board closes a relay, and the relay gives the pump its 12 V. A board could never run the pump by itself.",
+ "notes": "Change the threshold of pin 7 for another level.",
+ "ports": [
+  {
+   "name": "Low Tank",
+   "end": "",
+   "about": "Where the water comes from"
+  },
+  {
+   "name": "High Tank",
+   "end": "",
+   "about": "The tank that is kept full. Its valve lets water out"
+  },
+  {
+   "name": "Pump Battery",
+   "end": "",
+   "about": "Any 12 V supply that can give what the pump needs"
+  }
+ ],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 5.0
+  },
+  "parts": [
+   {
+    "name": "Low Tank",
+    "type": "TANK",
+    "settings": {
+     "fill": 90.0
+    },
+    "location": [
+     0.0,
+     2.8,
+     0.4
+    ],
+    "size": [
+     1.0,
+     1.0,
+     0.8
+    ],
+    "model": "CRATE"
+   },
+   {
+    "name": "Suction Pipe",
+    "type": "PIPE",
+    "points": [
+     [
+      0.48,
+      2.8,
+      0.2
+     ],
+     [
+      1.085,
+      2.8,
+      0.2
+     ]
+    ],
+    "radius": 0.0345508
+   },
+   {
+    "name": "Pump",
+    "type": "PUMP",
+    "settings": {
+     "psi": 12.0,
+     "max_gpm": 30.0,
+     "powered": true,
+     "volts": 12.0
+    },
+    "location": [
+     1.25,
+     2.8,
+     0.2
+    ],
+    "size": [
+     0.36,
+     0.3,
+     0.32
+    ]
+   },
+   {
+    "name": "Riser Pipe",
+    "type": "PIPE",
+    "points": [
+     [
+      1.41377,
+      2.80856,
+      0.227416
+     ],
+     [
+      1.62045,
+      2.79318,
+      0.199369
+     ],
+     [
+      1.94327,
+      2.80426,
+      0.199808
+     ],
+     [
+      2.0471,
+      2.80059,
+      0.224965
+     ],
+     [
+      2.08452,
+      2.80264,
+      0.26537
+     ],
+     [
+      2.1046,
+      2.80584,
+      0.323021
+     ],
+     [
+      2.10847,
+      2.80724,
+      0.389764
+     ],
+     [
+      2.09829,
+      2.79388,
+      0.938973
+     ],
+     [
+      2.10197,
+      2.79886,
+      1.47078
+     ],
+     [
+      2.11045,
+      2.80311,
+      1.5793
+     ],
+     [
+      2.12653,
+      2.80084,
+      1.62957
+     ],
+     [
+      2.16875,
+      2.79948,
+      1.6667
+     ],
+     [
+      2.233,
+      2.80108,
+      1.68438
+     ],
+     [
+      2.41239,
+      2.79311,
+      1.67267
+     ],
+     [
+      2.68635,
+      2.79796,
+      1.67912
+     ],
+     [
+      2.78253,
+      2.79853,
+      1.66902
+     ]
+    ],
+    "radius": 0.0346665
+   },
+   {
+    "name": "High Tank",
+    "type": "TANK",
+    "settings": {
+     "fill": 10.0
+    },
+    "location": [
+     3.0,
+     2.8,
+     1.5
+    ],
+    "size": [
+     0.5,
+     0.5,
+     0.5
+    ],
+    "model": "CRATE"
+   },
+   {
+    "name": "Down Pipe",
+    "type": "PIPE",
+    "points": [
+     [
+      3.0,
+      2.8,
+      1.27
+     ],
+     [
+      3.0,
+      2.8,
+      0.906
+     ]
+    ],
+    "radius": 0.029615
+   },
+   {
+    "name": "Valve",
+    "type": "VALVE",
+    "settings": {
+     "opened": 0.0
+    },
+    "location": [
+     3.0,
+     2.8,
+     0.8
+    ],
+    "size": [
+     0.25,
+     0.15,
+     0.25
+    ],
+    "rotation": [
+     -0.0,
+     90.0,
+     0.0
+    ]
+   },
+   {
+    "name": "Outlet Pipe",
+    "type": "PIPE",
+    "points": [
+     [
+      3.0,
+      2.8,
+      0.694
+     ],
+     [
+      3.0,
+      2.8,
+      0.396
+     ]
+    ],
+    "radius": 0.029615
+   },
+   {
+    "name": "Drain",
+    "type": "DRAIN",
+    "settings": {
+     "opening": 40.0
+    },
+    "location": [
+     3.0,
+     2.8,
+     0.32
+    ],
+    "size": [
+     0.19,
+     0.18,
+     0.18
+    ],
+    "rotation": [
+     -0.0,
+     90.0,
+     0.0
+    ]
+   },
+   {
+    "name": "Pump Battery",
+    "type": "BATTERY",
+    "settings": {
+     "volts": 12.0,
+     "fill": 90.0
+    },
+    "location": [
+     0.0,
+     1.8,
+     0.18
+    ],
+    "size": [
+     0.36,
+     0.28,
+     0.28
+    ]
+   },
+   {
+    "name": "Pump Relay",
+    "type": "RELAY",
+    "settings": {
+     "coil_volts": 5.0,
+     "coil_watts": 0.1,
+     "rating": 30.0
+    },
+    "location": [
+     0.75,
+     1.8,
+     0.18
+    ],
+    "size": [
+     0.26,
+     0.2,
+     0.2
+    ]
+   },
+   {
+    "name": "Battery Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 4.0
+    },
+    "points": [
+     [
+      0.17,
+      1.8,
+      0.18
+     ],
+     [
+      0.63,
+      1.8,
+      0.18
+     ]
+    ],
+    "radius": 0.0217176
+   },
+   {
+    "name": "Pump Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 4.0
+    },
+    "points": [
+     [
+      1.25294,
+      2.66185,
+      0.171491
+     ],
+     [
+      1.25181,
+      2.53831,
+      0.187094
+     ],
+     [
+      1.2491,
+      2.11257,
+      0.176282
+     ],
+     [
+      1.24803,
+      2.05114,
+      0.18483
+     ],
+     [
+      1.25222,
+      1.89869,
+      0.177006
+     ],
+     [
+      1.2396,
+      1.83988,
+      0.178477
+     ],
+     [
+      1.22025,
+      1.81539,
+      0.179738
+     ],
+     [
+      1.19139,
+      1.80007,
+      0.178739
+     ],
+     [
+      0.956453,
+      1.79974,
+      0.183883
+     ],
+     [
+      0.867984,
+      1.79343,
+      0.178543
+     ]
+    ],
+    "radius": 0.0216978
+   }
+  ],
+  "breadboard": [
+   {
+    "name": "Breadboard",
+    "kind": "BOARD",
+    "at": [
+     0,
+     0
+    ]
+   },
+   {
+    "name": "Arduino Uno R3",
+    "kind": "CONTROLLER",
+    "at": [
+     -31,
+     -2
+    ],
+    "board": "UNO",
+    "pins": {
+     "7": {
+      "mode": "RULE",
+      "source": "A0",
+      "when": "BELOW",
+      "volts": 2.9
+     }
+    }
+   },
+   {
+    "name": "Water Level Sensor",
+    "kind": "LEVEL",
+    "at": [
+     20,
+     4
+    ],
+    "watch": "High Tank"
+   },
+   {
+    "kind": "WIRE",
+    "color": "RED",
+    "at": [
+     -15,
+     -1
+    ],
+    "to": [
+     2,
+     1
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     -14,
+     -1
+    ],
+    "to": [
+     1,
+     0
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "ORANGE",
+    "at": [
+     -12,
+     18
+    ],
+    "to": [
+     10,
+     13
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "RED",
+    "at": [
+     20,
+     3
+    ],
+    "to": [
+     20,
+     1
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "YELLOW",
+    "at": [
+     -10,
+     -1
+    ],
+    "to": [
+     21,
+     3
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     22,
+     3
+    ],
+    "to": [
+     22,
+     0
+    ]
+   }
+  ],
+  "connections": [
+   [
+    "Pump.POWER",
+    "Pump Cable"
+   ],
+   [
+    "Pump Battery",
+    "Battery Cable"
+   ],
+   [
+    "Battery Cable",
+    "Pump Relay.IN"
+   ],
+   [
+    "Pump Relay.OUT",
+    "Pump Cable"
+   ],
+   [
+    "Low Tank",
+    "Suction Pipe"
+   ],
+   [
+    "Suction Pipe",
+    "Pump.IN"
+   ],
+   [
+    "Pump.OUT",
+    "Riser Pipe"
+   ],
+   [
+    "Riser Pipe",
+    "High Tank"
+   ],
+   [
+    "High Tank",
+    "Down Pipe"
+   ],
+   [
+    "Valve.OUT",
+    "Down Pipe"
+   ],
+   [
+    "Outlet Pipe",
+    "Valve.IN"
+   ],
+   [
+    "Outlet Pipe",
+    "Drain"
+   ],
+   [
+    "Arduino Uno R3.7",
+    "Pump Relay.COIL"
+   ],
+   [
+    "Arduino Uno R3.5V",
+    "Water Level Sensor.+"
+   ],
+   [
+    "Arduino Uno R3.GND",
+    "Water Level Sensor.-"
+   ],
+   [
+    "Water Level Sensor.Out",
+    "Arduino Uno R3.A0"
+   ]
+  ]
+ }
+}

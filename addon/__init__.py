@@ -13,7 +13,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
 from mathutils import Matrix, Vector
 
 from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chemistry, components, display, examples, field, fix, geometry, grow, leads, live, look, mend, \
-    model, models, nodes, packs, pin_label, scenery, scope, scope_view, hover, slow, stepdown, styles, tags, guide, \
+    model, models, modules_view, nodes, packs, pin_label, scenery, scope, scope_view, hover, slow, stepdown, styles, tags, guide, \
     workspace
 
 ROLES = (
@@ -2074,7 +2074,6 @@ def draw_header(self, context):
         sub.operator("flow_sim.check", text=f"Check: {len(rows)}" if rows else "Check", icon=
                      'CHECKMARK' if not rows else 'CANCEL' if rows[0][0] else 'ERROR')
         row.operator("flow_sim.step_down", icon='SORT_ASC')
-        row.operator("flow_sim.scope", icon='FORCE_HARMONIC', depress=bool(scope.places()))
         net = context.scene.flow_net
         row.operator("flow_sim.slow", icon='TIME', depress=net.slow)
         if net.slow:
@@ -2103,6 +2102,8 @@ class FlowPreferences(bpy.types.AddonPreferences):
                                         "into empty space, its simple model. When off, it waits "
                                         "for your mesh")
 
+    modules: StringProperty(name="Modules Folder", subtype='DIR_PATH', description="Where your saved modules are. Empty is a folder of its own beside Blender's settings. "
+                            "Choose a shared folder to have them on several computers")
     parts_view: EnumProperty(name="Breadboard Parts", default='GRID', items=[
         ('GRID', "Grid", "Show the parts for the breadboard as 3D models"),
         ('LIST', "List", "Show the parts for the breadboard as a list")])
@@ -2120,6 +2121,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
         self.layout.prop(self, "add_tab")
         self.layout.prop(self, "auto_mesh")
         self.layout.row().prop(self, "parts_view", expand=True)
+        self.layout.prop(self, "modules")
         self.layout.prop(self, "scenery")
         row = self.layout.row()
         row.prop(self, "scenery_moves")
@@ -2128,7 +2130,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
 
 
 CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
-           *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, FlowNet,
+           *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, *modules_view.CLASSES, FlowNet,
            FLOW_OT_run, FLOW_OT_restart,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
@@ -2178,12 +2180,14 @@ def register():
     styles.start()
     tags.start()
     guide.start()
+    modules_view.start()
     bench_view.start()
 
 
 def unregister():
     global _handle
     bench_view.stop()
+    modules_view.stop()
     guide.stop()
     tags.stop()
     styles.stop()

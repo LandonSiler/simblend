@@ -52,7 +52,7 @@ def draw(pen, box, ui, key, hint, size=11):
         pen.text(x, base - k * step, row, size, (*INK, 1))
         if on and k == caret[0] - first and (time.monotonic() - now['beat']) % 1.0 < 0.55:
             a = x + pen.wide(row[:caret[1]], size) + 0.5 * ui
-            pen.box(a, base - 3 * ui, a + 1.5 * ui, base + size, (*CYAN, 1))
+            pen.box(a, base - k * step - 3 * ui, a + 1.5 * ui, base - k * step + size, (*CYAN, 1))
 
 
 def lines(pen, text, at, size, room, many):

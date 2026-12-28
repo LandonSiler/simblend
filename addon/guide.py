@@ -18,7 +18,8 @@ RAIL = 196          # width of the list of chapters
 PICTURE = 384       # pixels of a model's picture
 
 # What is on the screen. hover and the like go from 0 to 1 and follow their goals over a few frames.
-now = {'page': None, 'chapter': 'ALL', 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0,
+SCOPE = 'FlowScopeTree'
+now = {'back': False, 'page': None, 'chapter': 'ALL', 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0,
        'clock': 0.0, 'tick': 0.0, 'added': None, 'home': 0.0, 'from': None, 'rail': 0.0, 'rail_most': 0.0, 'side': 0.0}
 _ease = {}          # {what: how far it is lit up}
 _turn = {}          # {role: how far its model is turned}
@@ -192,6 +193,8 @@ def _matrices(angle, grow):
 
 
 def _color(role):
+    if role.startswith('%'):        # a module
+        return CYAN
     if role.startswith('@'):
         kind, _space, board = role[1:].partition(" ")
         role = guide_text.page_of(kind, board)
@@ -328,9 +331,9 @@ def shown():
     return out
 
 
-def backdrop(pen, x0, y0, x1, y1):
+def backdrop(pen, x0, y0, x1, y1, beat=None):
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (*WHITE, 1), low=(*ICE, 1))
-    beat, wide, tall = now['clock'], x1 - x0, y1 - y0
+    beat, wide, tall = now['clock'] if beat is None else beat, x1 - x0, y1 - y0
     for k, (share, thick) in enumerate(((0.12, 0.09), (0.38, 0.05), (0.55, 0.14), (0.86, 0.07))):     # shafts of light
         x = x0 + wide * ((share + 0.012 * math.sin(beat * 0.25 + k)) % 1.0)
         lean = tall * 0.6
@@ -473,9 +476,9 @@ def _bar(pen, x1, y0, y1, ui):
         pen.box(x1 - 9 * ui, high - size, x1 - 6 * ui, high, (*CYAN, 0.7), 1.5 * ui)
 
 
-def _button(pen, x, y, text, icon, action, what, ui, color=CYAN, strong=False):
+def _button(pen, x, y, text, icon, action, what, ui, color=CYAN, strong=False, lit=None):
     """A capsule. Returns where it ends."""
-    lit = _lit((action, what))
+    lit = _lit((action, what)) if lit is None else lit
     wide, tall = pen.wide(text, 11.5 * ui, 0, True) + 40 * ui, 24 * ui
     if lit > 0.02:
         for k in (3, 2, 1):
@@ -494,10 +497,10 @@ def _actions(role):
     """The buttons of a page: [(text, icon, action, what)], the most important one last."""
     kind, added = guide_text.bench_kind(role), now['added'] == role
     out = [("All Parts", 'BACK', 'HOME', "")]
-    if now['from'] == 'BENCH':
+    if now['back']:
         out[0] = ("All Parts", 'BOOK', 'HOME', "")
         out.append(("Back to the Breadboard", 'BACK', 'RETURN', ""))
-    elif role in {r[0] for r in roles} and role != 'MCU':
+    elif role in {r[0] for r in roles} and role != 'MCU' and now['from'] != 'BENCH':
         out.append(("Added" if added else "Add to Scene", 'CHECK' if added else 'PLUS', 'ADD', role))
     if role == 'MCU' and now['from'] != 'BENCH':
         out.append(("Open the Breadboard", 'NEXT', 'RETURN', ""))
@@ -571,6 +574,16 @@ def _detail(under, over, body, front, role, room, ui):
     gap = 18 * ui
     room_wide = (right - left - gap * (count - 1)) / count
     blocks = _blocks(front, body, role, page, color, room_wide, ui)
+    tall = columns(body, front, blocks, left, room_wide, gap, count, low, high, age, now['scroll'], ui)
+    now['most'] = max(tall + edge - (high - low), 0.0)
+    box = left - 10 * ui, low, x1, high + 6 * ui
+    front.cut(box)
+    _bar(over, x1, low + 10 * ui, high, ui)
+    return pictures, box
+
+
+def columns(body, front, blocks, left, wide, gap, count, low, high, age, move, ui):
+    """Draw panels in columns that are about as long as each other. Returns the height of the longest."""
     # Every split of the blocks into columns, for the one whose longest column is shortest
     talls, best = [b[4] for b in blocks], None
     cuts = [()] if count == 1 else [(a,) for a in range(1, len(blocks))] if count == 2 else \
@@ -580,30 +593,26 @@ def _detail(under, over, body, front, role, room, ui):
         most = max(sum(talls[a:b]) + gap * (b - a - 1) for a, b in zip(marks, marks[1:]))
         if best is None or most < best[0] - 1:
             best = most, marks
-    now['most'] = max(best[0] + edge - (high - low), 0.0)
     order = 0
     for c, (a, b) in enumerate(zip(best[1], best[1][1:])):
-        x, y = left + c * (room_wide + gap), high + now['scroll']
+        x, y = left + c * (wide + gap), high + move
         for title, jp, icon, tone, block, fill in blocks[a:b]:
             order += 1
             k = _smooth((age - 0.05 * order) / 0.35)
             sx, y_low = x + (1 - k) * 24 * ui, y - block
-            if y_low < high + 8 * ui and y > y0:
+            if y_low < high + 8 * ui and y > low:
                 body.fade = front.fade = k
-                ring = _panel(sx, y_low, sx + room_wide, y, 12 * ui)
+                ring = _panel(sx, y_low, sx + wide, y, 12 * ui)
                 body.fan(ring, (1, 1, 1, 0.88), low=(*_mix(ICE, tone, 0.1), 0.8))
                 body.line(ring, (*_mix(_mix(ICE, CYAN, 0.4), tone, 0.35), 0.8), True)
                 at = y - 25 * ui
                 front.icon(icon, sx + 16 * ui, at - 1 * ui, 11 * ui, (*tone, 1))
                 stop = front.text(sx + 35 * ui, at, title, 11.5 * ui, (*INK, 1), True)
                 front.text(stop + 9 * ui, at + 0.5 * ui, jp, 8.5 * ui, (*tone, 0.9), apart=2 * ui)
-                fill(sx + 16 * ui, at - 10 * ui, sx + room_wide - 16 * ui)
+                fill(sx + 16 * ui, at - 10 * ui, sx + wide - 16 * ui)
             y = y_low - gap
     body.fade = front.fade = 1.0
-    box = left - 10 * ui, low, x1, high + 6 * ui
-    front.cut(box)
-    _bar(over, x1, low + 10 * ui, high, ui)
-    return pictures, box
+    return best[0]
 
 
 def _blocks(front, body, role, page, color, wide, ui):
@@ -681,8 +690,8 @@ def _blocks(front, body, role, page, color, wide, ui):
     return out
 
 
-def _chip(pen, x, y, wide, text, role, ui):
-    lit, color = _lit(('LINK', role)), CHAPTER[role][3]
+def _chip(pen, x, y, wide, text, role, ui, lit=None):
+    lit, color = _lit(('LINK', role)) if lit is None else lit, CHAPTER[role][3]
     pen.box(x, y, x + wide, y + 23 * ui, (*_mix(WHITE, color, 0.3 * lit), 1), 11 * ui, (*color, 0.45 + 0.55 * lit),
             (*_mix(ICE, color, 0.1 + 0.4 * lit), 1))
     pen.shape(guide_text.SYMBOLS[role], x + 10 * ui, y + 4 * ui, 15 * ui, (*_mix(INK, color, 0.4), 1))
@@ -807,21 +816,28 @@ def turn_to(role):
     _redraw()
 
 
-def show(context, role=None, area=None):
-    """Turn a node editor to the guide."""
-    if area is None:
-        found = places()
+def show(context, role=None, area=None, fresh=False):
+    """Open the guide at a part. A guide that is open already takes the page, so that the editor which asks stays as it is.
+
+    area: the node editor that asks, which is turned to the guide when there is none. fresh: turn it in any case.
+    """
+    from . import bench_view
+    asks = area or (context.area if context.area and context.area.type == 'NODE_EDITOR' else None)
+    bench = asks is not None and asks.spaces.active.tree_type == bench_view.EDITOR
+    if not fresh:
+        found = sorted(places(), key=lambda row: (row[1] != asks, row[0] != context.window))
         if found:
-            area = found[0][1]
-        elif context.area and context.area.type == 'NODE_EDITOR':
-            area = context.area
-        else:
-            area = next((a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type.startswith('Flow') and a.spaces.active.tree_type != 'FlowScopeTree'), None)
+            if found[0][1] != asks:
+                now.update({'from': 'BENCH' if bench else None, 'back': False})
+            turn_to(role)
+            return True
+    area = asks or next((a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in own()), None) \
+        or next((a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type == nodes.TREE), None)
     if area is None:
         return False
     if area.spaces.active.tree_type != EDITOR:
-        from . import bench_view
-        now['from'] = 'BENCH' if area.spaces.active.tree_type == bench_view.EDITOR else None
+        bench = area.spaces.active.tree_type == bench_view.EDITOR
+        now.update({'from': 'BENCH' if bench else None, 'back': bench})
         turn(area, EDITOR)
     turn_to(role)
     return True
@@ -830,14 +846,28 @@ def show(context, role=None, area=None):
 _bars = {}      # {area: whether its sidebar and toolbar were open in the network}
 
 
+def own():
+    """The sub tabs beside the network. An oscilloscope counts only where it was opened as a tab."""
+    from . import bench_view, modules_view
+    return {EDITOR, bench_view.EDITOR, modules_view.EDITOR}
+
+
+def tabbed(area):
+    """Whether an oscilloscope is a sub tab, and not an editor of its own beside the 3D view or in a window."""
+    if area.as_pointer() in _bars:
+        return True
+    # A file that was saved like that: it is the tab when the screen has no other editor with the tabs
+    areas = next((w.screen.areas for w in bpy.context.window_manager.windows if area in w.screen.areas[:]), ())
+    return len(areas) > 1 and not any(a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in own() | {nodes.TREE} for a in areas)
+
+
 def turn(area, editor):
-    """Change what a node editor shows. The guide and the breadboard need no sidebar and no toolbar."""
-    from . import bench_view
-    space, key, own = area.spaces.active, area.as_pointer(), {EDITOR, bench_view.EDITOR}
-    if space.tree_type not in own:
+    """Change what a node editor shows. The sub tabs need no sidebar and no toolbar."""
+    space, key, tabs = area.spaces.active, area.as_pointer(), own() | {SCOPE}
+    if space.tree_type not in tabs:
         _bars[key] = space.show_region_ui, space.show_region_toolbar
     space.tree_type = editor
-    want = (False, False) if editor in own else _bars.pop(key, (True, False))
+    want = (False, False) if editor in tabs else _bars.pop(key, (True, False))
     for name, value in zip(("show_region_ui", "show_region_toolbar"), want):
         if getattr(space, name) != value:       # setting the same again can open a bar that is about to close
             setattr(space, name, value)
@@ -865,7 +895,7 @@ class FLOW_OT_guide(bpy.types.Operator):
         return f"Read about this part in the Parts Guide: {names[props.role]}" if props.role in names else cls.bl_description
 
     def execute(self, context):
-        if not show(context, self.role or None):
+        if not show(context, self.role or None, fresh=not self.role and context.area is not None and context.area.type == 'NODE_EDITOR'):
             self.report({'WARNING'}, "Open a node editor first, for example in the Sim tab")
             return {'CANCELLED'}
         return {'FINISHED'}
@@ -950,7 +980,7 @@ class FLOW_OT_guide_watch(bpy.types.Operator):
                 self._click(context, *pick)
             return {'RUNNING_MODAL'}
         if kind in {'ESC', 'BACK_SPACE', 'BUTTON4MOUSE'} and event.value == 'PRESS' and now['page']:
-            if now['from'] == 'BENCH':
+            if now['back']:
                 self._click(context, 'RETURN', "")
             else:
                 turn_to(None)
@@ -972,7 +1002,8 @@ class FLOW_OT_guide_watch(bpy.types.Operator):
             add(context, what)
         elif action in {'RETURN', 'PUT'}:
             from . import bench_view
-            bench_view.show(context, self.area)
+            if action == 'RETURN' or not bench_view.places():      # a breadboard that is open already takes the part
+                bench_view.show(context, self.area)
             if action == 'PUT':
                 bench_view.take(guide_text.bench_kind(what))
 
@@ -987,21 +1018,52 @@ def add(context, role):
     now['added'] = role
 
 
+def tabs():
+    """(operator, icon, editor) of every sub tab, the most important ones first."""
+    from . import bench_view, modules_view
+    return (("flow_sim.network", 'NODETREE', nodes.TREE), ("flow_sim.bench", 'MESH_GRID', bench_view.EDITOR), ("flow_sim.guide", 'HELP', EDITOR),
+            ("flow_sim.scope_tab", 'FORCE_HARMONIC', SCOPE), ("flow_sim.modules", 'ASSET_MANAGER', modules_view.EDITOR))
+
+
+def split(width, kind):
+    """(the sub tabs that are buttons, those in the menu) for a header of that many units. The open one is always a button."""
+    rows = tabs()
+    fits = min(max(int((width - 430) / 118), 2), len(rows))
+    first = list(rows[:fits])
+    if not any(row[2] == kind for row in first):
+        first[-1] = next(row for row in rows if row[2] == kind)
+    return first, [row for row in rows if row not in first]
+
+
+class FLOW_MT_tabs(bpy.types.Menu):
+    bl_idname = "FLOW_MT_tabs"
+    bl_label = "More"
+    bl_description = "The other views of the Sim tab"
+
+    def draw(self, context):
+        for name, icon, _editor in split(context.area.width / context.preferences.system.ui_scale, context.space_data.tree_type)[1]:
+            self.layout.operator(name, icon=icon)
+
+
 def draw_tabs(self, context):
     """The sub tabs, at the left of the header."""
-    from . import bench_view
+    from . import bench_view, modules_view
     kind = context.space_data.tree_type
-    if kind not in {nodes.TREE, EDITOR, bench_view.EDITOR}:
+    if kind not in own() | {nodes.TREE} and not (kind == SCOPE and tabbed(context.area)):
         return
     self.layout.separator(factor=0.6)
     row = self.layout.row(align=False)
     row.scale_x = 1.12
-    row.operator("flow_sim.network", icon='NODETREE', depress=kind == nodes.TREE)
-    row.operator("flow_sim.bench", icon='MESH_GRID', depress=kind == bench_view.EDITOR)
-    row.operator("flow_sim.guide", icon='HELP', depress=kind == EDITOR)
+    first, more = split(context.area.width / context.preferences.system.ui_scale, kind)
+    for name, icon, editor in first:
+        row.operator(name, icon=icon, depress=kind == editor)
+    if more:
+        self.layout.menu("FLOW_MT_tabs")
     self.layout.separator(factor=1.2)
     if kind == bench_view.EDITOR:
         bench_view.draw_header(self.layout, context)
+    if kind == modules_view.EDITOR:
+        modules_view.draw_header(self.layout, context)
     if kind == EDITOR:
         window = context.window_manager
         self.layout.prop(window, "flow_guide_search", text="", icon='VIEWZOOM')
@@ -1011,7 +1073,7 @@ def draw_tabs(self, context):
         full.use_hide_panels = False
 
 
-CLASSES = (FlowGuideTree, FLOW_OT_guide, FLOW_OT_network, FLOW_OT_guide_watch)
+CLASSES = (FLOW_MT_tabs, FlowGuideTree, FLOW_OT_guide, FLOW_OT_network, FLOW_OT_guide_watch)
 _handle, _keys = None, []
 
 

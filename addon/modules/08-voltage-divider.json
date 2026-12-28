@@ -1,0 +1,149 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Voltage Divider",
+ "line": "Two resistors that halve a voltage",
+ "about": "The voltage between both resistors is Vin x R2 / (R1 + R2). With two equal ones it is half. Good for bringing a signal down to what an input takes.",
+ "notes": "The output gets lower as soon as something draws current from it. Point at the pin and look at its source resistance, which is 5k here.",
+ "ports": [
+  {
+   "name": "Output",
+   "end": "R2.1",
+   "about": "Read it with an input. It is not a power supply"
+  },
+  {
+   "name": "Input",
+   "end": "R1.1",
+   "about": "9 V here"
+  }
+ ],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 1.0
+  },
+  "breadboard": [
+   {
+    "name": "Breadboard",
+    "kind": "BOARD",
+    "at": [
+     0,
+     0
+    ]
+   },
+   {
+    "name": "9 V Battery",
+    "kind": "BLOCK9V",
+    "at": [
+     8,
+     21
+    ]
+   },
+   {
+    "name": "R1",
+    "kind": "RESISTOR",
+    "at": [
+     1,
+     12
+    ],
+    "to": [
+     5,
+     12
+    ],
+    "settings": {
+     "resistance": 10000.0
+    }
+   },
+   {
+    "name": "R2",
+    "kind": "RESISTOR",
+    "at": [
+     1,
+     5
+    ],
+    "to": [
+     5,
+     5
+    ],
+    "settings": {
+     "resistance": 10000.0
+    }
+   },
+   {
+    "kind": "WIRE",
+    "color": "RED",
+    "at": [
+     8,
+     21
+    ],
+    "to": [
+     8,
+     17
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "RED",
+    "at": [
+     1,
+     17
+    ],
+    "to": [
+     1,
+     14
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLUE",
+    "at": [
+     5,
+     10
+    ],
+    "to": [
+     1,
+     7
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     10,
+     21
+    ],
+    "to": [
+     10,
+     16
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     5,
+     7
+    ],
+    "to": [
+     5,
+     16
+    ]
+   }
+  ],
+  "connections": [
+   [
+    "9 V Battery.+",
+    "R1.1"
+   ],
+   [
+    "9 V Battery.-",
+    "R2.2"
+   ],
+   [
+    "R1.2",
+    "R2.1"
+   ]
+  ]
+ }
+}

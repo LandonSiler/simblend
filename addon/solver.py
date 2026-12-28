@@ -66,6 +66,52 @@ def _pinned(i, j, known):
     return known
 
 
+def islands(i, j, known):
+    """A number for every node, the same for nodes that are joined without going through one of known potential."""
+    inside = ~known[i] & ~known[j]
+    a, b, group = i[inside], j[inside], np.arange(len(known))
+    while True:
+        low = np.minimum(group[a], group[b])
+        new = group.copy()
+        np.minimum.at(new, a, low)
+        np.minimum.at(new, b, low)
+        new = new[new]
+        if (new == group).all():
+            break
+        group = new
+    return group
+
+
+_split = {}
+
+
+def _blocks(i, j, known):
+    """(block, place in it) of every free node, how many blocks there are and how large they are.
+
+    Circuits that meet only at nodes of known potential, such as ground, don't need each other. Each block holds one
+    or more of them, so that many small circuits cost little more than one. Known nodes get block -1.
+    """
+    key = (i.tobytes(), j.tobytes(), known.tobytes())
+    if key in _split:
+        return _split[key]
+    group = islands(i, j, known)
+    free = np.nonzero(~known)[0]
+    names, sizes = np.unique(group[free], return_counts=True)
+    size = int(sizes.max()) if len(sizes) else 0
+    block, place, room = np.full(len(known), -1), np.zeros(len(known), int), []
+    for k in np.argsort(-sizes, kind='stable'):
+        at = next((n for n, used in enumerate(room) if used + sizes[k] <= size), len(room))
+        if at == len(room):
+            room.append(0)
+        nodes = free[group[free] == names[k]]
+        block[nodes], place[nodes] = at, room[at] + np.arange(len(nodes))
+        room[at] += len(nodes)
+    if len(_split) > 100:
+        _split.clear()
+    _split[key] = block, place, len(room), size
+    return _split[key]
+
+
 class Network:
     def __init__(self, domain, density=998.0, viscosity=1e-3):
         self.domain = domain
@@ -174,8 +220,10 @@ class Network:
         return head, q
 
     def _phasors(self, rows):
-        n = len(self.fixed)
-        i, j, most, offset = self.i[rows], self.j[rows], self.most[rows], self.offset[rows]
+        # Only the nodes in use, with the return path as the first
+        nodes, places = np.unique(np.concatenate(([0], self.i[rows], self.j[rows])), return_inverse=True)
+        n, i, j = len(nodes), places[1:len(rows) + 1], places[len(rows) + 1:]
+        most, offset = self.most[rows], self.offset[rows]
         own = self.a[rows] + np.array([self.rows[k]['z'] for k in rows], complex)
         own = np.where(np.abs(own) < 1e-9, 1e-9, own)
         offset = np.where(most <= 0, 0.0, offset)   # a source that is off
@@ -200,7 +248,9 @@ class Network:
             # Reckon the resistance that would bring the flow to its limit.
             total = np.abs(offset[over]) / np.maximum(size[over], 1e-12)
             more[over] = np.maximum(more[over] + total * (size[over] / most[over] - 1), 0)
-        return volts, amps
+        out = np.zeros(len(self.fixed), complex)
+        out[nodes] = volts
+        return out, amps
 
     def _newton(self):
         n, m = len(self.fixed), len(self.rows)
@@ -211,12 +261,18 @@ class Network:
             return head, np.zeros(0)
         known = _pinned(self.i, self.j, known)
         free = np.nonzero(~known)[0]
-        # Only the free rows of the matrix are needed. Each branch adds to four of its places.
-        place = np.full(n, len(free))
-        place[free] = np.arange(len(free))
-        wide = len(free) + 1
-        a, b = place[self.i], place[self.j]
-        spots = np.concatenate((a * wide + a, b * wide + b, a * wide + b, b * wide + a))
+        # Only the free rows are needed. Each branch adds to four places of its block, or of the last row and column, which are left out.
+        block, place, count, size = _blocks(self.i, self.j, known)
+        wide = size + 1
+        a, b = np.where(known[self.i], size, place[self.i]), np.where(known[self.j], size, place[self.j])
+        at = np.maximum(block[self.i], block[self.j])
+        at = np.maximum(at, 0) * wide * wide
+        spots = np.concatenate((at + a * wide + a, at + b * wide + b, at + a * wide + b, at + b * wide + a))
+        rows, columns = block[free], place[free]
+        filled = np.zeros((count, size))
+        filled[rows, columns] = 1
+        spare_block, spare = np.nonzero(filled == 0)       # places of a block that no node uses
+        right = np.zeros((count, size, 1))
         fixed = np.where(known, head, 0.0)
         scale = 1e-3 if self.domain == 'FLUID' else 1.0
         q = self.q if self.q is not None and len(self.q) == m else np.full(m, scale)
@@ -238,12 +294,14 @@ class Network:
             rest = q - w * h
             across = w * self.gain
             mat = np.bincount(spots, np.concatenate((across * self.gain, w, -across, -across)),
-                              wide * wide).reshape(wide, wide)[:-1, :-1]
+                              max(count, 1) * wide * wide).reshape(-1, wide, wide)[:, :-1, :-1]
             # Branches to nodes of known potential go to the right side of the equations.
             rhs = np.bincount(self.i, across * fixed[self.j] - rest * self.gain, n) \
                 + np.bincount(self.j, across * fixed[self.i] + rest, n)
             if len(free):
-                head[free] = np.linalg.solve(mat, rhs[free])
+                mat[spare_block, spare, spare] = 1
+                right[rows, columns, 0] = rhs[free]
+                head[free] = np.linalg.solve(mat, right)[rows, columns, 0]
             target = rest + w * (self.gain * head[self.i] - head[self.j])
             change = np.abs(target - q).sum()
             total = np.abs(target).sum()

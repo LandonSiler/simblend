@@ -472,10 +472,11 @@ def show_beside():
     """
     if bpy.app.background or places():
         return
+    from . import guide
     context = bpy.context
     for window in context.window_manager.windows:
         areas = list(window.screen.areas)
-        sim = next((a for a in areas if a.type == 'NODE_EDITOR' and a.ui_type == 'FlowNodeTree'), None)
+        sim = next((a for a in areas if a.type == 'NODE_EDITOR' and a.ui_type in guide.own() | {'FlowNodeTree'}), None)
         if sim is None:
             continue
         area = max((a for a in areas if a.type == 'VIEW_3D'), key=lambda a: a.width * a.height, default=sim)
@@ -509,7 +510,13 @@ class FLOW_OT_scope(bpy.types.Operator):
             if props.detach else cls.bl_description
 
     def execute(self, context):
-        found = places()
+        from . import guide
+        found = []
+        for window, area in places():
+            if guide.tabbed(area):      # the sub tab goes back to the network, its area stays
+                guide.leave(area)
+            else:
+                found.append((window, area))
         if self.detach:
             for window, area in found:
                 if len(window.screen.areas) == 1:       # it has one already
@@ -529,9 +536,31 @@ class FLOW_OT_scope(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class FLOW_OT_scope_tab(bpy.types.Operator):
+    bl_idname = "flow_sim.scope_tab"
+    bl_label = "Oscilloscope"
+    bl_description = "The signals of your parts as curves. It can also stay open beside the 3D view or in a window of its own"
+
+    def execute(self, context):
+        from . import guide
+        area = context.area
+        if area is None or area.type != 'NODE_EDITOR':
+            self.report({'WARNING'}, "Open a node editor first, for example in the Sim tab")
+            return {'CANCELLED'}
+        if area.spaces.active.tree_type != EDITOR:
+            guide.turn(area, EDITOR)
+        return {'FINISHED'}
+
+
 def draw_header(self, context):
     """What the header of the oscilloscope offers."""
     if context.space_data.tree_type != EDITOR:
+        return
+    from . import guide
+    if guide.tabbed(context.area):
+        row = self.layout.row(align=True)
+        row.operator("flow_sim.scope", text="Beside the 3D View", icon='SPLIT_VERTICAL')
+        row.operator("flow_sim.scope", text="In a Window", icon='WINDOW').detach = True
         return
     row = self.layout.row(align=True)
     row.operator("flow_sim.scope", text="", icon='WINDOW').detach = True
@@ -662,7 +691,7 @@ class FLOW_PT_scope(bpy.types.Panel):
         col.operator("flow_sim.channel", text="Add Selected Part", icon='ADD')
 
 
-CLASSES = (FlowTrace, FlowScope, FLOW_OT_capture, FLOW_OT_channel, FLOW_OT_scope, FLOW_PT_scope,
+CLASSES = (FlowTrace, FlowScope, FLOW_OT_capture, FLOW_OT_channel, FLOW_OT_scope, FLOW_OT_scope_tab, FLOW_PT_scope,
            FlowScopeTree)
 
 

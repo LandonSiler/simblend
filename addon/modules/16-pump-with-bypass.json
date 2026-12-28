@@ -1,0 +1,299 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Pump with Bypass",
+ "line": "Part of the flow goes back, so the pump never runs against a closed valve",
+ "about": "When the main valve closes, water still has a way back to the tank. That protects the pump, and the bypass valve also sets the pressure of the main line.",
+ "notes": "Common in aquaponics, where one pump is larger than the beds need.",
+ "ports": [
+  {
+   "name": "Outlet",
+   "end": "",
+   "about": "Connect what needs the water here"
+  },
+  {
+   "name": "Bypass Valve",
+   "end": "",
+   "about": "Open it further for less pressure"
+  }
+ ],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 10.0
+  },
+  "parts": [
+   {
+    "name": "Tank",
+    "type": "TANK",
+    "settings": {
+     "fill": 80.0
+    },
+    "location": [
+     0.0,
+     0.0,
+     0.5
+    ],
+    "size": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   },
+   {
+    "name": "Pump",
+    "type": "PUMP",
+    "settings": {
+     "psi": 15.0,
+     "max_gpm": 12.0
+    },
+    "location": [
+     1.4,
+     0.0,
+     0.2
+    ],
+    "size": [
+     0.4,
+     0.4,
+     0.36
+    ]
+   },
+   {
+    "name": "Main Valve",
+    "type": "VALVE",
+    "location": [
+     2.6,
+     0.0,
+     0.2
+    ],
+    "size": [
+     0.4,
+     0.24,
+     0.4
+    ]
+   },
+   {
+    "name": "Bypass Valve",
+    "type": "VALVE",
+    "settings": {
+     "opened": 30.0
+    },
+    "location": [
+     1.4,
+     0.0,
+     1.5
+    ],
+    "size": [
+     0.4,
+     0.24,
+     0.4
+    ],
+    "rotation": [
+     0.0,
+     -0.0,
+     -180.0
+    ]
+   },
+   {
+    "name": "Outlet",
+    "type": "DRAIN",
+    "settings": {
+     "opening": 14.0
+    },
+    "location": [
+     3.8,
+     0.0,
+     0.2
+    ],
+    "size": [
+     0.36,
+     0.32,
+     0.32
+    ]
+   },
+   {
+    "name": "Suction",
+    "type": "PIPE",
+    "points": [
+     [
+      0.48,
+      -9.19665e-19,
+      0.2
+     ],
+     [
+      1.24,
+      -9.19665e-19,
+      0.2
+     ]
+    ],
+    "radius": 0.0592299
+   },
+   {
+    "name": "Pressure",
+    "type": "PIPE",
+    "points": [
+     [
+      1.56,
+      1.81806e-19,
+      0.2
+     ],
+     [
+      2.48,
+      1.81806e-19,
+      0.2
+     ]
+    ],
+    "radius": 0.0592299
+   },
+   {
+    "name": "Delivery",
+    "type": "PIPE",
+    "points": [
+     [
+      2.72,
+      8.81951e-19,
+      0.2
+     ],
+     [
+      3.7,
+      8.81951e-19,
+      0.2
+     ]
+    ],
+    "radius": 0.0592299
+   },
+   {
+    "name": "Bypass Up",
+    "type": "PIPE",
+    "points": [
+     [
+      1.98331,
+      -0.002066,
+      0.19678
+     ],
+     [
+      2.00566,
+      -0.0045312,
+      0.521692
+     ],
+     [
+      1.987,
+      3.16285e-05,
+      1.35432
+     ],
+     [
+      1.94819,
+      0.000848162,
+      1.42981
+     ],
+     [
+      1.87777,
+      0.00159323,
+      1.48516
+     ],
+     [
+      1.77829,
+      -0.00142852,
+      1.50277
+     ],
+     [
+      1.51773,
+      0.000883613,
+      1.49499
+     ]
+    ],
+    "radius": 0.0594452
+   },
+   {
+    "name": "Bypass Return",
+    "type": "PIPE",
+    "points": [
+     [
+      1.28347,
+      0.0173723,
+      1.49457
+     ],
+     [
+      1.03431,
+      -0.00235991,
+      1.50105
+     ],
+     [
+      0.510551,
+      0.000466791,
+      1.50085
+     ],
+     [
+      0.428689,
+      0.00305987,
+      1.48294
+     ],
+     [
+      0.357643,
+      0.00138402,
+      1.43348
+     ],
+     [
+      0.309011,
+      -0.000212528,
+      1.35424
+     ],
+     [
+      0.290997,
+      -0.000314749,
+      1.25322
+     ],
+     [
+      0.300932,
+      0.0110375,
+      0.894345
+     ]
+    ],
+    "radius": 0.0593994
+   }
+  ],
+  "connections": [
+   [
+    "Tank",
+    "Suction"
+   ],
+   [
+    "Tank",
+    "Bypass Return"
+   ],
+   [
+    "Suction",
+    "Pump.IN"
+   ],
+   [
+    "Pump.OUT",
+    "Pressure"
+   ],
+   [
+    "Pressure",
+    "Main Valve.IN"
+   ],
+   [
+    "Main Valve.OUT",
+    "Delivery"
+   ],
+   [
+    "Bypass Up",
+    "Bypass Valve.IN"
+   ],
+   [
+    "Bypass Valve.OUT",
+    "Bypass Return"
+   ],
+   [
+    "Outlet",
+    "Delivery"
+   ],
+   [
+    "Pressure",
+    "Bypass Up"
+   ]
+  ]
+ }
+}

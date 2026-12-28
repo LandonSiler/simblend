@@ -1,0 +1,122 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Fading Light, ESP32",
+ "line": "A small board on the breadboard itself",
+ "about": "An ESP32 ramps the duty cycle of an LED up and down. Its pins work at 3.3 V.",
+ "notes": "",
+ "ports": [],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 1.0
+  },
+  "breadboard": [
+   {
+    "name": "Breadboard",
+    "kind": "BOARD",
+    "at": [
+     0,
+     0
+    ]
+   },
+   {
+    "name": "ESP32 DevKit V1",
+    "kind": "CONTROLLER",
+    "at": [
+     2,
+     4
+    ],
+    "board": "ESP32",
+    "pins": {
+     "D4": {
+      "mode": "FADE",
+      "seconds": 2.0,
+      "duty": 100.0
+     }
+    }
+   },
+   {
+    "name": "LED",
+    "kind": "LED",
+    "at": [
+     34,
+     7
+    ],
+    "to": [
+     35,
+     7
+    ],
+    "settings": {
+     "led_color": "GREEN"
+    }
+   },
+   {
+    "name": "Resistor",
+    "kind": "RESISTOR",
+    "at": [
+     30,
+     6
+    ],
+    "to": [
+     34,
+     6
+    ],
+    "settings": {
+     "resistance": 100.0
+    }
+   },
+   {
+    "kind": "WIRE",
+    "color": "GREEN",
+    "at": [
+     7,
+     3
+    ],
+    "to": [
+     30,
+     3
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     35,
+     3
+    ],
+    "to": [
+     35,
+     0
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     4,
+     3
+    ],
+    "to": [
+     4,
+     0
+    ]
+   }
+  ],
+  "connections": [
+   [
+    "ESP32 DevKit V1.GND",
+    "LED.-"
+   ],
+   [
+    "ESP32 DevKit V1.D4",
+    "Resistor.1"
+   ],
+   [
+    "Resistor.2",
+    "LED.+"
+   ]
+  ]
+ }
+}

@@ -66,11 +66,11 @@ def _hub(pins):
     return source or min(pins, key=rank)
 
 
-def links_of(scene):
+def links_of(scene, only=None):
     """[((name, leg), (name, leg or side))] of the bench as it is. Sides of parts in the Network are words."""
     out = []
     for pins in wiring.Bench(scene).groups().values():
-        real = [p for p in pins if p[0].flow_bench.kind != 'TERMINAL']
+        real = [p for p in pins if p[0].flow_bench.kind != 'TERMINAL' and (only is None or p[0] in only)]
         if not real:
             continue
         hub, seen = _hub(real), set()
@@ -84,7 +84,7 @@ def links_of(scene):
             out.append(((hub[0].name, hub[1]), (obj.name, k)))
         for obj, _k in pins:
             target = leads.goes_to(obj)
-            if target:
+            if target and (only is None or target in only):
                 side = leads.end_of(target, obj.flow_bench.out_side)
                 out.append(((hub[0].name, hub[1]), (target.name, 'IN' if side == 'AUTO' else side)))
     return sorted(set(out), key=str)

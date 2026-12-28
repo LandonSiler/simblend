@@ -1,0 +1,342 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Pump and High Tank",
+ "line": "A pump fills a tank that drains by gravity",
+ "about": "The pump lifts water into a high tank. From there it flows back by its own weight, as fast as the valve lets it.",
+ "notes": "",
+ "ports": [
+  {
+   "name": "Valve",
+   "end": "",
+   "about": "Sets how fast the high tank drains"
+  }
+ ],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 60.0
+  },
+  "parts": [
+   {
+    "name": "Low Tank",
+    "type": "TANK",
+    "settings": {
+     "fill": 85.0
+    },
+    "location": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "size": [
+     2.0,
+     2.0,
+     2.0
+    ],
+    "model": "CRATE"
+   },
+   {
+    "name": "Suction Pipe",
+    "type": "PIPE",
+    "points": [
+     [
+      0.97,
+      1.41296e-18,
+      0.3
+     ],
+     [
+      2.07,
+      1.41296e-18,
+      0.3
+     ]
+    ],
+    "radius": 0.0592299
+   },
+   {
+    "name": "Pump",
+    "type": "PUMP",
+    "settings": {
+     "psi": 25.0,
+     "max_gpm": 500.0,
+     "powered": true,
+     "volts": 48.0
+    },
+    "location": [
+     2.3,
+     0.0,
+     0.3
+    ],
+    "size": [
+     0.5,
+     0.42,
+     0.45
+    ]
+   },
+   {
+    "name": "Pump Battery",
+    "type": "BATTERY",
+    "settings": {
+     "volts": 48.0,
+     "fill": 90.0
+    },
+    "location": [
+     2.3,
+     -1.9,
+     0.3
+    ],
+    "size": [
+     0.5,
+     0.4,
+     0.4
+    ]
+   },
+   {
+    "name": "Pump Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 8.0
+    },
+    "points": [
+     [
+      2.3,
+      -1.72,
+      0.3
+     ],
+     [
+      2.3,
+      -0.23,
+      0.3
+     ]
+    ],
+    "radius": 0.0394866
+   },
+   {
+    "name": "Riser Pipe",
+    "type": "PIPE",
+    "points": [
+     [
+      2.5286,
+      -0.0490096,
+      0.308822
+     ],
+     [
+      2.84497,
+      -0.00752213,
+      0.296275
+     ],
+     [
+      3.54044,
+      0.0121712,
+      0.312215
+     ],
+     [
+      3.6658,
+      0.00598492,
+      0.335637
+     ],
+     [
+      3.76506,
+      -0.00191496,
+      0.416759
+     ],
+     [
+      3.8081,
+      -0.00312401,
+      0.558805
+     ],
+     [
+      3.79168,
+      0.00602124,
+      0.881885
+     ],
+     [
+      3.8133,
+      -0.00303092,
+      1.15482
+     ],
+     [
+      3.79227,
+      -0.00558939,
+      2.23593
+     ],
+     [
+      3.81746,
+      -0.000103434,
+      3.72659
+     ],
+     [
+      3.8011,
+      -0.00708404,
+      4.13713
+     ],
+     [
+      3.81914,
+      0.00550301,
+      4.40896
+     ],
+     [
+      3.86891,
+      0.00383752,
+      4.52564
+     ],
+     [
+      3.98367,
+      -0.000283016,
+      4.58994
+     ],
+     [
+      4.59552,
+      -0.00765761,
+      4.61179
+     ],
+     [
+      5.23036,
+      -0.00300743,
+      4.59817
+     ]
+    ],
+    "radius": 0.059546
+   },
+   {
+    "name": "High Tank",
+    "type": "TANK",
+    "settings": {
+     "fill": 10.0
+    },
+    "location": [
+     6.0,
+     0.0,
+     4.0
+    ],
+    "size": [
+     1.6,
+     1.6,
+     1.6
+    ],
+    "model": "CRATE"
+   },
+   {
+    "name": "Down Pipe",
+    "type": "PIPE",
+    "points": [
+     [
+      6.0,
+      -1.69458e-16,
+      1.77
+     ],
+     [
+      6.0,
+      1.71695e-16,
+      3.23
+     ]
+    ],
+    "radius": 0.0493583
+   },
+   {
+    "name": "Valve",
+    "type": "VALVE",
+    "settings": {
+     "opened": 60.0
+    },
+    "location": [
+     6.0,
+     0.0,
+     1.6
+    ],
+    "size": [
+     0.4,
+     0.24,
+     0.4
+    ],
+    "rotation": [
+     -0.0,
+     90.0,
+     0.0
+    ]
+   },
+   {
+    "name": "Outlet Pipe",
+    "type": "PIPE",
+    "points": [
+     [
+      6.0,
+      9.6501e-17,
+      1.43
+     ],
+     [
+      6.0,
+      -9.44574e-17,
+      0.57
+     ]
+    ],
+    "radius": 0.0493583
+   },
+   {
+    "name": "Drain",
+    "type": "DRAIN",
+    "settings": {
+     "opening": 60.0
+    },
+    "location": [
+     6.0,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.3,
+     0.28,
+     0.28
+    ],
+    "rotation": [
+     -0.0,
+     90.0,
+     0.0
+    ]
+   }
+  ],
+  "connections": [
+   [
+    "Pump.POWER",
+    "Pump Cable"
+   ],
+   [
+    "Pump Battery",
+    "Pump Cable"
+   ],
+   [
+    "Low Tank",
+    "Suction Pipe"
+   ],
+   [
+    "Suction Pipe",
+    "Pump.IN"
+   ],
+   [
+    "Pump.OUT",
+    "Riser Pipe"
+   ],
+   [
+    "Riser Pipe",
+    "High Tank"
+   ],
+   [
+    "High Tank",
+    "Down Pipe"
+   ],
+   [
+    "Valve.OUT",
+    "Down Pipe"
+   ],
+   [
+    "Outlet Pipe",
+    "Valve.IN"
+   ],
+   [
+    "Outlet Pipe",
+    "Drain"
+   ]
+  ]
+ }
+}

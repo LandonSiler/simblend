@@ -445,7 +445,7 @@ def draw():
     now, net = shown(context), context.scene.flow_net
     held, still = context.scene.name in _held, resting(context)
     # The bar on top
-    y, x = y1 - 26 * ui, x0 + 12 * ui
+    y, x = y1 - 30 * ui, x0 + 20 * ui
     rail = 196 * ui if x1 - x0 > 430 * ui else 0
     if rail:
         front.text(x, y + 5 * ui, "OSCILLOSCOPE", 12.5 * ui, (*INK, 1), True, apart=1.5 * ui)

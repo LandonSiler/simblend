@@ -1,4 +1,4 @@
-# Flow Network 0.18.0
+# Flow Network 0.19.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -17,7 +17,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.18.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.19.0.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -28,6 +28,8 @@ You can turn that off in the add-on's preferences. In other files, press Open Si
   the electricity are drawn.
 - **Bottom:** the node editor. Each node is one part and belongs to one mesh, and each wire is a
   connection. Its sidebar is open on **Sim**, with all settings of the network and the selected part.
+- The tabs at the top left of the node editor are **Network**, **Breadboard**, **Parts Guide**, **Oscilloscope** and **Modules**. In a narrow editor
+  those that don't fit are under **More**. You can split the editor to see two of them at once.
 - The same two sidebar pages, Sim and Look, are in the 3D view of every other tab too.
 
 Selecting a node selects its mesh, and the other way around. Each node shows its values at the current
@@ -261,6 +263,28 @@ Sim page, turns this off. After a delete, look at the circuit check: a lamp that
   it, use an inductor or a resistor with a capacitor on the cable behind it, or connect a motor or lamp directly. It
   has a diode inside that keeps the current of an inductor going.
 
+### Modules
+
+A module is a finished circuit or pipe network that you can add again, in any project. Press **Modules** at the top of the node editor.
+
+- **Add one:** drag its card into the 3D view, or open its page and press **Add to Scene**. Its parts are normal parts afterwards, so change what you
+  like. Ctrl+Z takes it away. Several modules can stand in one scene.
+- **Read about it:** click a card. The page tells what the module does, where to connect it, what it contains, and the voltages, sizes and flows at a glance.
+  A click on a part opens its page in the Parts Guide.
+- **Save your own:** press **Save Everything as a Module**, or select some parts and press **Save Selected**. Breadboards, jumper wires, cables and pipes
+  between the selected parts come along. Give it a name, and if you like a line, a description, more information and your own name. Save as Module is also in
+  the right click menu of the 3D view and the Network. **Edit** and **Delete** are on the page of the module.
+- **Share it:** **Export** writes one file, and **Import a File** takes one in. A module can hold a program for a board, and that runs only after
+  you have looked at it and allowed it.
+- **Search** finds modules by any word about them, and by the parts in them.
+
+Your modules are kept outside of your .blend files, in Blender's user folder. The add-on's preferences can point to another folder, for example one that is
+synced or shared. Changes over time, such as keyframes, are not saved with a module.
+
+19 modules are ready-made: blinking light, button and light, LED dimmer, night light, motor driver with a MOSFET, fading light on an ESP32, tank keeper, voltage
+divider, RC low-pass filter, temperature alarm, solar charging station, battery backup, step down from 120 V to 50 V, motion light, pump and high tank, pump with
+bypass, manifold with three outlets, grow bed loop and neutralizer.
+
 ### Parts Guide
 
 Press **Parts Guide** at the top of the node editor, next to Network. It is a directory of all parts: what each one does, what
@@ -277,6 +301,8 @@ drawings and its 3D model, which grows and turns under the mouse.
   add-on uses another number. The sources are under [Where the specs come from](#where-the-specs-come-from).
 - The pause button stops the models from turning. **Fill Window** gives the guide the whole window.
 - The question mark on a node opens the page of that part.
+- A right click on a part in the Breadboard opens its page too. If a Parts Guide is open already, in another editor or window, the page opens there and the
+  Breadboard stays as it is.
 
 ### Circuit check
 
@@ -413,9 +439,9 @@ animated, parented or held by a constraint stay where they are, and the cable re
 
 ### Oscilloscope
 
-Press **Oscilloscope** at the top right of the node editor. It opens beside the 3D view, so the nodes keep their
-room. The window button in its header moves it to a window of its own, for example on a second screen. It is
-an editor like any other, so you can also pick it from the editor menu of any area.
+Press **Oscilloscope** at the top of the node editor. To keep it open next to your parts, press **Beside the 3D View** at the right of its
+header, or **In a Window** for a window of its own, for example on a second screen. It is an editor like any other, so you can also pick
+it from the editor menu of any area.
 
 It shows the selected part. To keep several signals on screen, select a part and press **+ Selected**.
 

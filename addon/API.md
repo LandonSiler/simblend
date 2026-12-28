@@ -39,13 +39,16 @@ The Sim page of the sidebar has **Save as JSON** and **Load JSON**, for the same
 | `describe(only=None)` | All parts, boards, settings and limits. `'index'` gives one line for each. Or `'network'`, `'breadboard'`, `'boards'`, `'settings'`, `'pin_rules'`, `'programs'`, or the name of a part such as `'LED'` |
 | `validate(spec, clear=False)` | List of what is wrong with a description, with the place of each problem. Changes nothing |
 | `build(spec, clear=False)` | Builds it, and returns `{name: object}`. With `clear` it takes the place of everything there |
-| `read(layout=True)` | The scene as a description that `build` takes. Without layout it leaves out places and jumper wires |
+| `read(layout=True, meshes=False, only=None)` | The scene as a description that `build` takes. Without layout it leaves out places and jumper wires. With `meshes`, parts with a shape of their own carry it. `only` takes a list of objects |
 | `change(name, settings=…, pins=…, program=…, usb=…)` | Changes one part |
 | `remove(names)` | Deletes parts, and jumper wires that then lead nowhere |
 | `connect(a, b)`, `disconnect(a, b)` | Join or part two ends |
 | `simulate(seconds=10, series=(), points=50)` | Runs the scene in memory, apart from the timeline |
 | `examine(seconds=None, fixes=True)` | The circuit check. Its fixes were tried on a copy first |
 | `repair(number)` | Carries out a fix that `examine` offered |
+| `modules(find="")` | Saved and ready-made modules, or those with these words in them, as `key`, `name`, `line`, `about`, `notes`, `ports`, `own`, `kinds` and `contains` |
+| `add_module(name, at=None)` | Adds one, by its name or key. `at` is the place of its middle, or None for a free one. Returns `{name: object}` |
+| `save_module(name, line="", about="", notes="", author="", names=None)` | Keeps the named parts, or all, as a module. Returns its key |
 
 All of them take a `scene`, and those that change something take `undo=False` to leave out the undo step.
 
@@ -96,6 +99,30 @@ This one keeps a tank full: the board reads the level sensor and switches the pu
 - **`settings`** at the top belong to the whole network.
 
 `describe` tells the names, limits and defaults of everything. It is made from the add-on itself, so it is always up to date.
+
+### A shape of its own
+
+A network part can carry its mesh in place of `size` and `model`. `location` is then where the mesh has its origin. A mesh can have up to 20,000 faces.
+
+```json
+{"type": "TANK", "name": "Wedge", "location": [0, 0, 0], "mesh": {
+  "points": [[0,0,0], [1,0,0], [0,1,0], [0,0,1]],
+  "faces": [[0,2,1], [0,1,3], [1,2,3], [2,0,3]],
+  "colors": [[0.2, 0.5, 0.8]], "paint": [0, 0, 0, 0]}}
+```
+
+`colors` are red, green and blue from 0 to 1, and `paint` tells which of them each face has. Both can be left out.
+
+### Module files
+
+A module is a JSON file with such a description under `circuit`:
+
+```json
+{"format": "flow_module", "version": 1, "name": "My Lamp", "line": "One line about it", "about": "...", "notes": "...", "author": "...",
+ "ports": [{"name": "Input", "end": "R1.1", "about": "3 to 5 V"}], "circuit": {"breadboard": [...], "connections": [...]}}
+```
+
+Import takes this, and a plain description too.
 
 ## What simulate returns
 

@@ -1,0 +1,249 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Motor Driver with a MOSFET",
+ "line": "A small signal switches a motor with its own supply",
+ "about": "A pin of a board can give about 20 mA, far too little for a motor. The MOSFET lets the pin switch the current of a battery. The diode across the motor catches the voltage spike when it turns off, and the 10k resistor keeps the MOSFET off while the board starts.",
+ "notes": "Swap the motor for a lamp, a fan or a solenoid valve within the rating of the MOSFET.",
+ "ports": [
+  {
+   "name": "Signal",
+   "end": "Gate of the MOSFET",
+   "about": "PWM or on and off from any pin"
+  },
+  {
+   "name": "Motor supply",
+   "end": "The battery",
+   "about": "Its ground has to be joined with the ground of the board"
+  }
+ ],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 1.0
+  },
+  "breadboard": [
+   {
+    "name": "Breadboard",
+    "kind": "BOARD",
+    "at": [
+     0,
+     0
+    ]
+   },
+   {
+    "name": "Arduino Uno R3",
+    "kind": "CONTROLLER",
+    "at": [
+     -31,
+     -2
+    ],
+    "board": "UNO",
+    "pins": {
+     "9": {
+      "mode": "PWM",
+      "duty": 60.0
+     }
+    }
+   },
+   {
+    "name": "4 AA Batteries",
+    "kind": "FOURAA",
+    "at": [
+     84,
+     -2
+    ]
+   },
+   {
+    "name": "Diode",
+    "kind": "DIODE",
+    "at": [
+     9,
+     5
+    ],
+    "to": [
+     15,
+     5
+    ]
+   },
+   {
+    "name": "MOSFET",
+    "kind": "MOSFET",
+    "at": [
+     8,
+     7
+    ]
+   },
+   {
+    "name": "Resistor",
+    "kind": "RESISTOR",
+    "at": [
+     8,
+     4
+    ],
+    "to": [
+     13,
+     4
+    ],
+    "settings": {
+     "resistance": 10000.0
+    }
+   },
+   {
+    "name": "Small Motor",
+    "kind": "MOTOR",
+    "at": [
+     67,
+     5
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     -14,
+     -1
+    ],
+    "to": [
+     1,
+     0
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "RED",
+    "at": [
+     84,
+     -2
+    ],
+    "to": [
+     59,
+     1
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     86,
+     -2
+    ],
+    "to": [
+     59,
+     0
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "GREEN",
+    "at": [
+     -15,
+     18
+    ],
+    "to": [
+     8,
+     5
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     13,
+     3
+    ],
+    "to": [
+     13,
+     0
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     10,
+     3
+    ],
+    "to": [
+     10,
+     0
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "RED",
+    "at": [
+     15,
+     3
+    ],
+    "to": [
+     15,
+     1
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLUE",
+    "at": [
+     9,
+     6
+    ],
+    "to": [
+     70,
+     5
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "RED",
+    "at": [
+     56,
+     1
+    ],
+    "to": [
+     67,
+     5
+    ]
+   }
+  ],
+  "connections": [
+   [
+    "4 AA Batteries.+",
+    "Diode.Cathode"
+   ],
+   [
+    "4 AA Batteries.+",
+    "Small Motor.+"
+   ],
+   [
+    "Arduino Uno R3.GND",
+    "4 AA Batteries.-"
+   ],
+   [
+    "Arduino Uno R3.GND",
+    "MOSFET.S"
+   ],
+   [
+    "Arduino Uno R3.GND",
+    "Resistor.2"
+   ],
+   [
+    "Arduino Uno R3.9",
+    "MOSFET.G"
+   ],
+   [
+    "Arduino Uno R3.9",
+    "Resistor.1"
+   ],
+   [
+    "Diode.Anode",
+    "MOSFET.D"
+   ],
+   [
+    "Diode.Anode",
+    "Small Motor.-"
+   ]
+  ]
+ }
+}

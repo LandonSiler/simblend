@@ -22,6 +22,7 @@ VERSION = 1                 # goes up only when something that worked before sto
 FORMAT = "flow_network"
 NET = ("time_scale", "frame_start", "frames", "live", "live_accuracy", "liquid", "density", "viscosity", "touch_distance",
        "contact_ohms", "connect")
+MOST_FACES = 20000          # of a mesh in a description. A finer one comes back as the simple model of its kind
 MOST_STEPS = 20000          # of one simulate(), so that a typing mistake does not run for an hour
 HIDDEN = {"axis", "watch"}
 SIDES = {'IN', 'OUT', 'COIL', 'BASE', 'GATE', 'POWER', 'AUTO'}
@@ -280,14 +281,14 @@ class _Plan:
         role = str(row.get('type', '')).upper()
         if role not in roles:
             return self.say(f"{where}.type", _unlike(row.get('type'), roles, "Choose one of"))
-        self._unknown(where, row, {'name', 'type', 'about', 'settings', 'location', 'rotation', 'size', 'model', 'points', 'radius', 'contents'})
+        self._unknown(where, row, {'name', 'type', 'about', 'settings', 'location', 'rotation', 'size', 'model', 'points', 'radius', 'contents', 'mesh'})
         name = self._name(where, row, NAMES[role])
         item = {'name': name, 'role': role, 'settings': self._settings(where, row, role)}
         for key, count, least in (('location', 3, None), ('rotation', 3, None)):
             if row.get(key) is not None:
                 item[key] = self._numbers(f"{where}.{key}", row[key], count, least)
         if role in model.TUBES:
-            for key in ('location', 'rotation', 'size', 'model'):
+            for key in ('location', 'rotation', 'size', 'model', 'mesh'):
                 if key in row:
                     self.say(f"{where}.{key}", "a tube has points and a radius instead, or just two connections")
             if row.get('points') is not None:
@@ -310,6 +311,11 @@ class _Plan:
                 item['model'] = str(row['model']).upper()
                 if item['model'] not in looks:
                     self.say(f"{where}.model", _unlike(row['model'], looks, "Choose one of"))
+            if row.get('mesh') is not None:
+                item['mesh'] = self._mesh(f"{where}.mesh", row['mesh'])
+                for key in ('size', 'model'):
+                    if key in row:
+                        self.say(f"{where}.{key}", "a part with a mesh of its own has that already")
         if row.get('contents') is not None:
             if role not in {'TANK', 'SUPPLY'}:
                 self.say(f"{where}.contents", "only tanks and supplies have that")
@@ -320,6 +326,24 @@ class _Plan:
         self.parts.append(item)
         if name:
             self.known[name] = 'network', role
+
+    def _mesh(self, where, row):
+        """A mesh as {"points": [[x, y, z]], "faces": [[k, k, k]], "colors": [[r, g, b]], "paint": [color of each face]}."""
+        row = self._dict(where, row)
+        self._unknown(where, row, {'points', 'faces', 'colors', 'paint'})
+        points, faces = self._list(f"{where}.points", row.get('points')), self._list(f"{where}.faces", row.get('faces'))
+        colors, paint = self._list(f"{where}.colors", row.get('colors')), self._list(f"{where}.paint", row.get('paint'))
+        whole = lambda v, most: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < most
+        if not faces or len(faces) > MOST_FACES or len(points) > 4 * MOST_FACES:
+            return self.say(where, f"needs points and 1 to {MOST_FACES} faces")
+        for name, rows in (("points", points), ("colors", colors)):
+            if not all(isinstance(p, (list, tuple)) and len(p) == 3 and all(_number(v) and abs(v) < 1e6 for v in p) for p in rows):
+                return self.say(f"{where}.{name}", "each has to be a list of 3 numbers")
+        if not all(isinstance(f, (list, tuple)) and len(f) > 2 and len(set(map(str, f))) == len(f) and all(whole(v, len(points)) for v in f) for f in faces):
+            return self.say(f"{where}.faces", "each has to list 3 or more points, by their numbers from 0")
+        if paint and (len(paint) != len(faces) or not all(whole(v, len(colors)) for v in paint)):
+            return self.say(f"{where}.paint", "has to give the number of a color for each face")
+        return {'points': points, 'faces': faces, 'colors': colors, 'paint': paint}
 
     def _plug(self, where, row):
         if not isinstance(row, dict):
@@ -639,13 +663,51 @@ def _solids(context, scene, plan, made):
         if spot is None:
             spot = Vector(spots[item['name']]) + Vector((0, 0, size[2] / 2))
         turn = [math.radians(v) for v in item.get('rotation') or (0, 0, 0)]
-        obj = examples.model(context, item['name'], look, Vector(spot) - home, size, turn)
+        obj = _own(context, item, spot, turn) if item.get('mesh') else examples.model(context, item['name'], look, Vector(spot) - home, size, turn)
         _own_name(obj, item['name'])
         _settle(obj, item['settings'])
         for name, grams in item.get('contents', {}).items():
             row = obj.flow_part.contents.add()
             row.name, row.grams = name, grams
         made[item['name']] = obj
+
+
+def _own(context, item, spot, turn):
+    """A part with a mesh that came along. Its location is the origin of the mesh."""
+    row, mesh = item['mesh'], bpy.data.meshes.new(item['name'])
+    mesh.from_pydata(row['points'], [], row['faces'])
+    for color in row['colors'] if row['paint'] else ():
+        mesh.materials.append(_material(color))
+    if row['paint']:
+        mesh.polygons.foreach_set('material_index', row['paint'])
+    mesh.validate()
+    mesh.update()
+    obj = examples.add(context, item['name'], mesh, item['role'], {})
+    obj.location, obj.rotation_euler = spot, turn
+    return obj
+
+
+def _material(color):
+    title = "Flow Color " + "".join(f"{round(255 * min(max(v, 0), 1)):02x}" for v in color)
+    found = bpy.data.materials.get(title)
+    if found is None:
+        found = bpy.data.materials.new(title)
+        found.diffuse_color = (*(min(max(float(v), 0), 1) for v in color), 1)
+        if bpy.app.version < (5, 0, 0):
+            found.use_nodes = True
+        shader = next((n for n in found.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None) if found.node_tree else None
+        if shader:
+            shader.inputs['Base Color'].default_value = found.diffuse_color
+    return found
+
+
+def color_of(found):
+    """The plain color of a material."""
+    if found is None:
+        return 0.8, 0.8, 0.8
+    shader = next((n for n in found.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None) if found.node_tree else None
+    socket = shader.inputs['Base Color'] if shader else None
+    return tuple(socket.default_value[:3] if socket and not socket.is_linked else found.diffuse_color[:3])
 
 
 def _own_name(obj, name):
@@ -916,11 +978,15 @@ def disconnect(a, b, scene=None, undo=True):
 
 # ---- writing a description
 
-def read(scene=None, layout=True):
-    """The scene as a description that build() takes. Without layout it leaves out places and jumper wires, for less to read."""
+def read(scene=None, layout=True, meshes=False, only=None):
+    """The scene as a description that build() takes. Without layout it leaves out places and jumper wires, for less to read.
+
+    meshes: parts with a mesh of their own bring it along, or else they come back as simple models. only: the objects to read."""
     scene = scene or bpy.context.scene
     net, parts, plugs, links = scene.flow_net, [], [], []
     for obj in model.network_parts(scene):
+        if only is not None and obj not in only:
+            continue
         role = obj.flow_part.role
         row = {'name': obj.name, 'type': role}
         settings = _changed(obj.flow_part, _fields(role), {})
@@ -929,9 +995,9 @@ def read(scene=None, layout=True):
         if obj.flow_part.contents:
             row['contents'] = {c.name: _round(c.grams) for c in obj.flow_part.contents}
         if layout:
-            _shape(obj, row)
+            _shape(obj, row, meshes)
         parts.append(row)
-    names = {o.name for o in model.network_parts(scene)}
+    names = {r['name'] for r in parts}
     try:
         joints = _joints(scene)
     except ValueError:      # nothing connects yet
@@ -940,6 +1006,8 @@ def read(scene=None, layout=True):
     order = {'BOARD': 0, 'CONTROLLER': 1, 'WIRE': 3}
     for obj in sorted(bench.items(scene), key=lambda o: (order.get(o.flow_bench.kind, 2), o.name)):
         b = obj.flow_bench
+        if only is not None and obj not in only:
+            continue
         if b.kind == 'TERMINAL' or b.kind in {'WIRE', 'BOARD'} and not layout:
             continue
         row = {'name': obj.name, 'kind': b.kind}
@@ -970,7 +1038,10 @@ def read(scene=None, layout=True):
                 row['watch'] = obj.flow_part.watch.name
         plugs.append(row)
     from . import bench_nodes
-    for (a, k), (b, m) in bench_nodes.links_of(scene):
+    kept = None if only is None else {o.name for o in only}
+    if kept is not None:
+        links = [pair for pair in links if all(end in kept or end.rpartition('.')[0] in kept for end in pair)]
+    for (a, k), (b, m) in bench_nodes.links_of(scene, only):
         one = scene.objects[a]
         two = scene.objects[b]
         end = f"{b}.{m if m != 'AUTO' else ''}".rstrip('.') if isinstance(m, str) else f"{b}.{_leg(two, m)}"
@@ -1004,7 +1075,28 @@ def _pin_rule(row):
     return {'mode': row.mode, **{k: _round(getattr(row, k)) for k in keys}, **({'flipped': True} if row.flipped else {})}
 
 
-def _shape(obj, row):
+def _own_mesh(obj):
+    """The mesh of a part that is not one of the simple models, or None."""
+    look = obj.data.get('flow_model')
+    if look in models.MODELS and not obj.modifiers and obj.data.get('flow_points', len(obj.data.vertices)) == len(obj.data.vertices):
+        return None
+    solid = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mesh = solid.to_mesh()
+    try:
+        if not 0 < len(mesh.polygons) <= MOST_FACES:
+            return None
+        size = np.array(obj.matrix_world.to_scale())
+        spots = np.empty(len(mesh.vertices) * 3)
+        mesh.vertices.foreach_get('co', spots)
+        slots = [color_of(m) for m in mesh.materials] or [(0.8, 0.8, 0.8)]
+        paint = [min(p.material_index, len(slots) - 1) for p in mesh.polygons]
+        return {'points': [[_round(float(v)) for v in p] for p in spots.reshape(-1, 3) * size], 'faces': [list(p.vertices) for p in mesh.polygons],
+                'colors': [[_round(float(v)) for v in c] for c in slots], 'paint': paint}
+    finally:
+        solid.to_mesh_clear()
+
+
+def _shape(obj, row, meshes=False):
     """Where a part is, and how large. The mesh of another shape comes back as the simple model of its kind."""
     from . import geometry
     role = obj.flow_part.role
@@ -1017,16 +1109,20 @@ def _shape(obj, row):
         row['points'] = [[_round(float(v)) for v in p] for p in _simpler(np.array(path), across / 8)]
         row['radius'] = _round(float(across) / 2)
         return
+    own = _own_mesh(obj) if meshes else None
     port = obj.data.get('flow_port')
     low, high = (np.array([f(c[k] for c in obj.bound_box) for k in range(3)]) for f in (min, max))
     centre = obj.matrix_world @ Vector(port if port else (low + high) / 2)
-    row['location'] = [_round(round(v, 5)) for v in centre]
-    row['size'] = [_round(float(v)) for v in (high - low) * np.array(obj.matrix_world.to_scale())]
+    row['location'] = [_round(round(v, 5)) for v in (obj.matrix_world.translation if own else centre)]
+    if own:
+        row['mesh'] = own
+    else:
+        row['size'] = [_round(float(v)) for v in (high - low) * np.array(obj.matrix_world.to_scale())]
     turn = [math.degrees(v) for v in obj.matrix_world.to_euler()]
     if any(abs(v) > 0.01 for v in turn):
         row['rotation'] = [_round(round(v, 3)) for v in turn]
     look = obj.data.get('flow_model')
-    if look in models.MODELS and look != models.usual(role):
+    if not own and look in models.MODELS and look != models.usual(role):
         row['model'] = look
 
 
@@ -1202,6 +1298,42 @@ def repair(number, undo=True):
         raise SpecError([f"The network has changed since then: {err}"]) from err
     _fixes.clear()
     _done(idea.label, undo)
+
+
+# ---- modules
+
+def modules(find=""):
+    """All saved and ready-made modules, or those with these words in them. add_module takes their key or name."""
+    from . import modules as library
+    words = find.lower().split()
+    return [{'key': key, 'name': m['name'], 'line': m['line'], 'about': m['about'], 'notes': m['notes'], 'ports': [list(p) for p in m['ports']],
+             'own': key.startswith("OWN:"), 'kinds': sorted(library.kinds(m)), 'contains': {label: count for label, count, _page in library.contents(m)}}
+            for key, m in library.listed() if all(w in library.text_of(m) for w in words)]
+
+
+def add_module(name, scene=None, at=None, undo=True):
+    """Add a module as normal parts. name: its key or name. at: where on the ground, or None for a free place. Returns {name: object}."""
+    from . import modules as library
+    rows = library.listed()
+    key = next((k for k, m in rows if name in (k, m['name'])), None)
+    if key is None:
+        raise SpecError(["modules: " + _unlike(name, [m['name'] for _k, m in rows])])
+    try:
+        made = library.place(library.get(key)['circuit'], scene or bpy.context.scene, at, undo)
+        return {obj.name: obj for obj in made.values()}
+    except library.ModuleError as err:
+        raise SpecError([str(err)]) from err
+
+
+def save_module(name, line="", about="", notes="", author="", names=None, scene=None):
+    """Keep parts of the scene as a module of the user. names: which parts, or None for all. Returns its key."""
+    from . import modules as library
+    scene = scene or bpy.context.scene
+    objs = None if names is None else [_find(scene, n) for n in names]
+    try:
+        return library.save({'name': name, 'line': line, 'about': about, 'notes': notes, 'author': author}, scene, objs)
+    except library.ModuleError as err:
+        raise SpecError([str(err)]) from err
 
 
 def start():

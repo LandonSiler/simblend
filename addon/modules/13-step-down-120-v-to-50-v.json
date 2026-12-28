@@ -1,0 +1,217 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Step Down, 120 V to 50 V",
+ "line": "PWM with a filter lowers a DC voltage",
+ "about": "A switch turns the supply on and off thousands of times a second, and the resistor and capacitor smooth the pulses. The oscilloscope shows the ripple that is left.",
+ "notes": "The Step Down tool of the Sim page builds one for other voltages.",
+ "ports": [],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 1.0
+  },
+  "parts": [
+   {
+    "name": "Generator",
+    "type": "GENERATOR",
+    "settings": {
+     "max_amps": 20.0
+    },
+    "location": [
+     0.4,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.8,
+     0.64,
+     0.72
+    ]
+   },
+   {
+    "name": "Main Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 4.0
+    },
+    "points": [
+     [
+      0.785,
+      3.85782e-20,
+      0.45
+     ],
+     [
+      1.615,
+      3.85782e-20,
+      0.45
+     ]
+    ],
+    "radius": 0.0345508
+   },
+   {
+    "name": "PWM Switch",
+    "type": "PWM",
+    "location": [
+     1.87,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.54,
+     0.42,
+     0.3
+    ]
+   },
+   {
+    "name": "PWM Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 4.0
+    },
+    "points": [
+     [
+      2.125,
+      -2.65951e-19,
+      0.45
+     ],
+     [
+      2.855,
+      -2.65951e-19,
+      0.45
+     ]
+    ],
+    "radius": 0.0345508
+   },
+   {
+    "name": "Step Down Resistor",
+    "type": "RESISTOR",
+    "settings": {
+     "resistance": 17.5
+    },
+    "location": [
+     3.14,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.6,
+     0.252,
+     0.252
+    ]
+   },
+   {
+    "name": "Filter Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 4.0
+    },
+    "points": [
+     [
+      3.425,
+      1.10456e-18,
+      0.45
+     ],
+     [
+      4.855,
+      1.10456e-18,
+      0.45
+     ]
+    ],
+    "radius": 0.0345508
+   },
+   {
+    "name": "Lamp",
+    "type": "LOAD",
+    "settings": {
+     "volts": 50.0
+    },
+    "location": [
+     5.08,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.48,
+     0.48,
+     0.66
+    ]
+   },
+   {
+    "name": "Filter Capacitor",
+    "type": "CAPACITOR",
+    "settings": {
+     "microfarads": 100.0,
+     "rated_volts": 160.0,
+     "ripple_volts": 0.6,
+     "start_volts": 50.0
+    },
+    "location": [
+     4.14,
+     -1.0,
+     0.45
+    ],
+    "size": [
+     0.4,
+     0.33,
+     0.5
+    ]
+   },
+   {
+    "name": "Capacitor Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 4.0
+    },
+    "points": [
+     [
+      4.14,
+      -0.9,
+      0.45
+     ],
+     [
+      4.14,
+      0.0,
+      0.45
+     ]
+    ],
+    "radius": 0.0345508
+   }
+  ],
+  "connections": [
+   [
+    "Generator",
+    "Main Cable"
+   ],
+   [
+    "Main Cable",
+    "PWM Switch.IN"
+   ],
+   [
+    "PWM Switch.OUT",
+    "PWM Cable"
+   ],
+   [
+    "PWM Cable",
+    "Step Down Resistor.IN"
+   ],
+   [
+    "Step Down Resistor.OUT",
+    "Filter Cable"
+   ],
+   [
+    "Filter Cable",
+    "Lamp"
+   ],
+   [
+    "Filter Cable",
+    "Capacitor Cable"
+   ],
+   [
+    "Capacitor Cable",
+    "Filter Capacitor.IN"
+   ]
+  ]
+ }
+}

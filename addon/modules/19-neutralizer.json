@@ -1,0 +1,222 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Neutralizer",
+ "line": "An acid and a base meet and turn into salt water",
+ "about": "Both liquids mix in a pipe and react. The labels show what is left of each chemical along the way.",
+ "notes": "",
+ "ports": [],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 20.0
+  },
+  "parts": [
+   {
+    "name": "Acid Tank",
+    "type": "TANK",
+    "settings": {
+     "fill": 90.0
+    },
+    "contents": {
+     "HCl": 3.65
+    },
+    "location": [
+     -1.6,
+     0.0,
+     3.6
+    ],
+    "size": [
+     1.2,
+     1.2,
+     1.2
+    ]
+   },
+   {
+    "name": "Base Tank",
+    "type": "TANK",
+    "settings": {
+     "fill": 90.0
+    },
+    "contents": {
+     "NaOH": 4.0
+    },
+    "location": [
+     1.6,
+     0.0,
+     3.6
+    ],
+    "size": [
+     1.2,
+     1.2,
+     1.2
+    ]
+   },
+   {
+    "name": "Acid Pipe",
+    "type": "PIPE",
+    "settings": {
+     "fittings": 9.0
+    },
+    "points": [
+     [
+      -1.60017,
+      -0.0315766,
+      3.03312
+     ],
+     [
+      -1.6008,
+      0.00328147,
+      2.82695
+     ],
+     [
+      -1.58701,
+      -0.00246021,
+      2.33129
+     ],
+     [
+      -1.55992,
+      0.000159931,
+      2.26438
+     ],
+     [
+      -1.50417,
+      0.000265382,
+      2.21739
+     ],
+     [
+      -1.42554,
+      -0.00115317,
+      2.19718
+     ],
+     [
+      -0.331967,
+      0.0120223,
+      2.20144
+     ],
+     [
+      0.0018554,
+      -0.00460882,
+      2.19474
+     ]
+    ],
+    "radius": 0.0494554
+   },
+   {
+    "name": "Base Pipe",
+    "type": "PIPE",
+    "settings": {
+     "fittings": 9.0
+    },
+    "points": [
+     [
+      1.60075,
+      -0.0291454,
+      3.03291
+     ],
+     [
+      1.59556,
+      -0.000445221,
+      2.82889
+     ],
+     [
+      1.60675,
+      -0.00299251,
+      2.3986
+     ],
+     [
+      1.56193,
+      0.00117698,
+      2.263
+     ],
+     [
+      1.50512,
+      -0.000201184,
+      2.21766
+     ],
+     [
+      1.346,
+      -0.00139903,
+      2.18939
+     ],
+     [
+      0.33398,
+      0.0109368,
+      2.19811
+     ],
+     [
+      -0.000832794,
+      -0.00211579,
+      2.20255
+     ]
+    ],
+    "radius": 0.0494062
+   },
+   {
+    "name": "Mixing Pipe",
+    "type": "PIPE",
+    "settings": {
+     "diameter": 95.0,
+     "fittings": 9.0
+    },
+    "points": [
+     [
+      -4.33101e-19,
+      -4.98105e-17,
+      1.36
+     ],
+     [
+      -4.33101e-19,
+      4.94387e-17,
+      2.2
+     ]
+    ],
+    "radius": 0.0493583
+   },
+   {
+    "name": "Mixing Tank",
+    "type": "TANK",
+    "settings": {
+     "fill": 5.0
+    },
+    "location": [
+     0.0,
+     0.0,
+     0.7
+    ],
+    "size": [
+     2.2,
+     2.2,
+     1.4
+    ]
+   }
+  ],
+  "connections": [
+   [
+    "Acid Tank",
+    "Acid Pipe"
+   ],
+   [
+    "Base Tank",
+    "Base Pipe"
+   ],
+   [
+    "Acid Pipe",
+    "Base Pipe"
+   ],
+   [
+    "Acid Pipe",
+    "Mixing Pipe"
+   ],
+   [
+    "Base Pipe",
+    "Mixing Pipe"
+   ],
+   [
+    "Mixing Pipe",
+    "Mixing Tank"
+   ]
+  ]
+ }
+}

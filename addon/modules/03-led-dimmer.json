@@ -1,0 +1,201 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "LED Dimmer",
+ "line": "PWM follows a potentiometer",
+ "about": "The potentiometer gives 0 to 5 V, and the board turns that into the duty cycle of the LED. The eye sees fast pulses as brightness.",
+ "notes": "",
+ "ports": [],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 1.0
+  },
+  "breadboard": [
+   {
+    "name": "Breadboard",
+    "kind": "BOARD",
+    "at": [
+     0,
+     0
+    ]
+   },
+   {
+    "name": "Arduino Uno R3",
+    "kind": "CONTROLLER",
+    "at": [
+     -31,
+     -2
+    ],
+    "board": "UNO",
+    "pins": {
+     "9": {
+      "mode": "FOLLOW",
+      "source": "A0"
+     }
+    }
+   },
+   {
+    "name": "LED",
+    "kind": "LED",
+    "at": [
+     11,
+     13
+    ],
+    "to": [
+     13,
+     13
+    ],
+    "settings": {
+     "led_color": "WHITE"
+    }
+   },
+   {
+    "name": "Potentiometer (10k)",
+    "kind": "POT",
+    "at": [
+     16,
+     6
+    ]
+   },
+   {
+    "name": "Resistor",
+    "kind": "RESISTOR",
+    "at": [
+     7,
+     12
+    ],
+    "to": [
+     11,
+     12
+    ],
+    "settings": {
+     "resistance": 100.0
+    }
+   },
+   {
+    "kind": "WIRE",
+    "color": "GREEN",
+    "at": [
+     -15,
+     18
+    ],
+    "to": [
+     7,
+     14
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     13,
+     14
+    ],
+    "to": [
+     13,
+     16
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     -20,
+     18
+    ],
+    "to": [
+     1,
+     16
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "RED",
+    "at": [
+     -15,
+     -1
+    ],
+    "to": [
+     2,
+     1
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     -14,
+     -1
+    ],
+    "to": [
+     1,
+     0
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "RED",
+    "at": [
+     16,
+     3
+    ],
+    "to": [
+     16,
+     1
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "YELLOW",
+    "at": [
+     -10,
+     -1
+    ],
+    "to": [
+     18,
+     3
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     20,
+     3
+    ],
+    "to": [
+     20,
+     0
+    ]
+   }
+  ],
+  "connections": [
+   [
+    "Arduino Uno R3.5V",
+    "Potentiometer (10k).+"
+   ],
+   [
+    "Arduino Uno R3.A0",
+    "Potentiometer (10k).Out"
+   ],
+   [
+    "Arduino Uno R3.GND",
+    "LED.-"
+   ],
+   [
+    "Arduino Uno R3.GND",
+    "Potentiometer (10k).-"
+   ],
+   [
+    "Arduino Uno R3.9",
+    "Resistor.1"
+   ],
+   [
+    "Resistor.2",
+    "LED.+"
+   ]
+  ]
+ }
+}

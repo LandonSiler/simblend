@@ -1,0 +1,341 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Motion Light",
+ "line": "A sensor switches a lamp through a transistor",
+ "about": "The motion sensor gives only a small signal. The transistor uses it to switch the current of the lamp.",
+ "notes": "Turn the motion on or off in the settings of the sensor.",
+ "ports": [],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 1.0
+  },
+  "parts": [
+   {
+    "name": "Generator",
+    "type": "GENERATOR",
+    "settings": {
+     "volts": 12.0,
+     "max_amps": 20.0
+    },
+    "location": [
+     0.4,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.8,
+     0.64,
+     0.72
+    ]
+   },
+   {
+    "name": "Main Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 3.0
+    },
+    "points": [
+     [
+      0.785,
+      -3.4825e-21,
+      0.45
+     ],
+     [
+      3.215,
+      -3.4825e-21,
+      0.45
+     ]
+    ],
+    "radius": 0.0345508
+   },
+   {
+    "name": "Transistor",
+    "type": "TRANSISTOR",
+    "location": [
+     3.41,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.42,
+     0.3,
+     0.48
+    ]
+   },
+   {
+    "name": "Switched Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 3.0
+    },
+    "points": [
+     [
+      3.605,
+      1.95371e-18,
+      0.45
+     ],
+     [
+      4.235,
+      1.95371e-18,
+      0.45
+     ]
+    ],
+    "radius": 0.0345508
+   },
+   {
+    "name": "Hot Resistor",
+    "type": "RESISTOR",
+    "settings": {
+     "resistance": 3.6,
+     "max_watts": 14.0
+    },
+    "location": [
+     4.52,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.6,
+     0.252,
+     0.252
+    ]
+   },
+   {
+    "name": "Lamp Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 3.0
+    },
+    "points": [
+     [
+      4.805,
+      8.69504e-19,
+      0.45
+     ],
+     [
+      5.435,
+      8.69504e-19,
+      0.45
+     ]
+    ],
+    "radius": 0.0345508
+   },
+   {
+    "name": "Lamp",
+    "type": "LOAD",
+    "settings": {
+     "volts": 6.0,
+     "watts": 10.0
+    },
+    "location": [
+     5.66,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.48,
+     0.48,
+     0.66
+    ]
+   },
+   {
+    "name": "Sensor Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 1.0
+    },
+    "points": [
+     [
+      1.46599,
+      -0.00330617,
+      0.453334
+     ],
+     [
+      1.49999,
+      -0.100875,
+      0.448415
+     ],
+     [
+      1.50187,
+      -0.13588,
+      0.449835
+     ],
+     [
+      1.49973,
+      -0.488761,
+      0.451117
+     ],
+     [
+      1.49411,
+      -0.55607,
+      0.443712
+     ],
+     [
+      1.50444,
+      -0.83786,
+      0.448953
+     ],
+     [
+      1.49661,
+      -1.11521,
+      0.448578
+     ],
+     [
+      1.51401,
+      -1.25432,
+      0.450012
+     ],
+     [
+      1.53449,
+      -1.28384,
+      0.450244
+     ],
+     [
+      1.57019,
+      -1.29974,
+      0.450038
+     ],
+     [
+      1.83192,
+      -1.2959,
+      0.447678
+     ]
+    ],
+    "radius": 0.0246849
+   },
+   {
+    "name": "Motion Sensor",
+    "type": "SENSOR",
+    "settings": {
+     "sensor_type": "MOTION",
+     "motion": true
+    },
+    "location": [
+     2.0,
+     -1.3,
+     0.45
+    ],
+    "size": [
+     0.4,
+     0.35,
+     0.25
+    ]
+   },
+   {
+    "name": "Signal Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 1.0
+    },
+    "points": [
+     [
+      2.16902,
+      -1.30276,
+      0.443999
+     ],
+     [
+      2.34216,
+      -1.30089,
+      0.452374
+     ],
+     [
+      3.0584,
+      -1.29579,
+      0.446418
+     ],
+     [
+      3.30141,
+      -1.30106,
+      0.456435
+     ],
+     [
+      3.34881,
+      -1.29113,
+      0.453394
+     ],
+     [
+      3.38851,
+      -1.26463,
+      0.450093
+     ],
+     [
+      3.4101,
+      -1.21923,
+      0.45074
+     ],
+     [
+      3.41355,
+      -1.16025,
+      0.453749
+     ],
+     [
+      3.40473,
+      -0.759467,
+      0.44749
+     ],
+     [
+      3.41139,
+      -0.664061,
+      0.452132
+     ],
+     [
+      3.40671,
+      -0.181834,
+      0.451514
+     ],
+     [
+      3.41153,
+      -0.0980736,
+      0.444836
+     ]
+    ],
+    "radius": 0.0247129
+   }
+  ],
+  "connections": [
+   [
+    "Generator",
+    "Main Cable"
+   ],
+   [
+    "Main Cable",
+    "Transistor.IN"
+   ],
+   [
+    "Main Cable",
+    "Sensor Cable"
+   ],
+   [
+    "Transistor.OUT",
+    "Switched Cable"
+   ],
+   [
+    "Transistor.COIL",
+    "Signal Cable"
+   ],
+   [
+    "Switched Cable",
+    "Hot Resistor.IN"
+   ],
+   [
+    "Hot Resistor.OUT",
+    "Lamp Cable"
+   ],
+   [
+    "Lamp Cable",
+    "Lamp"
+   ],
+   [
+    "Sensor Cable",
+    "Motion Sensor.IN"
+   ],
+   [
+    "Motion Sensor.OUT",
+    "Signal Cable"
+   ]
+  ]
+ }
+}

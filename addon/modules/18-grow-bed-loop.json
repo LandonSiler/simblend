@@ -1,0 +1,284 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Grow Bed Loop",
+ "line": "Water goes round between a fish tank and a grow bed",
+ "about": "The pump lifts water from the fish tank to the bed, and it returns by gravity. This is the water circuit of an aquaponics system.",
+ "notes": "The level in the bed settles where as much flows out as the pump brings in.",
+ "ports": [
+  {
+   "name": "Fish Tank",
+   "end": "",
+   "about": "Give it fish with the Aquaponics pack"
+  },
+  {
+   "name": "Grow Bed",
+   "end": "",
+   "about": "Give it plants with the Aquaponics pack"
+  }
+ ],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 10.0
+  },
+  "parts": [
+   {
+    "name": "Fish Tank",
+    "type": "TANK",
+    "settings": {
+     "fill": 75.0
+    },
+    "location": [
+     0.0,
+     0.0,
+     0.4
+    ],
+    "size": [
+     1.4,
+     1.0,
+     0.8
+    ]
+   },
+   {
+    "name": "Pump",
+    "type": "PUMP",
+    "settings": {
+     "psi": 6.0,
+     "max_gpm": 8.0
+    },
+    "location": [
+     1.3,
+     0.0,
+     0.2
+    ],
+    "size": [
+     0.4,
+     0.4,
+     0.36
+    ]
+   },
+   {
+    "name": "Grow Bed",
+    "type": "TANK",
+    "location": [
+     3.0,
+     0.0,
+     1.5
+    ],
+    "size": [
+     1.6,
+     1.0,
+     0.4
+    ]
+   },
+   {
+    "name": "Riser",
+    "type": "PIPE",
+    "settings": {
+     "diameter": 32.0
+    },
+    "points": [
+     [
+      1.45706,
+      -0.0160165,
+      0.204536
+     ],
+     [
+      1.70094,
+      -2.49539e-05,
+      0.207575
+     ],
+     [
+      1.78326,
+      -0.00194156,
+      0.224166
+     ],
+     [
+      1.848,
+      -0.00433981,
+      0.269305
+     ],
+     [
+      1.90909,
+      0.00192453,
+      0.438538
+     ],
+     [
+      1.90207,
+      -0.00712426,
+      1.13399
+     ],
+     [
+      1.9249,
+      -0.000443254,
+      1.29674
+     ],
+     [
+      1.96758,
+      0.00385786,
+      1.36271
+     ],
+     [
+      2.0465,
+      0.00363916,
+      1.40257
+     ],
+     [
+      2.2216,
+      0.00217514,
+      1.40768
+     ]
+    ],
+    "radius": 0.0598603
+   },
+   {
+    "name": "Suction",
+    "type": "PIPE",
+    "settings": {
+     "diameter": 32.0
+    },
+    "points": [
+     [
+      0.68,
+      -2.02925e-19,
+      0.2
+     ],
+     [
+      1.14,
+      -2.02925e-19,
+      0.2
+     ]
+    ],
+    "radius": 0.0592299
+   },
+   {
+    "name": "Return",
+    "type": "PIPE",
+    "settings": {
+     "diameter": 18.0
+    },
+    "points": [
+     [
+      2.96022,
+      0.460755,
+      1.34781
+     ],
+     [
+      3.00486,
+      0.662312,
+      1.20523
+     ],
+     [
+      3.00014,
+      0.747496,
+      1.16528
+     ],
+     [
+      2.91462,
+      0.868408,
+      1.11003
+     ],
+     [
+      2.8376,
+      0.899357,
+      1.09424
+     ],
+     [
+      2.45719,
+      0.89046,
+      1.0735
+     ],
+     [
+      2.28823,
+      0.909492,
+      1.07741
+     ],
+     [
+      2.03875,
+      0.892885,
+      1.06422
+     ],
+     [
+      1.45078,
+      0.905946,
+      1.05692
+     ],
+     [
+      1.29033,
+      0.897114,
+      1.03252
+     ],
+     [
+      0.878981,
+      0.90907,
+      1.03097
+     ],
+     [
+      0.541743,
+      0.904807,
+      1.00561
+     ],
+     [
+      0.204023,
+      0.890413,
+      1.00667
+     ],
+     [
+      0.125004,
+      0.882905,
+      0.994854
+     ],
+     [
+      0.0587542,
+      0.849883,
+      0.96591
+     ],
+     [
+      0.00962157,
+      0.788376,
+      0.925454
+     ],
+     [
+      -0.0129638,
+      0.60901,
+      0.826934
+     ],
+     [
+      0.0130753,
+      0.394493,
+      0.697603
+     ]
+    ],
+    "radius": 0.0592728
+   }
+  ],
+  "connections": [
+   [
+    "Fish Tank",
+    "Suction"
+   ],
+   [
+    "Fish Tank",
+    "Return"
+   ],
+   [
+    "Pump.OUT",
+    "Riser"
+   ],
+   [
+    "Suction",
+    "Pump.IN"
+   ],
+   [
+    "Grow Bed",
+    "Riser"
+   ],
+   [
+    "Grow Bed",
+    "Return"
+   ]
+  ]
+ }
+}

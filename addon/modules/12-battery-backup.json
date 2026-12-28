@@ -1,0 +1,346 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Battery Backup",
+ "line": "The lamp stays on when mains fails",
+ "about": "A rectifier turns AC into DC and charges the battery. An inverter makes AC again for the loads. When the generator stops, the battery takes over without a gap.",
+ "notes": "The same idea as the UPS of a computer. Turn off Running on the AC Generator to see the battery take over.",
+ "ports": [],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 60.0
+  },
+  "parts": [
+   {
+    "name": "AC Generator",
+    "type": "GENERATOR",
+    "settings": {
+     "power_type": "AC"
+    },
+    "location": [
+     0.4,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.8,
+     0.64,
+     0.72
+    ]
+   },
+   {
+    "name": "AC Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 4.0
+    },
+    "points": [
+     [
+      0.785,
+      3.85782e-20,
+      0.45
+     ],
+     [
+      1.615,
+      3.85782e-20,
+      0.45
+     ]
+    ],
+    "radius": 0.0345508
+   },
+   {
+    "name": "Rectifier",
+    "type": "RECTIFIER",
+    "settings": {
+     "smoothing": 2000.0
+    },
+    "location": [
+     1.87,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.54,
+     0.42,
+     0.3
+    ]
+   },
+   {
+    "name": "DC Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 4.0
+    },
+    "points": [
+     [
+      2.125,
+      -2.11535e-19,
+      0.45
+     ],
+     [
+      2.955,
+      -2.11535e-19,
+      0.45
+     ]
+    ],
+    "radius": 0.0345508
+   },
+   {
+    "name": "Charger",
+    "type": "CONVERTER",
+    "settings": {
+     "out_volts": 54.0,
+     "max_watts": 1500.0
+    },
+    "location": [
+     3.255,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.63,
+     0.49,
+     0.35
+    ]
+   },
+   {
+    "name": "Battery Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 6.0
+    },
+    "points": [
+     [
+      3.555,
+      -2.13341e-19,
+      0.45
+     ],
+     [
+      5.385,
+      -2.13341e-19,
+      0.45
+     ]
+    ],
+    "radius": 0.0345508
+   },
+   {
+    "name": "Inverter",
+    "type": "INVERTER",
+    "settings": {
+     "max_watts": 1500.0
+    },
+    "location": [
+     5.755,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.77,
+     0.63,
+     0.42
+    ]
+   },
+   {
+    "name": "Lamp Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 4.0
+    },
+    "points": [
+     [
+      6.125,
+      -8.72746e-19,
+      0.45
+     ],
+     [
+      8.155,
+      -8.72746e-19,
+      0.45
+     ]
+    ],
+    "radius": 0.0345508
+   },
+   {
+    "name": "Lamp",
+    "type": "LOAD",
+    "settings": {
+     "watts": 300.0
+    },
+    "location": [
+     8.38,
+     0.0,
+     0.45
+    ],
+    "size": [
+     0.48,
+     0.48,
+     0.66
+    ]
+   },
+   {
+    "name": "Battery",
+    "type": "BATTERY",
+    "settings": {
+     "volts": 48.0,
+     "fill": 40.0
+    },
+    "location": [
+     4.47,
+     -1.3,
+     0.45
+    ],
+    "size": [
+     0.6,
+     0.45,
+     0.6
+    ]
+   },
+   {
+    "name": "Battery Link",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 6.0
+    },
+    "points": [
+     [
+      4.47,
+      -1.1,
+      0.45
+     ],
+     [
+      4.47,
+      2.22045e-16,
+      0.45
+     ]
+    ],
+    "radius": 0.0345508
+   },
+   {
+    "name": "Fan Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 4.0
+    },
+    "points": [
+     [
+      7.14592,
+      -0.00113665,
+      0.443832
+     ],
+     [
+      7.14404,
+      0.334851,
+      0.453914
+     ],
+     [
+      7.13093,
+      0.816896,
+      0.448515
+     ],
+     [
+      7.14143,
+      1.05544,
+      0.45511
+     ],
+     [
+      7.16421,
+      1.14756,
+      0.453041
+     ],
+     [
+      7.19635,
+      1.18342,
+      0.451309
+     ],
+     [
+      7.30432,
+      1.20745,
+      0.45086
+     ],
+     [
+      7.51219,
+      1.19735,
+      0.448378
+     ],
+     [
+      7.94231,
+      1.20234,
+      0.453258
+     ]
+    ],
+    "radius": 0.0345873
+   },
+   {
+    "name": "Fan Motor",
+    "type": "MOTOR",
+    "settings": {
+     "motor_type": "AC",
+     "efficiency": 80.0,
+     "spin_up": 60.0
+    },
+    "location": [
+     8.26,
+     1.2,
+     0.45
+    ],
+    "size": [
+     0.66,
+     0.45,
+     0.54
+    ]
+   }
+  ],
+  "connections": [
+   [
+    "AC Generator",
+    "AC Cable"
+   ],
+   [
+    "AC Cable",
+    "Rectifier.IN"
+   ],
+   [
+    "Rectifier.OUT",
+    "DC Cable"
+   ],
+   [
+    "DC Cable",
+    "Charger.IN"
+   ],
+   [
+    "Charger.OUT",
+    "Battery Cable"
+   ],
+   [
+    "Battery Cable",
+    "Inverter.IN"
+   ],
+   [
+    "Battery Cable",
+    "Battery Link"
+   ],
+   [
+    "Inverter.OUT",
+    "Lamp Cable"
+   ],
+   [
+    "Lamp Cable",
+    "Lamp"
+   ],
+   [
+    "Lamp Cable",
+    "Fan Cable"
+   ],
+   [
+    "Battery",
+    "Battery Link"
+   ],
+   [
+    "Fan Cable",
+    "Fan Motor"
+   ]
+  ]
+ }
+}

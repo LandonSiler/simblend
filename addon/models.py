@@ -475,6 +475,7 @@ def build(key, name, size):
     mesh.from_pydata(((verts - middle) * scale).tolist(), [], model.faces)
     paint(mesh, model.paint)
     mesh['flow_model'] = key
+    mesh['flow_points'] = len(verts)
     mesh['flow_size'] = float(size[0]) / MODELS[key][2][0]
     mesh['flow_port'] = ((port - middle) * scale).tolist()
     mesh.update()

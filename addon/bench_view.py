@@ -1242,7 +1242,7 @@ def fit(region, room, found, ui):
 def show(context, area=None):
     """Turn a node editor to the breadboard."""
     area = area or (context.area if context.area and context.area.type == 'NODE_EDITOR' else next(
-        (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in {nodes.TREE, guide.EDITOR}), None))
+        (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in guide.own() | {nodes.TREE}), None))
     if area is None:
         return False
     space = area.spaces.active
@@ -1260,7 +1260,14 @@ def take(what):
 def read(context, obj):
     """Open the page of something on the bench. The view here stays as it is."""
     now.update(tool=None, mouse=None, pick=None)
-    return guide.show(context, guide_text.page_of(obj.flow_bench.kind, obj.flow_bench.board), context.area)
+    return look_up(context, guide_text.page_of(obj.flow_bench.kind, obj.flow_bench.board))
+
+
+def look_up(context, page):
+    """Open a page. In a guide that is open already, if there is one, and a note says so."""
+    if any(area != context.area for _window, area in guide.places()):
+        now['note'] = f"{guide.names[page]} is open in the Parts Guide"
+    return guide.show(context, page, context.area)
 
 
 # ---- changes
@@ -1861,9 +1868,9 @@ class FLOW_OT_bench_key(bpy.types.Operator):
             obj = scene.objects.get(name) if name else None
             if now['pick'] and now['pick'][0] == 'HOLE' and not now['pick'][1]:
                 now['tool'] = None
-                guide.show(context, 'BREADBOARD', context.area)
+                look_up(context, 'BREADBOARD')
             elif now['pick'] and now['pick'][0] == 'KIND':
-                guide.show(context, _page(now['pick'][1]), context.area)
+                look_up(context, _page(now['pick'][1]))
             elif obj:
                 select(context, obj)
                 read(context, obj)

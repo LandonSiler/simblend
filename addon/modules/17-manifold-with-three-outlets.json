@@ -1,0 +1,354 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Manifold with Three Outlets",
+ "line": "One supply feeds several lines, each with its own valve",
+ "about": "The header is wider than the branches, so all of them get nearly the same pressure. Each valve sets the flow of its own line.",
+ "notes": "",
+ "ports": [
+  {
+   "name": "Water Supply",
+   "end": "",
+   "about": "Replace it with a pump"
+  },
+  {
+   "name": "Outlet 1 to 3",
+   "end": "",
+   "about": "Connect beds, sprinklers or tanks here"
+  }
+ ],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 5.0
+  },
+  "parts": [
+   {
+    "name": "Water Supply",
+    "type": "SUPPLY",
+    "settings": {
+     "psi": 12.0
+    },
+    "location": [
+     0.0,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.4,
+     0.4,
+     0.48
+    ]
+   },
+   {
+    "name": "Valve 1",
+    "type": "VALVE",
+    "location": [
+     1.0,
+     -0.92,
+     0.5
+    ],
+    "size": [
+     0.4,
+     0.24,
+     0.4
+    ],
+    "rotation": [
+     0.0,
+     -0.0,
+     -90.0
+    ]
+   },
+   {
+    "name": "Outlet 1",
+    "type": "DRAIN",
+    "settings": {
+     "opening": 12.0
+    },
+    "location": [
+     1.0,
+     -1.9,
+     0.5
+    ],
+    "size": [
+     0.36,
+     0.32,
+     0.32
+    ]
+   },
+   {
+    "name": "Valve 2",
+    "type": "VALVE",
+    "settings": {
+     "opened": 15.0
+    },
+    "location": [
+     2.0,
+     -0.92,
+     0.5
+    ],
+    "size": [
+     0.4,
+     0.24,
+     0.4
+    ],
+    "rotation": [
+     0.0,
+     -0.0,
+     -90.0
+    ]
+   },
+   {
+    "name": "Outlet 2",
+    "type": "DRAIN",
+    "settings": {
+     "opening": 12.0
+    },
+    "location": [
+     2.0,
+     -1.9,
+     0.5
+    ],
+    "size": [
+     0.36,
+     0.32,
+     0.32
+    ]
+   },
+   {
+    "name": "Valve 3",
+    "type": "VALVE",
+    "settings": {
+     "opened": 8.0
+    },
+    "location": [
+     3.0,
+     -0.92,
+     0.5
+    ],
+    "size": [
+     0.4,
+     0.24,
+     0.4
+    ],
+    "rotation": [
+     0.0,
+     -0.0,
+     -90.0
+    ]
+   },
+   {
+    "name": "Outlet 3",
+    "type": "DRAIN",
+    "settings": {
+     "opening": 12.0
+    },
+    "location": [
+     3.0,
+     -1.9,
+     0.5
+    ],
+    "size": [
+     0.36,
+     0.32,
+     0.32
+    ]
+   },
+   {
+    "name": "Header",
+    "type": "PIPE",
+    "settings": {
+     "diameter": 50.0
+    },
+    "points": [
+     [
+      0.2,
+      -9.03624e-19,
+      0.5
+     ],
+     [
+      3.4,
+      -9.03624e-19,
+      0.5
+     ]
+    ],
+    "radius": 0.0592299
+   },
+   {
+    "name": "Branch 1",
+    "type": "PIPE",
+    "settings": {
+     "diameter": 20.0
+    },
+    "points": [
+     [
+      1.0,
+      -0.8,
+      0.5
+     ],
+     [
+      1.0,
+      -1.11022e-16,
+      0.5
+     ]
+    ],
+    "radius": 0.0592299
+   },
+   {
+    "name": "Line 1",
+    "type": "PIPE",
+    "settings": {
+     "diameter": 20.0
+    },
+    "points": [
+     [
+      1.0,
+      -1.04,
+      0.5
+     ],
+     [
+      1.0,
+      -1.8,
+      0.5
+     ]
+    ],
+    "radius": 0.0592299
+   },
+   {
+    "name": "Branch 2",
+    "type": "PIPE",
+    "settings": {
+     "diameter": 20.0
+    },
+    "points": [
+     [
+      2.0,
+      2.22045e-16,
+      0.5
+     ],
+     [
+      2.0,
+      -0.8,
+      0.5
+     ]
+    ],
+    "radius": 0.0592299
+   },
+   {
+    "name": "Line 2",
+    "type": "PIPE",
+    "settings": {
+     "diameter": 20.0
+    },
+    "points": [
+     [
+      2.0,
+      -1.8,
+      0.5
+     ],
+     [
+      2.0,
+      -1.04,
+      0.5
+     ]
+    ],
+    "radius": 0.0592299
+   },
+   {
+    "name": "Branch 3",
+    "type": "PIPE",
+    "settings": {
+     "diameter": 20.0
+    },
+    "points": [
+     [
+      3.0,
+      -0.8,
+      0.5
+     ],
+     [
+      3.0,
+      -2.22045e-16,
+      0.5
+     ]
+    ],
+    "radius": 0.0592299
+   },
+   {
+    "name": "Line 3",
+    "type": "PIPE",
+    "settings": {
+     "diameter": 20.0
+    },
+    "points": [
+     [
+      3.0,
+      -1.8,
+      0.5
+     ],
+     [
+      3.0,
+      -1.04,
+      0.5
+     ]
+    ],
+    "radius": 0.0592299
+   }
+  ],
+  "connections": [
+   [
+    "Water Supply",
+    "Header"
+   ],
+   [
+    "Branch 1",
+    "Valve 1.IN"
+   ],
+   [
+    "Valve 1.OUT",
+    "Line 1"
+   ],
+   [
+    "Outlet 1",
+    "Line 1"
+   ],
+   [
+    "Branch 2",
+    "Valve 2.IN"
+   ],
+   [
+    "Valve 2.OUT",
+    "Line 2"
+   ],
+   [
+    "Outlet 2",
+    "Line 2"
+   ],
+   [
+    "Branch 3",
+    "Valve 3.IN"
+   ],
+   [
+    "Valve 3.OUT",
+    "Line 3"
+   ],
+   [
+    "Outlet 3",
+    "Line 3"
+   ],
+   [
+    "Header",
+    "Branch 1"
+   ],
+   [
+    "Header",
+    "Branch 2"
+   ],
+   [
+    "Header",
+    "Branch 3"
+   ]
+  ]
+ }
+}

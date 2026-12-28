@@ -16,7 +16,7 @@ CHAPTERS = (
     ('SENSE', "Sensors & Inputs", "計測", (0.12, 0.74, 0.62), ('SENSOR', 'POTENTIOMETER')),
     ('BOARD', "Boards", "基板", (0.3, 0.62, 0.2), ('MCU', 'BREADBOARD', 'UNO', 'NANO', 'MEGA', 'ESP32', 'ESP32C', 'NODEMCU', 'D1MINI',
                                                           'C3MINI')),
-    ('BENCH', "Breadboard Components", "工作台", (0.92, 0.52, 0.2), ('JUMPER', 'PUSHBUTTON', 'NPN', 'MOSFET', 'BULB', 'TMP36', 'LDR', 'SHARP',
+    ('BENCH', "Breadboard Parts", "工作台", (0.92, 0.52, 0.2), ('JUMPER', 'PUSHBUTTON', 'NPN', 'MOSFET', 'BULB', 'TMP36', 'LDR', 'SHARP',
                                                               'PIR', 'SOIL', 'LEVEL', 'FLOW', 'PRESSURE', 'TERMINAL', 'BENCHSUPPLY', 'BLOCK9V', 'FOURAA', 'LIPO')),
     ('FLUID', "Fluid", "流体", (0.1, 0.7, 0.92), ('SUPPLY', 'TANK', 'PIPE', 'PUMP', 'VALVE', 'DRAIN')),
 )

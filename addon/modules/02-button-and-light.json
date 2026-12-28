@@ -1,0 +1,166 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Button and Light",
+ "line": "Press the button to light the LED",
+ "about": "The button joins pin 2 to ground while you press it. An internal pull-up holds the pin high the rest of the time, so the board can tell the difference.",
+ "notes": "Click the button on the breadboard to press it.",
+ "ports": [],
+ "circuit": {
+  "format": "flow_network",
+  "version": 1,
+  "settings": {
+   "time_scale": 1.0
+  },
+  "breadboard": [
+   {
+    "name": "Breadboard",
+    "kind": "BOARD",
+    "at": [
+     0,
+     0
+    ]
+   },
+   {
+    "name": "Arduino Uno R3",
+    "kind": "CONTROLLER",
+    "at": [
+     -31,
+     -2
+    ],
+    "board": "UNO",
+    "pins": {
+     "2": {
+      "mode": "PULLUP"
+     },
+     "13": {
+      "mode": "RULE",
+      "source": "2",
+      "when": "BELOW",
+      "volts": 2.5
+     }
+    }
+   },
+   {
+    "name": "LED",
+    "kind": "LED",
+    "at": [
+     11,
+     13
+    ],
+    "to": [
+     13,
+     13
+    ],
+    "settings": {
+     "led_color": "BLUE"
+    }
+   },
+   {
+    "name": "Push Button",
+    "kind": "BUTTON",
+    "at": [
+     20,
+     7
+    ]
+   },
+   {
+    "name": "Resistor",
+    "kind": "RESISTOR",
+    "at": [
+     7,
+     12
+    ],
+    "to": [
+     11,
+     12
+    ],
+    "settings": {
+     "resistance": 100.0
+    }
+   },
+   {
+    "kind": "WIRE",
+    "color": "GREEN",
+    "at": [
+     -19,
+     18
+    ],
+    "to": [
+     7,
+     14
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     13,
+     14
+    ],
+    "to": [
+     13,
+     16
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     -20,
+     18
+    ],
+    "to": [
+     1,
+     16
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "YELLOW",
+    "at": [
+     -7,
+     18
+    ],
+    "to": [
+     20,
+     14
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     22,
+     14
+    ],
+    "to": [
+     22,
+     16
+    ]
+   }
+  ],
+  "connections": [
+   [
+    "Arduino Uno R3.2",
+    "Push Button.1"
+   ],
+   [
+    "Arduino Uno R3.GND",
+    "LED.-"
+   ],
+   [
+    "Arduino Uno R3.GND",
+    "Push Button.2"
+   ],
+   [
+    "Arduino Uno R3.13",
+    "Resistor.1"
+   ],
+   [
+    "Resistor.2",
+    "LED.+"
+   ]
+  ]
+ }
+}

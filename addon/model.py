@@ -7,7 +7,7 @@ import numpy as np
 from mathutils import Vector
 
 from . import batteries, bench, check, chemistry, components, geometry, leads, packs, power, sun
-from .solver import GRAVITY, Network, mix_step
+from .solver import GRAVITY, Network, islands, mix_step
 
 PSI = 6894.757
 GPM = 6.30902e-5
@@ -1652,13 +1652,23 @@ class Simulation:
 
     def _ripples(self, head, q):
         """{capacitor or rectifier: volts from the lowest to the highest point of its ripple}."""
-        parts, out = self.parts['ELECTRIC'], {}
+        parts, out, beats = self.parts['ELECTRIC'], {}, []
         chops = [p for p in parts.values() if p.role == 'PWM' and not p.off and 0 < p.share < 1]
+        if self.pulses:         # pulses of another circuit in the scene don't count
+            net = self.pulses[0][1]
+            island = islands(net.i, net.j, np.array([f is not None for f in net.fixed]))
+            for p in parts.values():
+                beat = bench.beat(p)
+                if beat:
+                    nodes = [p.pin_rows[label][0] for label in bench.pulses(p) if label in p.pin_rows] if p.role == 'MCU' else p.nodes
+                    beats.append((beat[0], {int(island[n]) for n in nodes}))
         for name, part in parts.items():
             if part.off:
                 continue
             if part.role == 'CAPACITOR' and not part.through and part.kinds[0] != 'AC' and self.pulses:
-                hertz = self.pulse_hertz()
+                hertz = min((rate for rate, where in beats if int(island[part.nodes[0]]) in where), default=0.0)
+                if not hertz:
+                    continue
                 moved = sum(share * abs(float(now[part.main])) for share, _n, _h, now in self.pulses) / 2
                 bank, swing = part.rating.farads, 0.0
                 for p in self.reach(name, power.IN, WIRES):
