@@ -1,4 +1,4 @@
-# Flow Network 0.14.0
+# Flow Network 0.15.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -12,7 +12,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.14.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.15.0.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -137,6 +137,12 @@ The end of a cable or pipe is anchored to the part that it touches. Move, turn o
 along, while the rest of the cable bends and gets longer or shorter. Its resistance or friction follows the new
 length. Move the cable itself to take it off. **Cables Follow Parts**, on the Sim page, turns this off.
 
+### Cables reconnect after a delete
+
+Delete a part that sits between two cables, and the cables on both sides join again, in the same order as in the nodes. One undo
+brings the part back. If you delete a cable, the gap stays, because then you probably wanted it open. **Cables Reconnect**, on the
+Sim page, turns this off. After a delete, look at the circuit check: a lamp that lost its resistor can now get too many volts.
+
 ### Using the components
 
 - Current goes from the In side to the Out side of a diode, LED, converter, inverter, rectifier or PWM switch. Without
@@ -247,6 +253,10 @@ lamps and the background, with the angle of every face, the distance, and the sh
 - Glass blocks light like a wall. Turn off Shadow under Object > Visibility for what should let light through. Glowing meshes
   and reflected light are not counted.
 
+**Rated Watts** is what the panel gives in full sun. It starts at the most that its size allows, at 220 W per square meter, and
+that number stays visible below it. Set it lower for a weaker or older panel, and its output goes down along with it, by hand
+and with Use World. It cannot go above what the size allows. If you make the panel smaller than its rating needs, the size counts.
+
 Little pieces of light rain on a panel along the direction the light comes from. Their number follows the light: 2% of
 full sun shows 2% of them, and from 100% on all of them show. **Light on Panels** on the Look page sets how many that is.
 
@@ -293,8 +303,8 @@ build. With a coil, the voltage still rises when the load is very small, and the
 chosen for it, in sizes that are really sold. The oscilloscope shows the ripple between two dotted lines, and the
 circuit check warns when it gets larger.
 
-If something is connected already, its old connection is cut and the new parts go in between. Your
-own meshes stay where they are.
+The new parts are built in line. The cable gets shorter, and what comes after it moves along to make room. Parts that are
+animated, parented or held by a constraint stay where they are, and the cable reaches over to them.
 
 ### Oscilloscope
 
@@ -302,16 +312,32 @@ Press **Oscilloscope** at the top right of the node editor. It opens beside the 
 room. The window button in its header moves it to a window of its own, for example on a second screen. It is
 an editor like any other, so you can also pick it from the editor menu of any area.
 
-It shows the selected part. To keep several signals on screen, select a part and press Add Selected Part. Each
-channel can show volts, amps, watts, the volts on the In side, or only the ripple. Its settings are in
-its sidebar (press N over it).
+It shows the selected part. To keep several signals on screen, select a part and press **+ Selected**.
 
-- **Whole Run** shows every frame, with a line at the current one. AC appears as RMS values here.
-- **Close Up** shows the true waves. One wave of 60 Hz lasts 1/60 s, far less than most
-  frames, so the add-on works out a few waves again in tiny steps. Live, it follows the playhead by itself.
-  With a calculated result, go to a frame and press **Capture at This Frame** to look there.
-- With a PWM switch, a Close Up shows its pulses, and AC as RMS values. **Follow** in the sidebar swaps the two.
-- Next to each signal are its lowest, highest, average and RMS value.
+| Button | What you see |
+| --- | --- |
+| Run, Stop | Starts the signals. Stop holds the picture so that you can study it, while the scene goes on |
+| Roll | The values of the last seconds, written from left to right as the scene plays |
+| Waves | The true shape of AC and PWM, running past slowly. The top of the picture says how much it is slowed down |
+| Whole Run | Every frame of the scene at once, with a line at the current one |
+
+One wave of 60 Hz lasts 1/60 s, less than one frame, so nobody could see it at real speed. For Waves, the add-on works
+out those moments again in tiny steps. After Calculate, with Live off, go to a frame and press **Capture at This Frame**
+in the sidebar (press N) to look there. The mouse wheel over the picture shows more or less time.
+
+**Across the part, or to ground.** Each channel says what it measures, as with the two tips of a real meter:
+
+- *Volts across the part* is the difference between its two sides.
+- *Volts In* and *Volts Out* are measured from that side to ground.
+
+**A filter coil goes below zero, and that is right.** A coil resists every change of its current. While the PWM switch is
+on, the volts across the coil push its current up. While the switch is off, the coil keeps the current going by itself, and
+for that its volts turn around. In the example with 120 V in and 49 V out, it swings between about +71 V and -49 V across the
+coil. Its Out side, measured to ground, stays at 49 V all the time, and that is what the lamp gets.
+
+**Colors and hovering.** Traces have the color that the electricity has in the cables of the 3D view. Hold the mouse over a trace or
+its card and that part glows in the 3D view, with a note that explains the signal. Hold it over a part or cable in the 3D view and
+its trace glows. A click on a card selects the part.
 
 ### Labels in the 3D view
 
@@ -333,7 +359,7 @@ again and again. **Seconds** sets how long it takes.
   into the capacitor. While it is off, they come back out and keep the lamp going.
 - The bar beside a capacitor fills and empties with its volts. It shows only the part between the lowest and the
   highest volts, written below it, because the whole change is often too small to see.
-- A line on the oscilloscope runs along with the same moment.
+- The oscilloscope runs along with the same moment.
 - The bottom of the 3D view always says how much slower this is than real life.
 
 Press Slow Motion again to go back to the frame you came from. It needs Live. A network without PWM or AC has nothing
@@ -513,6 +539,8 @@ Click the picture to choose a style from the gallery, or use the arrows next to 
 - **Surprise Me** makes up a new look. The plus button saves the current look under a name, and it then
   appears in the gallery for all your files. The round arrow puts a changed style back. Saved styles are
   lost when you remove the add-on, but not when you update it.
+- **Signals**, the usual color of electricity, gives the flow a new color after every part that changes it, the same as
+  on the oscilloscope. A switch, fuse or relay only lets it through, so the color stays.
 - **Color** chooses what the calculated colors show: pressure, flow, watts lost, the mixture, or one
   chemical. Own Color replaces them with your color, as Lava and Slime do. Choosing what the fluid shows
   turns Own Color off again.
@@ -537,9 +565,9 @@ The core only moves things and lets chemicals react. You add what makes or uses 
 - Capacitors, inductors and motors remember their state from step to step, with a method that stays stable
   at any time scale. Changes much faster than a frame show as one jump.
 - AC is worked out with complex numbers, so capacitors and inductors shift the current as they should.
-  Rectifiers use the average of their output, and a Close Up uses real diodes and real waves.
+  Rectifiers use the average of their output, and Waves uses real diodes and real waves.
 - PWM switches are worked out as an average for each frame. The add-on solves the circuit once with the switch
-  on and once with it off, so heat and current are those of the real pulses. A Close Up
+  on and once with it off, so heat and current are those of the real pulses. Waves
   follows every pulse. In my tests the two agreed within about 1%, and the ripple within about 12%.
 - Pipes use Darcy-Weisbach friction (Swamee-Jain, and laminar flow at low speed). Pumps
   follow a curve from top pressure at no flow to no pressure at top flow.
@@ -560,7 +588,7 @@ The core only moves things and lets chemicals react. You add what makes or uses 
   voltage. There are no transformers.
 - PWM switches lose power in their resistance and diode, but not from the switching itself.
 - In the Whole Run, the current into a rectifier is given as if it were a clean sine. Its real pulses, which are
-  taller, show in a Close Up. Motor speed, fuses and relays do not change within a Close Up.
+  taller, show in Waves. Motor speed, fuses and relays do not change within Waves.
 - LEDs, motors and capacitors never break. No pressure waves or bursting pipes.
 - Each tank is evenly mixed and treated as straight-sided between its bottom and top.
 - A full tank spills, and what spills leaves the calculation.

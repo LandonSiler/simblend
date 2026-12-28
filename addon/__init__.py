@@ -11,8 +11,8 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import anchor, batteries, build, check, chemistry, components, display, examples, fix, geometry, grow, live, look, \
-    model, models, nodes, packs, scope, slow, stepdown, styles, tags, guide, \
+from . import anchor, batteries, build, check, chemistry, components, display, examples, fix, geometry, grow, live, look, mend, \
+    model, models, nodes, packs, scope, scope_view, hover, slow, stepdown, styles, tags, guide, \
     workspace
 
 ROLES = (
@@ -70,7 +70,7 @@ FIELDS = {
     'FUSE': ("fuse_amps", "fuse_speed", "axis"),
     'RELAY': ("relay_rest", "coil_volts", "coil_watts", "rating", "axis"),
     'MOTOR': ("running", "motor_type", "volts", "watts", "motor_load", "efficiency", "spin_up", "unrealistic"),
-    'SOLAR': ("use_world", "sunlight", "panel_volts", "max_watts", "unrealistic"),
+    'SOLAR': ("use_world", "sunlight", "panel_watts", "panel_volts", "unrealistic"),
     'CONVERTER': ("running", "out_volts", "max_watts", "efficiency", "min_volts", "axis", "unrealistic"),
     'INVERTER': ("running", "ac_volts", "hertz", "wave_shape", "max_watts", "efficiency", "min_volts", "axis",
                  "unrealistic"),
@@ -89,7 +89,7 @@ LABELS = {
     ('BUZZER', "volts"): "Rated Volts", ('BUZZER', "watts"): "Rated Watts",
     ('RESISTOR', "max_watts"): "Rated Watts",
     ('MOTOR', "volts"): "Rated Volts", ('MOTOR', "watts"): "Rated Watts",
-    ('PUMP', "axis"): "Pushes Toward", ('SOLAR', "max_watts"): "Watts in Full Sun",
+    ('PUMP', "axis"): "Pushes Toward", 
     **{(role, "rating"): "Rating (A)" for role in ('INDUCTOR', 'DIODE', 'RELAY', 'RECTIFIER', 'PWM', 'TRANSISTOR')},
     ('CABLE', "rating"): "Rating (A)", ('PIPE', "rating"): "Rating (psi)",
     ('PUMP', "psi"): "Top Pressure (psi)", ('PUMP', "max_gpm"): "Top Flow (gpm)",
@@ -158,6 +158,18 @@ CONNECT = (('TOUCH', "Touching", "Meshes that touch or overlap connect"),
 
 KINDS = (('DC', "DC", "Direct current: always the same way"),
          ('AC', "AC", "Alternating current: swings back and forth. Volts and amps are RMS values"))
+
+
+def _rated(self):
+    if not self.max_watts:
+        return self.panel_most
+    return self.max_watts if self.unrealistic or not self.panel_most else min(self.max_watts, self.panel_most)
+
+
+def _rate(self, watts):
+    # At the top it follows the size again. 0 already means that, so the least is a trace.
+    full = self.panel_most and watts >= self.panel_most * 0.9995 and not (self.unrealistic and watts > self.panel_most * 1.0005)
+    self.max_watts = 0.0 if full else max(watts, 0.001)
 
 
 class FlowPart(bpy.types.PropertyGroup):
@@ -310,6 +322,11 @@ class FlowPart(bpy.types.PropertyGroup):
     panel_volts: FloatProperty(name="Volts at Best Power", default=36.0, min=0.1)
     max_watts: FloatProperty(name="Max Watts", default=0.0, min=0.0,
                              description="0 works it out from the mesh size")
+    panel_most: FloatProperty()         # watts that the size of a panel allows, as last measured
+    panel_watts: FloatProperty(name="Rated Watts", min=0.0, precision=1, step=100, options=set(),
+                               get=_rated, set=_rate,
+                               description="What the panel gives in full sun. Its size sets the most, and you can turn it "
+                                           "down from there. Unrealistic Amounts lets it go higher")
     out_volts: FloatProperty(name="Volts Out", default=12.0, min=0.1)
     ac_volts: FloatProperty(name="Volts Out (RMS)", default=120.0, min=0.1)
     min_volts: FloatProperty(name="Lowest Volts In", default=0.0, min=0.0,
@@ -341,16 +358,11 @@ def _shown(self, _context):
     if old and old.get('flow_kind') == 'CARRIERS':      # calculated before version 0.7.0
         build.set_shown(old, self.show_particles)
         build.set_shown(self.electric_field, self.show_field)
-    show_look(self)
-
-
-def show_look(net):
-    for result, now in ((net.fluid_carriers, net.look), (net.electric_carriers, net.power_look)):
-        look.apply(result, now, net.show_field, net.show_particles)
+    look.show(self)
 
 
 def _look(self, _context):
-    show_look(self.id_data.flow_net)
+    look.show(self.id_data.flow_net)
 
 
 def _paint(self, _context):
@@ -374,7 +386,9 @@ def _paint_fluid(self, context):
 
 def _paint_power(self, context):
     if self.electric_carriers:
-        _show_colors(self.power_look)
+        if self.electric_color != 'SIGNAL':
+            _show_colors(self.power_look)
+        look.show(self)
     _paint(self, context)
 
 
@@ -490,6 +504,9 @@ class FlowNet(bpy.types.PropertyGroup):
     connect: EnumProperty(name="Connect By", items=CONNECT, default='BOTH', update=_changed)
     suggest: BoolProperty(name="Suggest Fixes", default=True,
                           description="Try out fixes for what the circuit check finds, and offer the ones that work")
+    mend: BoolProperty(name="Cables Reconnect", default=True,
+                       description="When a part in the middle of a way is deleted, its cable or pipe goes on to the next "
+                                   "part in the node chart. Undo brings back both")
     follow: BoolProperty(name="Cables Follow Parts", default=True,
                          description="Keep the ends of cables and pipes on the parts that they touch when those "
                                      "move. Their length changes along")
@@ -521,8 +538,10 @@ class FlowNet(bpy.types.PropertyGroup):
     viscosity: FloatProperty(name="Viscosity (Pa s)", default=0.001, min=1e-6, precision=5)
     reactions: CollectionProperty(type=FlowReaction)
     chemicals: CollectionProperty(type=FlowChemical)
-    electric_color: EnumProperty(name="Electricity", default='POTENTIAL', update=_paint_power, items=(
-        ('POTENTIAL', "Volts", ""), ('FLOW', "Amps", ""), ('LOSS', "Watts Lost", "")))
+    electric_color: EnumProperty(name="Electricity", default='SIGNAL', update=_paint_power, items=(
+        ('POTENTIAL', "Volts", ""), ('FLOW', "Amps", ""), ('LOSS', "Watts Lost", ""),
+        ('SIGNAL', "Signals", "A new color after every component that changes the electricity. The oscilloscope "
+                              "draws each signal in the same color")))
     fluid_color: EnumProperty(name="Fluid", default='POTENTIAL', update=_paint_fluid, items=(
         ('POTENTIAL', "Pressure", ""), ('FLOW', "Flow", ""), ('LOSS', "Watts Lost", ""),
         ('MIXTURE', "Mixture", "Blend the colors of the chemicals"),
@@ -594,7 +613,10 @@ def measure(obj, shape, unit):
     if part.role == 'BATTERY':
         text = batteries.Limits(part, shape.bulk() * unit ** 3 * 1000).text()
     elif part.role in model.RATED:
-        text = components.Rating(part, part.role, shape, unit).text
+        rating = components.Rating(part, part.role, shape, unit)
+        text = rating.text
+        if part.role == 'SOLAR' and abs(part.panel_most - rating.most) > 1e-4 * rating.most:
+            part.panel_most = rating.most
     elif part.role in {'PIPE', 'CABLE'}:
         path = geometry.tube(shape)[0]
         hold, flow, conduct = (x * unit for x in geometry.bore(shape))
@@ -635,7 +657,7 @@ def run(context):
         field, carriers = display.bake(sim, domain, context.scene)
         setattr(net, f"{key}_field", field)
         setattr(net, f"{key}_carriers", carriers)
-    show_look(net)
+    look.show(net)
     if bool(net.electric_carriers) != bool(net.fluid_carriers):
         net.look_page = 'ELECTRIC' if net.electric_carriers else 'FLUID'
     for obj in model.parts_in(context.scene):
@@ -653,7 +675,8 @@ def run(context):
     for k in reversed(range(len(traces))):      # their parts were deleted
         if traces[k].part is None or traces[k].part.name not in context.scene.objects:
             traces.remove(k)
-    net.scope.view = 'RUN'
+    if net.scope.view == 'CLOSE':
+        net.scope.view = 'ROLL'
     if any((p.hertz or p.role == 'PWM') and not p.off for p in sim.parts['ELECTRIC'].values()) and net.electric_field:
         scope.capture(context, context.scene.frame_current)
         net.scope.view = 'CLOSE'
@@ -1240,6 +1263,7 @@ class FLOW_PT_network(FlowPanel, bpy.types.Panel):
         layout.use_property_split = True
         layout.prop(net, "connect")
         layout.prop(net, "follow")
+        layout.prop(net, "mend")
         col = layout.column(align=True)
         col.prop(net, "frame_start")
         col.prop(net, "frames")
@@ -1538,8 +1562,11 @@ class FLOW_PT_color(LookPanel, bpy.types.Panel):
         if net.look_page == 'ELECTRIC':
             col = layout.column(align=True)
             col.label(text="Electricity shows")
-            _choices(col, net, "electric_color", 3)
-            _own_color(layout, net.power_look)
+            _choices(col, net, "electric_color", 2)
+            if net.electric_color == 'SIGNAL':
+                layout.label(text="Same colors as on the oscilloscope", icon='FORCE_HARMONIC')
+            else:       # one color for all would hide the signals
+                _own_color(layout, net.power_look)
             return
         col = layout.column(align=True)
         col.label(text="Fluid shows")
@@ -1705,7 +1732,7 @@ NODE_FIELDS = {**FIELDS, 'BATTERY': ("technology", "volts", "fill"),
                'CAPACITOR': ("capacitor_type", "microfarads"), 'INDUCTOR': ("millihenries",),
                'DIODE': ("diode_type",), 'LED': ("led_color", "led_amps"),
                'FUSE': ("fuse_amps", "fuse_speed"), 'RELAY': ("relay_rest", "coil_volts"),
-               'MOTOR': ("running", "motor_type", "volts", "watts"), 'SOLAR': ("use_world", "sunlight", "panel_volts"),
+               'MOTOR': ("running", "motor_type", "volts", "watts"), 'SOLAR': ("use_world", "sunlight", "panel_watts", "panel_volts"),
                'CONVERTER': ("running", "out_volts"),
                'INVERTER': ("running", "ac_volts", "hertz", "wave_shape"),
                'RECTIFIER': ("rectifier_type", "smoothing"), 'PWM': ("running", "duty", "khz"),
@@ -1932,7 +1959,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
 
 
 CLASSES = (*sun.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
-           *scope.CLASSES, *tags.CLASSES, *guide.CLASSES, FlowNet,
+           *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, FlowNet,
            FLOW_OT_run,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
@@ -1969,9 +1996,12 @@ def register():
     bpy.types.NODE_HT_header.append(draw_header)
     nodes.start()
     anchor.start()
+    mend.start()
     fix.start()
     live.start()
     scope.start()
+    scope_view.start()
+    hover.start()
     workspace.start()
     styles.start()
     tags.start()
@@ -1984,9 +2014,12 @@ def unregister():
     tags.stop()
     styles.stop()
     workspace.stop()
+    hover.stop()
+    scope_view.stop()
     scope.stop()
     live.stop()
     fix.stop()
+    mend.stop()
     anchor.stop()
     nodes.stop()
     bpy.types.NODE_HT_header.remove(draw_header)

@@ -187,6 +187,16 @@ def _known(obj, path, line):
     return np.abs(line @ world[:3, :3].T + world[:3, 3] - path).max() < 1e-4
 
 
+class still:
+    """While active, no end follows anything."""
+
+    def __enter__(self):
+        self.old, _state['busy'] = _state['busy'], True
+
+    def __exit__(self, *_):
+        _state['busy'] = self.old
+
+
 # ---- following
 
 def follow(scene, moved=None):

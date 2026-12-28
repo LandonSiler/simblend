@@ -495,6 +495,26 @@ def bring(context, name):
                     bpy.ops.node.view_selected()
 
 
+def canvas_of(region):
+    """The labels in a 3D view, with the places to click."""
+    return _places.get(region.as_pointer())
+
+
+def choose(context, obj, extend=False):
+    """Select a part, show its node and let its label glow for a moment."""
+    if obj is None:
+        return
+    if not (extend and obj.select_get()):
+        for other in () if extend else context.selected_objects:
+            other.select_set(False)
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+    else:
+        obj.select_set(False)
+    bring(context, obj.name)
+    flash(obj.name)
+
+
 class FLOW_OT_tag_click(bpy.types.Operator):
     bl_idname = "flow_sim.tag_click"
     bl_label = "Select by Label"
@@ -511,15 +531,7 @@ class FLOW_OT_tag_click(bpy.types.Operator):
         obj = found and context.view_layer.objects.get(found[5])
         if obj is None:
             return {'PASS_THROUGH'}
-        if not (event.shift and obj.select_get()):
-            for other in () if event.shift else context.selected_objects:
-                other.select_set(False)
-            obj.select_set(True)
-            context.view_layer.objects.active = obj
-        else:
-            obj.select_set(False)
-        bring(context, obj.name)
-        flash(obj.name)
+        choose(context, obj, event.shift)
         return {'FINISHED'}
 
 

@@ -101,9 +101,9 @@ class Rating:
             self.text = f"Can shed about {short(self.watts)} W of heat"
         elif role == 'SOLAR':
             size = widest(shape)
-            most = SUN * PANEL * size * unit ** 2
-            self.watts = self._pick(s.max_watts, most, 1, "W")
-            self.text = f"Up to {short(self.watts)} W in full sun"
+            self.most = SUN * PANEL * size * unit ** 2
+            self.watts = self._pick(s.max_watts, self.most, 1, "W")
+            self.text = f"Its size allows up to {short(self.most)} W in full sun"
         elif role in {'CONVERTER', 'INVERTER'}:
             self.watts = self._pick(s.max_watts, CONVERTER * litres, 1, "W")
             self.text = f"Up to {short(self.watts)} W"

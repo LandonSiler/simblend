@@ -5,6 +5,7 @@ A run keeps the state at the start of every frame. While Blender has nothing els
 works out frames ahead of the playhead, so playback only has to show them. After a change it
 goes back to the state of the current frame and continues from there with the new settings.
 """
+import math
 import time
 
 import bpy
@@ -21,7 +22,7 @@ SHARE = 0.25                # of the time that work ahead may take during playba
 ARRAYS = ('head', 'q', 'table', 'level', 'conc', 'life', 'state', 'energy')
 # Settings that say how a part starts. A change starts that part again.
 STARTS = {'TANK': ("fill", "contents", "behavior"), 'BATTERY': ("fill",), 'CAPACITOR': ("start_volts",)}
-OURS = {'measured', 'tie_a', 'tie_b'}         # written by the add-on itself
+OURS = {'measured', 'tie_a', 'tie_b', 'panel_most', 'panel_watts'}         # written by the add-on itself
 HOLDING = ("TRANSFORM_OT_", "NODE_OT_", "FLOW_SIM_OT_", "VIEW3D_OT_")
 
 _run = None                 # the Run of the scene in use
@@ -153,6 +154,7 @@ class Run:
         self.records, self.states, self.notes, self.rides = {}, [], [], {}
         self.points, self.routes, self.tops, self.mode = {}, {}, {}, {}
         self.shown, self.close_up, self.probe = None, None, None
+        self.waves = []             # (wave from which it counts, values, info) of the close looks so far
         self.version = 0            # changes with every new frame, for caches
         self.cache, self.start = {}, 1
         self.last = 0               # the frame the playhead was at
@@ -463,6 +465,10 @@ class Run:
                 if found:
                     data, dt, hertz = found
                     self.close_up = data, (len(data), dt, hertz, self.probe['frame'])
+                    # What has already run through the screen stays as it was.
+                    since = math.ceil(scope.phase(scene)) if _playing() and self.waves else -math.inf
+                    self.waves = [w for w in self.waves if w[0] < since and w[1].shape[1] == data.shape[1]][-40:]
+                    self.waves.append((since, *self.close_up))
                     self.probe['done'] = True
                     nodes.redraw()
                     return True
@@ -490,7 +496,7 @@ def _playing():
 
 def _held():
     """Whether the user is in the middle of dragging something."""
-    return any(op is not None and op.bl_idname.startswith(HOLDING) for w in bpy.context.window_manager.windows
+    return any(op is not None and op.bl_idname.startswith(HOLDING) and not op.bl_idname.endswith("_watch") for w in bpy.context.window_manager.windows
                for op in getattr(w, 'modal_operators', ()))
 
 
@@ -600,8 +606,10 @@ def _open(scene, run):
     net = scene.flow_net
     if bool(net.electric_carriers) != bool(net.fluid_carriers):
         net.look_page = 'ELECTRIC' if net.electric_carriers else 'FLUID'
-    if any(p.hertz and not p.off for p in run.sim.parts['ELECTRIC'].values()):
+    if any((p.hertz or p.role == 'PWM') and not p.off for p in run.sim.parts['ELECTRIC'].values()):
         net.scope.view = 'CLOSE'
+    elif net.scope.view == 'CLOSE':
+        net.scope.view = 'ROLL'
     for window in bpy.context.window_manager.windows:
         if window.workspace.name == workspace.NAME:
             show_colors(window.screen)

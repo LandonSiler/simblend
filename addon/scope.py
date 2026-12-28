@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The oscilloscope, an editor of its own that fits in any area or window.
+"""The oscilloscope, an editor of its own that fits in any area or window. scope_view.py draws it.
 
 Blender has no way to add a new kind of editor, but every kind of node tree shows up as one.
 So the oscilloscope is a node editor for a tree that never exists, and draws over its space.
 
-Whole Run draws the values that are stored for every frame. One wave of the mains is
-far shorter than a frame, so Close Up works the network out again in tiny steps, starting
-from the state that it had at one frame.
+Roll and Whole Run draw the values that are stored for every frame. One wave of the mains is
+far shorter than a frame, so Waves works the network out again in tiny steps, starting from
+the state that it had at one frame.
 """
 import math
 
@@ -17,10 +17,9 @@ from . import display, model, slow
 
 STEPS = 320         # in each wave
 SETTLE = 4          # waves that pass before the picture begins
-COLORS = ((1.0, 0.82, 0.2), (0.25, 0.8, 1.0), (1.0, 0.4, 0.75), (0.45, 0.95, 0.45),
-          (1.0, 0.55, 0.2), (0.75, 0.6, 1.0))
 EDITOR = 'FlowScopeTree'
-UNITS = {'VOLTS': "V", 'AMPS': "A", 'WATTS': "W", 'INPUT': "V", 'RIPPLE': "V"}
+STEPPING = {'RESISTOR', 'INDUCTOR', 'DIODE', 'TRANSISTOR'}      # the volts before and after these say more than the difference
+UNITS = {'VOLTS': "V", 'AMPS': "A", 'WATTS': "W", 'INPUT': "V", 'OUTPUT': "V", 'RIPPLE': "V"}
 
 
 # ---- the short run in tiny steps
@@ -67,8 +66,8 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE, watch=None):
     """Follow the electricity in steps far shorter than a wave.
 
     Gives None after every step, so a caller can do something else in between, and at last
-    (values, step length, frequency). The values are (steps, parts, 3): volts, amps and volts
-    on the In side. Without alternating current or PWM they cover window seconds. watch gets
+    (values, step length, frequency). The values are (steps, parts, 4): volts, amps and the volts
+    to ground on the In side and on the Out side. Without alternating current or PWM they cover window seconds. watch gets
     (network, potentials, flows, step length) of every one of these steps.
     """
     net = sim.net
@@ -111,7 +110,7 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE, watch=None):
         dt, count, skip = 1 / hertz / fine, int(waves * fine) + 1, settle * fine
     else:
         dt, count, skip = window / 800, 801, 0
-    out, q = np.zeros((count, len(parts), 3)), None
+    out, q = np.zeros((count, len(parts), 4)), None
     bridges = [p for p in parts if p.splits and not p.off]
     for step in range(skip + count):
         sim.instant = step * dt
@@ -137,7 +136,7 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE, watch=None):
 def _follow_pulses(sim, parts, chops, hertz, waves, fine, settle, watch=None):
     """The same for PWM. Steps end just where a switch turns on or off, so no pulse gets too long."""
     dt, count, skip = 1 / hertz / fine, int(waves * fine) + 1, settle * fine
-    out, q, edges = np.zeros((count, len(parts), 3)), None, set()
+    out, q, edges = np.zeros((count, len(parts), 4)), None, set()
     for part in chops:
         own, half = part.obj.flow_part.khz * 1000, part.obj.flow_part.duty / 200
         for turn in range(int((settle + waves) * own / hertz) + 2):
@@ -222,24 +221,23 @@ def _balance(sim, parts, hertz, fine, edges):
 
 
 def _probe(part, head, q):
-    """Volts, amps and In side volts of a part at one instant."""
+    """Volts, amps and the volts to ground on the In and Out side of a part at one instant."""
+    here = head[part.nodes[0]]
     if part.role in model.TUBES:
         flows = [q[row[0]] for row in part.segments]
-        return head[part.nodes[0]], max(flows, key=abs, default=0.0), 0.0
-    here, amps = head[part.nodes[0]], q[part.main]
+        return here, max(flows, key=abs, default=0.0), here, here
+    there, amps = head[part.nodes[1]] if len(part.nodes) > 1 else here, q[part.main]
     if part.off:
-        return here, 0.0, here
+        return here, 0.0, here, there
     if len(part.nodes) > 1 and part.role in {'SENSOR', 'POTENTIOMETER'}:
-        return head[part.nodes[1]], amps, here
+        return there, amps, here, there
     if part.role in model.LINKED or part.splits:
         if part.role == 'RECTIFIER' and part.splits and part.second is not None:
             amps = amps - q[part.second]        # what its own capacitor takes stays inside
         if part.role == 'PWM':
             amps = amps + q[part.second]        # through its transistor or its diode
-        return head[part.nodes[1]], amps, here
-    if len(part.nodes) > 1:
-        return here - head[part.nodes[1]], amps, here
-    return here, amps, here
+        return there, amps, here, there
+    return here - there if len(part.nodes) > 1 else here, amps, here, there
 
 
 # ---- what to show
@@ -258,31 +256,111 @@ def _close_up(field):
            field.get('flow_scope_stamp', 0))
     if _cache.get('key') != key:
         steps = int(field['flow_scope_info'][0])
-        _cache.update(key=key, data=np.array(field['flow_scope'][:]).reshape(steps, -1, 3))
+        _cache.update(key=key, data=np.array(field['flow_scope'][:]).reshape(steps, len(field['flow_part_names']), -1))
     return _cache['data'], field['flow_scope_info'][:]
 
 
+def channels(context, field):
+    """[(name, what)] to show now, or a note."""
+    scope, names = context.scene.flow_net.scope, list(field['flow_part_names'])
+    if any(row.part for row in scope.traces):
+        wanted = [(row.part.name, row.show) for row in scope.traces if row.use and row.part and row.part.name in names]
+        return wanted or "No channel is on"
+    obj = context.view_layer.objects.active
+    if obj is None or obj.name not in names:
+        return "Select an electric part, or add channels"
+    return [(obj.name, what) for what in usual(field['flow_part_roles'][names.index(obj.name)])]
+
+
+def usual(role):
+    """What tells the most about a part."""
+    if role in model.LINKED:
+        return 'INPUT', 'VOLTS', 'AMPS'
+    if role in STEPPING:        # both of its sides, as you would hold two probes there
+        return 'INPUT', 'OUTPUT', 'AMPS'
+    return 'VOLTS', 'AMPS'
+
+
+def meant(role, what, free=False):
+    """(short words for where a signal is measured, whether it is between the two sides of the part).
+
+    free: nothing is connected to its Out side, so that leads to ground."""
+    if what == 'INPUT':
+        return "volts coming in, to ground", False
+    if what == 'OUTPUT' or what == 'VOLTS' and role in model.LINKED | {'SENSOR', 'POTENTIOMETER'}:
+        return "volts going out, to ground", False
+    if what == 'VOLTS':
+        return ("volts across it, In minus Out", True) if role in display.IN_LINE and not free else ("volts to ground", False)
+    return {'AMPS': "amps through it", 'WATTS': "watts", 'RIPPLE': "ripple, the swing of its volts"}[what], False
+
+
+def picked(data, k, what):
+    """The values of one channel out of a close look (steps, parts, volts amps in out)."""
+    volts = data[:, k, 0]
+    if what == 'WATTS':
+        return volts * data[:, k, 1]
+    if what == 'RIPPLE':
+        return volts - volts.mean()
+    at = {'VOLTS': 0, 'AMPS': 1, 'INPUT': 2, 'OUTPUT': 3}[what]
+    return data[:, k, at if at < data.shape[2] else 0]
+
+
+def rows_of(table, k, role, what):
+    """The values of one channel at every frame."""
+    key = {'AMPS': 'flow', 'WATTS': 'watts', 'INPUT': 'entry', 'OUTPUT': 'exit', 'RIPPLE': 'ripple'}.get(
+        what, 'across' if role in display.IN_LINE else 'pot')
+    if key == 'watts' and role in display.IN_LINE:
+        key = 'loss'
+    at = model.COLUMNS.index(key)
+    if at >= table.shape[2]:        # calculated before version 0.15.0
+        at = model.COLUMNS.index('across' if what == 'INPUT' else 'pot') if key in {'entry', 'exit'} else 0
+    return table[:, k, at]
+
+
+def run_of(context, field):
+    """(table, first frame) of what is worked out so far."""
+    now = display.live.get(field.name)
+    if hasattr(now, 'swing'):       # slow motion shows one moment, the run goes on behind it
+        return now.run.tables('ELECTRIC')[0], now.run.span()[0]
+    return display.table_of(field)[0], display.span(field)[0]
+
+
+def frame_of(scene):
+    return scene.flow_net.slow_frame if scene.flow_net.slow else scene.frame_current
+
+
+def extent(scene, field, first, count):
+    """(first frame, number of frames) that the whole run is going to have."""
+    if not field.get('flow_live'):
+        return first, count
+    start = scene.flow_net.frame_start
+    return start, max(scene.frame_end - start + 1, first + count - start, 2)
+
+
+def phase(scene):
+    """How many waves have run through the screen up to now."""
+    if scene.flow_net.slow:
+        return sum(slow.place(scene))
+    return (scene.frame_current_final - scene.flow_net.frame_start) / slow.fps(scene) * scene.flow_net.scope.rate
+
+
+def field_of(context):
+    """The electric network, or None while there is nothing to measure."""
+    field = context.scene.flow_net.electric_field
+    return None if field is None or field.get('flow_live') and field.name not in display.live else field
+
+
 def lines(context):
-    """What the scope shows now: (title, seconds, [(name, what, values)], playhead) or a note."""
-    net = context.scene.flow_net
-    scope, field = net.scope, net.electric_field
-    if field is None or field.get('flow_live') and field.name not in display.live:
+    """All that is known of the signals on show: (title, seconds, [(name, what, values)], share of the
+    playhead) or a note."""
+    net, field = context.scene.flow_net, field_of(context)
+    if field is None:
         return "Connect some electric parts to see their signals"
-    names = list(field['flow_part_names'])
-    roles = list(field['flow_part_roles'])
-    wanted = [(row.part.name, row.show) for row in scope.traces if row.use and row.part
-              and row.part.name in names]
-    if not any(row.part for row in scope.traces):
-        obj = context.view_layer.objects.active
-        if obj is None or obj.name not in names:
-            return "Select an electric part, or add channels in the sidebar"
-        wanted = [(obj.name, 'VOLTS'), (obj.name, 'AMPS')]
-        if roles[names.index(obj.name)] in model.LINKED:
-            wanted.insert(1, (obj.name, 'INPUT'))
-    if not wanted:
-        return "No channel is on"
-    out = []
-    if scope.view == 'CLOSE':
+    wanted = channels(context, field)
+    if isinstance(wanted, str):
+        return wanted
+    names, roles = list(field['flow_part_names']), list(field['flow_part_roles'])
+    if net.scope.view == 'CLOSE':
         found = _close_up(field)
         if found is None:
             return "Working it out" if field.get('flow_live') else \
@@ -290,45 +368,20 @@ def lines(context):
         data, (steps, dt, hertz, at) = found
         if data.shape[1] != len(names):
             return "Working it out"
-        for name, what in wanted:
-            k = names.index(name)
-            column = {'VOLTS': 0, 'AMPS': 1, 'INPUT': 2}.get(what)
-            volts = data[:, k, 0]
-            values = volts * data[:, k, 1] if what == 'WATTS' else volts - volts.mean() \
-                if what == 'RIPPLE' else data[:, k, column]
-            out.append((name, what, values))
         kind = "steady" if not hertz else f"{hertz:g} Hz" if hertz < 1000 else f"{hertz / 1000:g} kHz"
-        head = None
-        now = display.live.get(field.name) if net.slow else None
-        if hasattr(now, 'swing'):       # the same moment as in slow motion
-            turns, share = slow.place(context.scene)
-            whole = max(round((steps - 1) * dt * hertz), 1)
-            head = (turns % whole + share) / whole
-        return f"Close Up at frame {at:.0f}, {kind}", (steps - 1) * dt, out, head
-    now = display.live.get(field.name)
-    if hasattr(now, 'swing'):
-        table, (start, frames) = now.run.tables('ELECTRIC')[0], now.run.span()
-    else:
-        table, (start, frames) = display.table_of(field)[0], display.span(field)
-    if not frames:
+        return f"Waves at frame {at:.0f}, {kind}", (steps - 1) * dt, \
+            [(name, what, picked(data, names.index(name), what)) for name, what in wanted], None
+    table, first = run_of(context, field)
+    if not len(table):
         return "Working it out"
-    for name, what in wanted:
-        k = names.index(name)
-        role = roles[k]
-        column = {'AMPS': 'flow', 'WATTS': 'watts', 'INPUT': 'across',
-                  'RIPPLE': 'ripple'}.get(
-            what, 'across' if role in display.IN_LINE else 'pot')
-        if column == 'watts' and role in display.IN_LINE:
-            column = 'loss'
-        at = model.COLUMNS.index(column)
-        out.append((name, what, table[:, k, at if at < table.shape[2] else 0]))
-    head = ((net.slow_frame if net.slow else context.scene.frame_current) - start) / max(frames - 1, 1)
-    alternating = table.shape[2] > 8 and table[:, :, 8].any()
-    return ("Whole Run" + (", AC as RMS values" if alternating else ""),
-            (frames - 1) * field['flow_seconds_per_frame'], out, min(max(head, 0), 1))
+    out = [(name, what, rows_of(table, names.index(name), roles[names.index(name)], what)) for name, what in wanted]
+    start, count = extent(context.scene, field, first, len(table))
+    title = "Whole Run" + (", AC as RMS values" if table.shape[2] > 8 and table[:, :, 8].any() else "")
+    return title, (count - 1) * field['flow_seconds_per_frame'], out, \
+        min(max((frame_of(context.scene) - start) / max(count - 1, 1), 0), 1)
 
 
-# ---- drawing
+# ---- numbers and words
 
 def _round(x):
     """The next 1, 2 or 5 step."""
@@ -338,18 +391,23 @@ def _round(x):
     return next(k * power_ for k in (1, 2, 5, 10) if k * power_ >= x * 0.9999)
 
 
-def scale_of(sets):
-    """(units per division, value at the lowest line) for 8 divisions."""
+def scale_of(sets, count=8):
+    """(units per division, value at the lowest line) for that many divisions."""
     low = min(min(float(v.min()) for v in sets), 0.0)
     high = max(max(float(v.max()) for v in sets), 0.0)
     if low > -0.02 * high:      # small undershoots do not need half the screen
-        step = _round(max(high, 1e-9) / 7.5)
+        step = _round(max(high, 1e-9) / (0.94 * count))
         return step, 0.0
     if high < -0.02 * low:
-        step = _round(-low / 7.5)
-        return step, -8 * step
-    step = _round(max(high, -low) / 3.8)
-    return step, -4 * step
+        step = _round(-low / (0.94 * count))
+        return step, -count * step
+    step = (high - low) / count
+    while True:         # zero stays on a line
+        step = _round(step)
+        under = math.ceil(-low / step - 0.02)
+        if under + math.ceil(high / step - 0.02) <= count:
+            return step, -under * step
+        step *= 1.01
 
 
 def seconds_text(x):
@@ -357,133 +415,6 @@ def seconds_text(x):
         if x >= size * 0.9995:
             return f"{x / size:.3g} {unit}"
     return f"{x * 1e6:.3g} us"
-
-
-def _text(x, y, size, text, color):
-    import blf
-    blf.size(0, size)
-    blf.color(0, *color)
-    blf.position(0, x, y, 0)
-    blf.draw(0, text)
-
-
-def _fit(text, size, wide):
-    import blf
-    blf.size(0, size)
-    if blf.dimensions(0, text)[0] <= wide:
-        return text
-    while text and blf.dimensions(0, text + "...")[0] > wide:
-        text = text[:-1]
-    return text + "..."
-
-
-def draw():
-    """Draw the scope over its whole editor."""
-    context = bpy.context
-    if context.space_data.tree_type != EDITOR:
-        return
-    import gpu
-    from gpu_extras.batch import batch_for_shader
-    ui = context.preferences.system.ui_scale
-    left, right, low, tall = 0, context.region.width, 0, context.region.height
-    for region in context.area.regions:     # these lie on top
-        if region.type == 'UI' and region.width > 1:
-            right -= region.width
-        elif region.type == 'TOOLS' and region.width > 1:
-            left += region.width
-        elif region.type == 'HEADER' and region.alignment == 'BOTTOM':
-            low += region.height
-            tall -= region.height
-        elif region.type == 'HEADER':
-            tall -= region.height
-    legend, size = 190 * ui, 11 * ui
-    if right - left < 1.6 * legend:
-        legend = 0          # too narrow for more than the picture
-    if right - left < 60 * ui or tall < 80 * ui:
-        return
-    flat = gpu.shader.from_builtin('UNIFORM_COLOR')
-    line = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
-
-    def block(x0, y0, x1, y1, color):
-        flat.bind()
-        flat.uniform_float("color", color)
-        batch_for_shader(flat, 'TRI_STRIP',
-                         {"pos": [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]}).draw(flat)
-
-    def stroke(points, color, wide, kind='LINE_STRIP'):
-        line.bind()
-        line.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
-        line.uniform_float("lineWidth", wide)
-        line.uniform_float("color", color)
-        batch_for_shader(line, kind, {"pos": [(float(x), float(y), 0.0) for x, y in points]}).draw(line)
-
-    gpu.state.blend_set('ALPHA')
-    block(left, low, right, low + tall, (0.035, 0.045, 0.05, 1))
-    x0, x1, y0, y1 = left + max(legend, 10 * ui), right - 10 * ui, low + 24 * ui, low + tall - 26 * ui
-    block(x0, y0, x1, y1, (0.01, 0.05, 0.045, 1))
-    grid = [p for k in range(11) for p in ((x0 + (x1 - x0) * k / 10, y0), (x0 + (x1 - x0) * k / 10, y1))]
-    grid += [p for k in range(9) for p in ((x0, y0 + (y1 - y0) * k / 8), (x1, y0 + (y1 - y0) * k / 8))]
-    stroke(grid, (0.25, 0.42, 0.4, 0.45), 1.0 * ui, 'LINES')
-    white, grey = (0.95, 0.97, 0.97, 1), (0.65, 0.72, 0.72, 1)
-    top = low + tall - 17 * ui
-    found = lines(context)
-    if isinstance(found, str):
-        _text(x0 + 12 * ui, (y0 + y1) / 2, size * 1.15, _fit(found, size * 1.15, x1 - x0 - 20 * ui), white)
-        gpu.state.blend_set('NONE')
-        return
-    title, seconds, sets, playhead = found
-    _text(x0, top, size, _fit(title, size, (x1 - x0) * 0.7), grey)
-    _text(x1 - 105 * ui, top, size, f"{seconds_text(seconds / 10)} / div", grey)
-    kinds = [w if w == 'RIPPLE' else UNITS[w] for _n, w, _v in sets]      # ripple has its own scale
-    limits = [_limit(name) if w == 'RIPPLE' else 0.0 for name, w, _v in sets]
-    away = context.scene.flow_net.scope.view == 'CLOSE'      # a Close Up, where ripple swings around zero
-    scales = {kind: scale_of([v for (_n, _w, v), other in zip(sets, kinds) if other == kind]
-                             + [np.array((-x / 2, x / 2) if away else (0, x))
-                                for x, other in zip(limits, kinds) if other == kind and x])
-              for kind in set(kinds)}
-    y = top if legend else -1
-    for k, (name, what, values) in enumerate(sets):
-        color, unit = COLORS[k % len(COLORS)], UNITS[what]
-        step, base = scales[kinds[k]]
-        if limits[k]:
-            for mark in (-limits[k] / 2, limits[k] / 2) if away else (limits[k],):
-                height = y0 + (mark - base) / (8 * step) * (y1 - y0)
-                dots = np.linspace(x0, x1, 80)
-                stroke([(x, height) for x in dots], (*color, 0.7), 1.2 * ui, 'LINES')
-        level = y0 + (np.clip((values - base) / (8 * step), 0, 1)) * (y1 - y0)
-        pick = np.unique(np.linspace(0, len(values) - 1, min(len(values), 1500)).astype(int))
-        along = x0 + (x1 - x0) * pick / max(len(values) - 1, 1)
-        stroke(list(zip(along, level[pick])), (*color, 0.95), 1.8 * ui)
-        if y < low + 12 * ui:
-            continue
-        label = f"{name}{' in' if what == 'INPUT' else ' ripple' if what == 'RIPPLE' else ''}, " \
-                f"{step:g} {unit} / div"
-        _text(left + 10 * ui, y, size, _fit(label, size, legend - 20 * ui), (*color, 1))
-        rms = math.sqrt(float((values ** 2).mean()))
-        mean = float(values.mean())
-        mean = 0.0 if abs(mean) < 1e-4 * rms else mean
-        rows = [(f"{_short(values.min())} to {_short(values.max())} {unit}", grey),
-                (f"average {_short(mean)}, RMS {_short(rms)}", grey)]
-        if what == 'RIPPLE':
-            whole = float(values.max() - values.min()) if away else float(values.max())
-            fine = whole <= limits[k] * 1.02
-            rows = [(f"{_short(whole)} V" + (f" of {_short(limits[k])} V accepted" if limits[k] else ""),
-                     grey if not limits[k] else (0.45, 0.95, 0.5, 1) if fine else (1, 0.35, 0.3, 1))]
-        for text, tone in rows:
-            y -= 14 * ui
-            if y > low + 6 * ui:
-                _text(left + 16 * ui, y, size * 0.92, text, tone)
-        y -= 20 * ui
-    for unit, (step, base) in scales.items():
-        zero = y0 - base / (8 * step) * (y1 - y0)
-        stroke([(x0, zero), (x1, zero)], (0.6, 0.75, 0.72, 0.5), 1.2 * ui)
-    if playhead is not None:
-        x = x0 + (x1 - x0) * playhead
-        stroke([(x, y0), (x, y1)], (0.35, 0.6, 1.0, 0.9), 1.5 * ui)
-    for k in range(0, 11, 2):
-        _text(x0 + (x1 - x0) * k / 10 - (0 if k == 0 else 14 * ui if k < 10 else 40 * ui), low + 8 * ui,
-              size * 0.9, seconds_text(seconds * k / 10) if k else "0", grey)
-    gpu.state.blend_set('NONE')
 
 
 def _limit(name):
@@ -503,9 +434,13 @@ def places():
             if a.type == 'NODE_EDITOR' and a.ui_type == EDITOR]
 
 
-def _redraw(_self, _context):
+def redraw():
     for _window, area in places():
         area.tag_redraw()
+
+
+def _redraw(_self, _context):
+    redraw()
 
 
 def _region(area):
@@ -580,10 +515,7 @@ def draw_header(self, context):
     """What the header of the oscilloscope offers."""
     if context.space_data.tree_type != EDITOR:
         return
-    layout, scope = self.layout, context.scene.flow_net.scope
-    layout.row(align=True).prop(scope, "view", expand=True)
-    layout.operator("flow_sim.channel", text="Add Selected Part", icon='ADD')
-    row = layout.row(align=True)
+    row = self.layout.row(align=True)
     row.operator("flow_sim.scope", text="", icon='WINDOW').detach = True
     row.operator("flow_sim.scope", text="", icon='X')
 
@@ -592,23 +524,29 @@ class FlowTrace(bpy.types.PropertyGroup):
     use: bpy.props.BoolProperty(name="Show", default=True, update=_redraw)
     part: bpy.props.PointerProperty(name="Part", type=bpy.types.Object, update=_redraw)
     show: bpy.props.EnumProperty(name="Signal", default='VOLTS', update=_redraw, items=(
-        ('VOLTS', "Volts", "Between both sides of a component, or on the Out side of a converting part"),
+        ('VOLTS', "Volts", "Between both sides of a component, or from the Out side of a converting part to ground"),
         ('AMPS', "Amps", "Through the part"), ('WATTS', "Watts", "Volts times amps"),
-        ('INPUT', "Volts In", "On the In side"),
+        ('INPUT', "Volts In", "From the In side to ground"),
         ('RIPPLE', "Ripple", "Only what the volts swing around their average, with the most that a capacitor "
-                             "is set to accept as dotted lines")))
+                             "is set to accept as dotted lines"),
+        ('OUTPUT', "Volts Out", "From the Out side to ground")))
 
 
 class FlowScope(bpy.types.PropertyGroup):
-    view: bpy.props.EnumProperty(name="View", default='RUN', update=_redraw, items=(
-        ('RUN', "Whole Run", "Every frame of the calculation"),
-        ('CLOSE', "Close Up", "The true waves within a fraction of a second")))
+    view: bpy.props.EnumProperty(name="View", default='ROLL', update=_redraw, items=(
+        ('ROLL', "Roll", "Draws the signals while the scene plays, frame by frame", '', 2),
+        ('CLOSE', "Waves", "The true pulses and waves, slowed down so that you can watch them run", '', 1),
+        ('RUN', "Whole Run", "Every frame from the first to the last", '', 0)))
+    span: bpy.props.FloatProperty(name="Seconds Across", default=4.0, min=0.5, max=120.0, update=_redraw,
+                                  description="How much playing time fits on the screen of Roll")
+    rate: bpy.props.FloatProperty(name="Waves per Second", default=1.0, min=0.02, max=20.0, update=_redraw,
+                                  description="How fast the waves run through the screen while the scene plays")
     waves: bpy.props.IntProperty(name="Waves", default=3, min=1, max=20,
-                                 description="How many waves of alternating current, or pulses of PWM, a "
-                                             "capture holds")
+                                 description="How many waves of alternating current, or pulses of PWM, fit "
+                                             "on the screen")
     follow: bpy.props.EnumProperty(name="Follow", default='PULSES', update=_redraw, items=(
-        ('PULSES', "PWM Pulses", "Close Up shows the pulses, and alternating current as RMS values"),
-        ('WAVES', "AC Waves", "Close Up shows the waves, and PWM as its average")))
+        ('PULSES', "PWM Pulses", "Shows the pulses, and alternating current as RMS values"),
+        ('WAVES', "AC Waves", "Shows the waves, and PWM as its average")))
     window: bpy.props.FloatProperty(name="Window (ms)", default=100.0, min=0.001,
                                     description="Length of a capture without alternating current")
     traces: bpy.props.CollectionProperty(type=FlowTrace)
@@ -639,7 +577,7 @@ class FLOW_OT_capture(bpy.types.Operator):
 class FLOW_OT_channel(bpy.types.Operator):
     bl_idname = "flow_sim.channel"
     bl_label = "Oscilloscope Channel"
-    bl_description = "Add the volts and amps of the selected part, or remove a channel"
+    bl_description = "Show the signals of the selected part, or remove a channel"
     bl_options = {'REGISTER', 'UNDO'}
     index: bpy.props.IntProperty(default=-1, options={'HIDDEN', 'SKIP_SAVE'})
 
@@ -655,7 +593,7 @@ class FLOW_OT_channel(bpy.types.Operator):
             self.report({'ERROR'}, "Select an electric part first")
             return {'CANCELLED'}
         have = {(row.part, row.show) for row in rows}
-        for what in ('VOLTS', 'AMPS'):
+        for what in usual(obj.flow_part.role):
             if (obj, what) not in have:
                 row = rows.add()
                 row.part, row.show = obj, what
@@ -673,17 +611,24 @@ class FLOW_PT_scope(bpy.types.Panel):
         return context.space_data.tree_type == EDITOR
 
     def draw(self, context):
+        from . import scope_view
         layout, scope = self.layout, context.scene.flow_net.scope
         layout.row().prop(scope, "view", expand=True)
+        layout.operator("flow_sim.scope_run", text="Run" if scope_view.resting(context) else "Stop",
+                        icon='PLAY' if scope_view.resting(context) else 'PAUSE')
         field = context.scene.flow_net.electric_field
         found = field and _close_up(field)
         hertz = found and found[1][2]
         if not (field and field.get('flow_live')):      # live, it follows along by itself
             layout.operator("flow_sim.capture", icon='RESTRICT_RENDER_OFF')
         col = layout.column(align=True)
-        col.prop(scope, "waves")
-        if not hertz:
-            col.prop(scope, "window")
+        if scope.view == 'ROLL':
+            col.prop(scope, "span")
+        elif scope.view == 'CLOSE':
+            col.prop(scope, "waves")
+            col.prop(scope, "rate")
+            if not hertz:
+                col.prop(scope, "window")
         roles = {o.flow_part.role for o in model.parts_in(context.scene)}
         if 'PWM' in roles and roles & {'GENERATOR', 'INVERTER'}:
             layout.row().prop(scope, "follow", expand=True)
@@ -701,20 +646,12 @@ class FLOW_PT_scope(bpy.types.Panel):
 
 CLASSES = (FlowTrace, FlowScope, FLOW_OT_capture, FLOW_OT_channel, FLOW_OT_scope, FLOW_PT_scope,
            FlowScopeTree)
-_handle = None
 
 
 def start():
-    global _handle
-    if not bpy.app.background:
-        _handle = bpy.types.SpaceNodeEditor.draw_handler_add(draw, (), 'WINDOW', 'POST_PIXEL')
     bpy.types.NODE_HT_header.append(draw_header)
 
 
 def stop():
-    global _handle
     bpy.types.NODE_HT_header.remove(draw_header)
-    if _handle:
-        bpy.types.SpaceNodeEditor.draw_handler_remove(_handle, 'WINDOW')
-        _handle = None
     _cache.clear()

@@ -35,7 +35,7 @@ ROUGHNESS = {'PLASTIC': 1.5e-6, 'COPPER': 1.5e-6, 'STEEL': 4.5e-5, 'IRON': 2.6e-
 LIQUIDS = {'WATER': (998.0, 1.0e-3), 'SEAWATER': (1025.0, 1.07e-3), 'GLYCOL': (1070.0, 5.0e-3),
            'OIL': (870.0, 0.05), 'HONEY': (1420.0, 10.0)}
 COLUMNS = ('pot', 'flow', 'watts', 'loss', 'fill', 'store', 'speed', 'across', 'hertz', 'state', 'coil', 'ripple',
-           'warmth', 'push', 'light', 'azimuth', 'elevation')
+           'warmth', 'push', 'light', 'azimuth', 'elevation', 'entry', 'exit')
 PUSH_EVERY = 10     # frames between two looks at where a charging battery ends up
 STATE = ('charge', 'amps', 'turn', 'heat', 'blown', 'pulled', 'want', 'limit', 'load', 'supply')
 KEPT = STATE + ('energy', 'volume', 'speed')      # carried from one frame to the next
@@ -1463,6 +1463,9 @@ class Simulation:
         through = max((abs(q[x[0]]) for x in part.segments), default=0.0) \
             if role in TUBES else amount if len(part.nodes) > 1 else (joined + amount) / 2
         pot = max(head[n] for n in part.nodes)
+        entry = leave = pot
+        if domain == 'ELECTRIC' and role not in TUBES and len(part.nodes) > 1:
+            entry, leave = head[part.nodes[0]], head[part.nodes[1]]
         fill = store = speed = watts = level = 0.0
         lost = sum(loss[x[0]] for x in part.segments)
         if domain == 'ELECTRIC':
@@ -1511,7 +1514,7 @@ class Simulation:
                 lost = loss[part.main]
             pot -= self.weight * z
         return (pot, through, watts, lost, fill, store, speed, across, part.hertz, state, coil, 0.0,
-                warmth, part.push, *self._light(part)), level
+                warmth, part.push, *self._light(part), entry, leave), level
 
     def _ripples(self, head, q):
         """{capacitor or rectifier: volts from the lowest to the highest point of its ripple}."""

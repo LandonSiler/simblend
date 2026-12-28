@@ -5,7 +5,7 @@ import math
 import bpy
 import numpy as np
 
-from . import build, geometry, look
+from . import build, geometry, look, signals
 from .model import COLUMNS, GALLON, GPM, PSI, TUBES
 
 RAMPS = {
@@ -45,7 +45,14 @@ class Stored:
         mixture = table_of(self.obj)[1]
         return mixture[np.arange(len(self.owner))[:, None], self.owner, self.chemicals.index(name)]
 
+    def signals(self):
+        kept = self.obj.get('flow_point_signals')
+        return np.zeros(self.owner.shape, int) if kept is None else \
+            np.broadcast_to(np.array(kept[:], int), self.owner.shape)
+
     def amount(self, mode):
+        if mode == 'SIGNAL':
+            mode = 'POTENTIAL'
         if mode == 'LOSS':
             return table_of(self.obj)[0][np.arange(len(self.owner))[:, None], self.owner,
                                          COLUMNS.index('loss')]
@@ -108,6 +115,10 @@ def tones(values, net, top):
             note = f"No part holds {name or 'the chemical to color by'}, " \
                    "so the fluid shows as plain water"
             color, value = plain
+    elif mode == 'SIGNAL':      # a color for each signal, dark where nothing is on
+        volts = np.abs(values.amount('POTENTIAL'))
+        value = volts / (volts + 0.4)
+        color = signals.LIGHTS[values.signals() % len(signals.LIGHTS)] * (0.08 + 0.92 * value[..., None])
     else:
         value = np.clip(values.amount(mode) / max(top, 1e-12), 0, 1)
         color = ramp(values.domain, value)
@@ -192,6 +203,9 @@ class Points:
             add(points, k, spacing * (0.2 if store else 0.14), (node, node), branches + k, node,
                 jitter=jitter, spacing=spacing, gap=spacing if store else 0.0)
         columns = [np.concatenate(x) for x in zip(*rows)]
+        found = {} if fluid else signals.of(sim)
+        self.signals = np.concatenate([signals.halves(parts[row[1][0]], row[0], found[parts[row[1][0]].obj.name])
+                                       for row in rows]) if found else None
         self.place, self.owner, self.radius = columns[0], columns[1].astype(int), columns[2]
         self.nodes = columns[3].astype(int), columns[4].astype(int)
         self.share, self.flow, self.cell = columns[5], columns[6].astype(int), columns[7].astype(int)
@@ -216,7 +230,12 @@ class Values:
         self.shown[:, at] = np.clip((level[:, points.owner[at]] - points.place[at, 2]) / points.gap
                                     + 0.5, 0, 1)
 
+    def signals(self):
+        return np.broadcast_to(self.points.signals, self.owner.shape)
+
     def amount(self, mode):
+        if mode == 'SIGNAL':
+            mode = 'POTENTIAL'
         points, rec, sim = self.points, self.rec, self.points.sim
         if mode == 'LOSS':
             return rec['table'][:, points.owner, COLUMNS.index('loss')]
@@ -244,6 +263,9 @@ def describe(sim, domain, parts):
     props = {'flow_unit_type': domain, 'flow_part_names': [p.obj.name for p in parts],
              'flow_part_roles': [p.role for p in parts], 'flow_columns': list(COLUMNS),
              'flow_seconds_per_frame': sim.step_seconds}
+    if domain == 'ELECTRIC':
+        found = signals.of(sim)
+        props['flow_signals'] = [s for p in parts for s in found[p.obj.name]]
     if domain == 'FLUID' and sim.mix.names:
         props['flow_chemicals'] = list(sim.mix.names)
         if sim.engine:
@@ -289,6 +311,7 @@ def bake(sim, domain, scene):
         'flow_table': table.astype(float).ravel().tolist(),
     }
     if not fluid:       # where the oscilloscope can start from
+        props['flow_point_signals'] = [int(s) for s in points.signals]
         props['flow_states'] = np.concatenate(
             (rec['state'], rec['energy'][:, :, None]), axis=2).ravel().tolist()
     if fluid and sim.mix.names:
@@ -571,8 +594,8 @@ def export_rows(obj):
         # What is stored counts in watt-hours for batteries and in joules for the rest.
         head = ["volts", "amps", "watts", "loss_watts", "charge_percent", "stored_wh_or_j",
                 "", "volts_across", "hertz", "state",
-                "coil_volts", "ripple_volts", "degrees_c_above_room", "", "light_percent", "", ""][:table.shape[2]]
-        scale = np.array((1, 1, 1, 1, 100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, 1, 1))[:len(head)]
+                "coil_volts", "ripple_volts", "degrees_c_above_room", "", "light_percent", "", "", "in_volts", "out_volts"][:table.shape[2]]
+        scale = np.array((1, 1, 1, 1, 100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100, 1, 1, 1, 1))[:len(head)]
     use = [k for k, h in enumerate(head) if h]
     yield ["frame", "seconds", "part", "type", *(h for h in head if h),
            *(f"{c}_g_per_L" for c in chems),

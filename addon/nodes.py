@@ -727,7 +727,11 @@ def refresh(scene, measure=False):
         for link, start, end in _wires(tree):
             if not _fits(start, end):
                 tree.links.remove(link)
+    from . import mend
+    if mend.mend(scene):
+        measure = True
     pull(scene, measure)
+    mend.remember(scene)
     mark(scene)
     allow_loops(tree)
     _follow(scene)

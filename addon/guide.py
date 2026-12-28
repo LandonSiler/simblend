@@ -242,7 +242,7 @@ def shown():
     return out
 
 
-def _backdrop(pen, x0, y0, x1, y1, ui):
+def backdrop(pen, x0, y0, x1, y1):
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (*WHITE, 1), low=(*ICE, 1))
     beat, wide, tall = now['clock'], x1 - x0, y1 - y0
     for k, (share, thick) in enumerate(((0.12, 0.09), (0.38, 0.05), (0.55, 0.14), (0.86, 0.07))):     # shafts of light
@@ -250,7 +250,7 @@ def _backdrop(pen, x0, y0, x1, y1, ui):
         lean = tall * 0.6
         pen.fan([(x, y0), (x + wide * thick, y0), (x + wide * thick + lean, y1), (x + lean, y1)], (1, 1, 1, 0.55),
                 low=(1, 1, 1, 0.0))
-    cx, cy, size = x1 - 0.1 * wide, y0 + 0.1 * tall, max(tall, 240 * ui)
+    cx, cy, size = x1 - 0.1 * wide, y0 + 0.1 * tall, max(tall, 240 * pen.ui)
     for k, (r, start, long, speed) in enumerate(((0.5, 20, 200, 3), (0.56, 90, 120, -5), (0.72, 0, 300, 2), (0.76, 200, 60, 7))):
         a = start + beat * speed
         pen.line([(cx + size * r * math.cos(math.radians(a + long * j / 40)), cy + size * r * math.sin(math.radians(a + long * j / 40)))
@@ -537,7 +537,7 @@ def draw():
     ui, region = context.preferences.system.ui_scale, context.region
     x0, y0, x1, y1 = margins(context)
     back, under, over = Canvas(ui), Canvas(ui), Canvas(ui)
-    _backdrop(back, 0, 0, region.width, region.height, ui)
+    backdrop(back, 0, 0, region.width, region.height)
     rail = 172 * ui if x1 - x0 > 420 * ui else 0
     if rail:
         _rail(over, x0, y0, x0 + rail, y1, ui)

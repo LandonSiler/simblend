@@ -56,7 +56,7 @@ PAGES = {
          "Put a DC converter between a panel and a battery, so that the volts fit"),
         {'use_world': "Takes the light from the lamps and the background of your scene, with angle and shadows",
          'sunlight': "Animate it for a day and night cycle", 'panel_volts': "The volts at which it gives the most",
-         'max_watts': "0 takes it from the size of the mesh"},
+         'panel_watts': "What it gives in full sun. Its size sets the most, and you can turn it down from there"},
         ('BATTERY', 'CONVERTER', 'INVERTER')),
     'CABLE': Page(
         "Carries current from one part to the next",
@@ -181,6 +181,7 @@ PAGES = {
         "The efficient partner of a capacitor. The two together are what sits in nearly every power supply.",
         ("Cutting its current suddenly makes a high voltage spike. A diode gives the current a way around",
          "Too much current saturates a real one, and it stops working as a coil",
+         "Behind a PWM switch, the volts across it swing below zero. That is how it keeps the current going",
          "Its wire has resistance, so it warms up a little"),
         {'millihenries': "More makes the current steadier", 'coil_ohms': "The resistance of its wire"},
         ('CAPACITOR', 'PWM', 'DIODE')),

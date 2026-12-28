@@ -20,7 +20,7 @@ from . import build, components, geometry, sun
 from .model import COLUMNS, TUBES
 
 TABLE, ROUTE, MOVER, CONTENT, BUBBLE, TANK, CUTTER, SOLID, TUBE, ARC, AURA, HEAT, GROUND, CHARGE, PHOTON = range(15)
-VERSION = 13        # of the nodes. Files with older ones get them made again
+VERSION = 14        # of the nodes. Files with older ones get them made again
 STEPS = 48          # samples along each route
 MOST = 3            # movers are stored for this many times the wanted number
 FULL = 1e9          # level of parts that are always full
@@ -634,7 +634,8 @@ def _nodes(field, frames, rows, start, mats):
     tint = n.node("FunctionNodeInputColor")
     tint.name = "tint_color"
     color = mix(value("tint", 0.0), build.socket(pick.outputs, "Value"), tint.outputs[0], 'RGBA')
-    pale = mix(0.3, color, (1, 1, 1, 1), 'RGBA')
+    paler = value("pale", 0.3)
+    pale = mix(paler, color, (1, 1, 1, 1), 'RGBA')
     contents, movers = n.integer("contents"), n.integer("movers")
 
     def is_(what, options, name):
@@ -699,7 +700,7 @@ def _nodes(field, frames, rows, start, mats):
     blocks = move(inside, offset=n.join_xyz(0.0, 0.0, drop))
     unit = n.primitive("GeometryNodeMeshCube", piece_mat, Size=(0.86, 0.86, 0.86))
     chance = n.node("FunctionNodeRandomValue", data_type='FLOAT')
-    pale_some = m('MULTIPLY', build.socket(chance.outputs, "Value"), 0.25)
+    pale_some = m('MULTIPLY', build.socket(chance.outputs, "Value"), m('MULTIPLY', paler, 0.8))
     blocks = keep_attribute(blocks, "flow_color", 'FLOAT_COLOR',
                             mix(pale_some, named('FLOAT_COLOR', "flow_color"), (1, 1, 1, 1), 'RGBA'))
     blocks = n.instances(blocks, unit, vec('SCALE', n.join_xyz(1.0, 1.0, shown), c),
@@ -782,7 +783,7 @@ def _nodes(field, frames, rows, start, mats):
                     compare('LESS_THAN', b, value("amount", 1.0)))
         drawn = keep_attribute(only(ARC), "look_on", 'FLOAT', on)
         drawn = keep_attribute(move(drawn, offset=offset), "flow_color", 'FLOAT_COLOR',
-                               mix(0.45, color, (1, 1, 1, 1), 'RGBA'))
+                               mix(m('MULTIPLY', paler, 1.5), color, (1, 1, 1, 1), 'RGBA'))
         some = n.node("GeometryNodeSeparateGeometry", domain='POINT')
         link(drawn, some.inputs["Geometry"])
         link(compare('GREATER_THAN', named('FLOAT', "look_on"), 0.5), some.inputs["Selection"])
@@ -993,6 +994,9 @@ def _glowing(n, mat, kind):
 
 # ---- settings
 
+_filling = False
+
+
 def apply(obj, look, show_contents=True, show_movers=True):
     """Write the settings into the nodes. Nothing is calculated again."""
     if obj is None or obj.get('flow_kind') != 'LOOK':
@@ -1002,6 +1006,11 @@ def apply(obj, look, show_contents=True, show_movers=True):
     whole = {'contents': CONTENTS.index(look.contents) if show_contents else 0,
              'movers': MOVERS.index(look.movers) if show_movers else 0,
              'charge': int(look.id_data.flow_net.charge_model)}
+    # Signals are told apart by their color, so nothing may tint or bleach it.
+    signals = obj.get('flow_unit_type') == 'ELECTRIC' and look.id_data.flow_net.electric_color == 'SIGNAL'
+    numbers = {**{key: getattr(look, key) for key in DEFAULTS}, 'pale': 0.3}
+    if signals:
+        numbers.update(pale=0.04, tint=0.0, piece_glow=min(look.piece_glow, 0.6), glow=min(look.glow, 0.4))
     for tree in trees:
         for node in tree.nodes:
             key = node.label
@@ -1009,8 +1018,8 @@ def apply(obj, look, show_contents=True, show_movers=True):
                 node.integer = whole[key]
             elif key == "tint_color" or node.name == "tint_color":
                 node.value = (*look.tint_color, 1.0)
-            elif key in DEFAULTS and node.type == 'VALUE':
-                node.outputs[0].default_value = getattr(look, key)
+            elif key in numbers and node.type == 'VALUE':
+                node.outputs[0].default_value = numbers[key]
 
 
 def values(look):
@@ -1025,11 +1034,25 @@ def values(look):
 
 def assign(look, settings):
     """Set a whole look. Settings that are missing go back to their defaults."""
-    for key, usual in DEFAULTS.items():
-        try:
-            setattr(look, key, settings.get(key, usual))
-        except (TypeError, ValueError):
-            setattr(look, key, usual)       # a damaged or newer style file
+    global _filling
+    _filling = True
+    try:
+        for key, usual in DEFAULTS.items():
+            try:
+                setattr(look, key, settings.get(key, usual))
+            except (TypeError, ValueError):
+                setattr(look, key, usual)       # a damaged or newer style file
+    finally:
+        _filling = False
+    show(look.id_data.flow_net)
+
+
+def show(net):
+    """Bring the looks of a scene up to date, but only once while a whole look is being set."""
+    if _filling:
+        return
+    for result, now in ((net.fluid_carriers, net.look), (net.electric_carriers, net.power_look)):
+        apply(result, now, net.show_field, net.show_particles)
 
 
 def differs(look, settings):

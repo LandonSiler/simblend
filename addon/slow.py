@@ -2,7 +2,7 @@
 """Slow motion: one PWM pulse or one AC wave, stretched over seconds.
 
 The network stands still at one frame, and the timeline moves through a single cycle instead,
-again and again. The cycle is worked out in tiny steps, as for a Close Up of the oscilloscope.
+again and again. The cycle is worked out in tiny steps, as for the Waves of the oscilloscope.
 """
 import math
 import time
@@ -192,6 +192,8 @@ class FLOW_OT_slow(Operator):
 
     def execute(self, context):
         scene, net = context.scene, context.scene.flow_net
+        from .scope_view import release      # that module needs this one
+        release(scene)
         if net.slow:
             net.slow = False
             scene.frame_set(net.slow_frame)

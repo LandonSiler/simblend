@@ -7,9 +7,11 @@ load around the selected part, shows what the choice costs, and places the parts
 import math
 
 import bpy
+import numpy as np
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
+from mathutils import Vector
 
-from . import components, display, geometry, grow, model, models, nodes, power, scope
+from . import anchor, components, display, geometry, grow, model, models, nodes, power, scope
 from .batteries import short
 
 SWING = 0.3         # of a coil's current, next to the load: the usual middle between size and ripple
@@ -211,6 +213,7 @@ def build(context, node, plan, volts, amps, add_load):
     """Place the parts behind a node. Returns the new objects by what they are."""
     net, first = context.scene.flow_net, node.part
     after, made, pairs = _after(node), {}, []
+    room = _open_up(context, node, after)
 
     def make(key, name, role, near, larger=1.0, **settings):
         obj = grow.make(context, name, role, near, larger)
@@ -247,6 +250,8 @@ def build(context, node, plan, volts, amps, add_load):
         middle = last
         if 'capacitor' in plan:
             last = middle = wire('middle', "Filter Cable", last)
+        if room:
+            _close_up(context, room, middle)
         for k, (obj, side) in enumerate(after):
             wire(f'output{k or ""}', "Output Cable", middle, (obj, side))
         if not after:
@@ -257,6 +262,86 @@ def build(context, node, plan, volts, amps, add_load):
             make('capacitor', "Filter Capacitor", 'CAPACITOR', [(middle, 'OUT')], **plan['capacitor'])
         _settle(context, net, made, pairs)
     return made
+
+
+FAR = 1000.0        # where parts wait while others are built in their place
+
+
+def _open_up(context, node, after):
+    """Make room behind a part: its cable ends earlier, and what is behind it steps aside for a moment.
+
+    Returns (objects that wait, the way they went, where they were met), or None where nothing can move.
+    """
+    first, depsgraph = node.part, context.evaluated_depsgraph_get()
+    if not after:
+        return None
+    anchor.capture(context.scene)
+    shape = geometry.shape_of(first, depsgraph)
+    spots = [geometry.nearest_spot(shape, geometry.shape_of(obj, depsgraph)) for obj, _side in after]
+    meet = np.mean(spots, axis=0)
+    behind = {other.part for other in _behind(node)}
+    if node.role == 'CABLE':
+        path, across = geometry.tube(shape)
+        total = float(geometry.path_lengths(path)[-1])
+        along = [geometry.project(path, spot) / total for spot in spots]
+        end = 1 if min(along) > 0.75 else 0 if max(along) < 0.25 else None
+        if end is None:
+            return None         # they hang on its middle, so it has to stay
+        stay = min(max(0.3 * total, 4 * across), 0.8 * total)
+        spot, more = geometry.along(path, np.array((stay, stay * 1.02) if end else (total - stay, total - stay * 1.02)))
+        way = more - spot
+        anchor.move_end(first, end, spot)
+    else:
+        way = meet - np.array(shape.centre)
+        way[2] = 0.0 if np.hypot(*way[:2]) > 1e-3 else way[2]
+        for obj, _side in after:        # these start at the new parts from now on
+            for tie in (obj.flow_part.tie_a, obj.flow_part.tie_b):
+                if tie.part == first:
+                    tie.part = None
+    way = way / max(float(np.linalg.norm(way)), 1e-9)
+    if any(_fixed(obj, behind) for obj in behind) or first in behind:
+        context.view_layer.update()
+        return None
+    _shift(context, behind, way * FAR)
+    return behind, way, meet
+
+
+def _close_up(context, room, last):
+    """Bring back what waited, no nearer than there is room for one more cable behind the last new part."""
+    behind, way, meet = room
+    context.view_layer.update()
+    shape = geometry.shape_of(last, context.evaluated_depsgraph_get())
+    across = geometry.tube(shape)[1] if last.flow_part.role == 'CABLE' else float(min(shape.high - shape.low)) / 4
+    more = max(float((shape.verts @ way).max() - meet @ way) + 9 * across, 0.0)
+    _shift(context, behind, way * (more - FAR))
+
+
+def _fixed(obj, group):
+    """Whether something else says where a part is."""
+    data = obj.animation_data
+    if obj.constraints or obj.parent and obj.parent not in group or data and data.drivers:
+        return True
+    return any(path.split('.')[-1] in {"location", "matrix_world"} for path in _paths(obj))
+
+
+def _paths(obj):
+    data = obj.animation_data
+    action = data and data.action
+    if not action:
+        return []
+    if getattr(action, 'layers', None):
+        slot = data.action_slot
+        bags = [strip.channelbag(slot) for layer in action.layers for strip in layer.strips] if slot else []
+        return [c.data_path for bag in bags if bag for c in bag.fcurves]
+    return [c.data_path for c in getattr(action, 'fcurves', ())]
+
+
+def _shift(context, objs, by):
+    with anchor.still():
+        for obj in objs:
+            if obj.parent not in objs:
+                obj.matrix_world.translation += Vector(by)
+        context.view_layer.update()
 
 
 def _larger(watts, shape):
