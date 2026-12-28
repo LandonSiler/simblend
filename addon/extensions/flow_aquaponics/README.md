@@ -1,18 +1,18 @@
-# Aquaponics Pack for Flow Network 0.1.0
+# Aquaponics Pack for Flow Network 0.1.1
 
 Adds fish, biofilters and plants to the tanks of the Flow Network add-on (0.3.0 or newer).
 
 ## Install
 
 Install the newest Flow Network zip first, then this zip the same way: Edit > Preferences > Add-ons,
-arrow menu at the top right, Install from Disk. The controls appear in the Flow tab.
+arrow menu at the top right, Install from Disk. The controls appear in the Sim tab.
 
 ## Use
 
 1. For a ready-made loop, press Aquaponics under Examples. It covers 30 days of tilapia, bacteria
    and lettuce. It takes about 10 to 25 seconds, and Blender does not respond meanwhile.
 2. For your own, select a tank and choose Fish Tank, Biofilter or Grow Bed from its extension menu.
-3. Set Seconds per Second to 86400 to show one day in each second, then press Calculate.
+3. Set Seconds per Second to 86400 to show one day in each second, then press Space.
 
 - Each tank shows pH, ammonia, nitrite, nitrate, oxygen, alkalinity, phosphorus, potassium, iron
   and solids, plus fish, plant and harvest weight. Nitrogen values are in mg/L of nitrogen, like

@@ -57,6 +57,9 @@ class Pack:
         ('BIOFILTER', "Biofilter", "Media whose bacteria turn ammonia into nitrate"),
         ('GROW_BED', "Grow Bed", "Plants that take up nutrients"),
     ]
+    # Live, a change to one of these starts the tank again
+    starting = ("flow_aqua.water", "flow_aqua.fish", "flow_aqua.fish_kg", "flow_aqua.plant",
+                "flow_aqua.maturity")
     examples = [('EXAMPLE', "Aquaponics", example.build)]
 
     def assigned(self, obj, key):

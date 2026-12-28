@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "flow_aquaponics"
-version = "0.1.0"
+version = "0.1.1"
 name = "Aquaponics Pack for Flow Network"
 tagline = "Fish, biofilters and plants for Flow Network tanks"
 maintainer = "Blender System Entropy project"
