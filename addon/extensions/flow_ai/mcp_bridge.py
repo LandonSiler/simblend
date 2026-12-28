@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Lets an AI app that speaks the Model Context Protocol use Flow Network in the Blender that is open.
+"""Lets an AI app that speaks the Model Context Protocol use SimBlend in the Blender that is open.
 
 The app starts this file: python mcp_bridge.py <folder with door.json>. It needs nothing but Python itself.
 It speaks both the revision of 2026-07-28, which has no greeting, and the older ones, which begin with "initialize".
@@ -19,9 +19,9 @@ else:
 NEW = "2026-07-28"
 OLD = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 PRE = "io.modelcontextprotocol/"
-SELF = {'name': "flow-network", 'title': "Flow Network in Blender", 'version': "0.2.0"}
+SELF = {'name': "simblend", 'title': "SimBlend in Blender", 'version': "0.2.1"}
 CLOSED = ("Blender can't be reached. It has to be open, with Allow AI Apps on This Computer turned on in the Extensions "
-          "tab of Flow Network, under Flow Assistant.")
+          "tab of SimBlend, under SimBlend Assistant.")
 _lock = threading.Lock()
 
 

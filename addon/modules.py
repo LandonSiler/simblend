@@ -74,7 +74,7 @@ def _load(path):
 def _checked(row, name):
     if not isinstance(row, dict):
         raise ModuleError("This is no module")
-    if row.get('format') == api.FORMAT:       # a plain circuit from Save as JSON works too
+    if row.get('format') in api.FORMATS:       # a plain circuit from Save as JSON works too
         row = {'format': FORMAT, 'version': 1, 'name': os.path.splitext(name)[0], 'about': row.get('about', ""), 'circuit': row}
     if row.get('format') != FORMAT or not isinstance(row.get('circuit'), dict):
         raise ModuleError("This file holds no module")
@@ -406,7 +406,7 @@ def rewrite(key, told):
     try:
         with open(path, encoding="utf-8-sig") as file:
             row = json.load(file)
-        if row.get('format') == api.FORMAT:
+        if row.get('format') in api.FORMATS:
             row = {'format': FORMAT, 'version': 1, 'circuit': row}
         shape = load_shape(path)
         _write(path, {**row, **told})
@@ -461,7 +461,10 @@ def _beside(path):
 
 def _mark(path):
     """Tells whether a picture belongs to the file as it is now. Words about it don't matter."""
-    text = json.dumps(_load(path)['circuit'], sort_keys=True)
+    circuit = _load(path)['circuit']
+    if circuit.get('format') in api.FORMATS:        # the name of the format is not a change
+        circuit = {**circuit, 'format': "flow_network"}
+    text = json.dumps(circuit, sort_keys=True)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 

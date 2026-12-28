@@ -1,4 +1,4 @@
-# Extending Flow Network
+# Extending SimBlend
 
 The core moves energy, fluids and chemicals between meshes. There are two ways to add to it.
 
@@ -25,7 +25,7 @@ remove. Load adds the file's sources to the selected tank and its reactions to t
 
 ## 2. Packs, written in Python
 
-A pack is an extension for Flow Network (see Extensions in `API.md`) or a normal Blender add-on. It puts one object in a shared dict when it registers, and
+A pack is an extension for SimBlend (see Extensions in `API.md`) or a normal Blender add-on. It puts one object in a shared dict when it registers, and
 removes it when it unregisters. Load order does not matter. `extensions/flow_aquaponics` is a full example.
 
 ```python

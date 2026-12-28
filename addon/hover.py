@@ -134,7 +134,7 @@ class FLOW_OT_hover(bpy.types.Operator):
     bl_options = {'INTERNAL'}
 
     def invoke(self, context, event):
-        from . import bench_view, scope, scope_view
+        from . import bench_view, nodes, scenery, scope, scope_view
         net, x, y = context.scene.flow_net, event.mouse_x, event.mouse_y
         area = next((a for a in context.window.screen.areas if a.x <= x < a.x + a.width and a.y <= y < a.y + a.height), None)
         region = area and next((r for r in area.regions if r.type == 'WINDOW' and _inside(r, x, y)), None)
@@ -145,6 +145,8 @@ class FLOW_OT_hover(bpy.types.Operator):
                 bench_view.look(context, region, x - region.x, y - region.y)
             return {'PASS_THROUGH'}
         bench_view.away()
+        if region and area.type == 'NODE_EDITOR' and area.ui_type == nodes.TREE:
+            scenery.touch()
         old = now['pick'], now['mouse']
         now.update(pick=None, mouse=None)
         if region and area.type == 'NODE_EDITOR' and area.ui_type == scope.EDITOR:

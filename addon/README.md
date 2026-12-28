@@ -1,4 +1,4 @@
-# Flow Network 0.20.0
+# SimBlend 0.21.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -7,8 +7,8 @@ and change things while it plays.
 
 Three [extensions](#extensions) come with it, and each has a README of its own in the `extensions` folder of the zip:
 
-- **Flow Controller** runs Arduino C++ and MicroPython programs on the boards.
-- **Flow Assistant** is an AI helper that builds, tests and repairs circuits, in a chat bubble or from an app outside of Blender. It is off until you turn it on.
+- **SimBlend Controller** runs Arduino C++ and MicroPython programs on the boards.
+- **SimBlend Assistant** is an AI helper that builds, tests and repairs circuits, in a chat bubble or from an app outside of Blender. It is off until you turn it on.
 - **Aquaponics** adds fish, biofilters and plants to tanks.
 
 Scenes from earlier versions open, and their nodes are made for you. Batteries saved with 0.2.0 need their largest amps and inner
@@ -18,9 +18,14 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.20.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.21.0.zip`. It replaces an older version if you have one.
 
-Did you install Flow Controller, Flow Assistant or the Aquaponics Pack before as separate add-ons? They keep working. To let Flow Network
+SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
+extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
+them: the add-on's id `flow_sim`, the ids of its extensions, `flow_api` in Python, and the folder `.flow_network` through which AI apps find Blender.
+JSON files now say `"format": "simblend"`. Files with `flow_network` are read as before, but 0.20.0 and older can't read the new ones.
+
+Did you install SimBlend Controller, SimBlend Assistant or the Aquaponics Pack before as separate add-ons? They keep working. To let SimBlend
 manage them, open the **Extensions** tab and press **Move Over** on each. Settings, allowed programs and the compiler come along.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
@@ -82,8 +87,10 @@ The **i** button in the bar sets what the label shows. Simple, Standard, Measure
 
 ### Backgrounds
 
-The button next to it changes what is behind the bench: White, Clear Sky, Aurora, Sakura, Dusk or Citrus, with a grid that fades out
+The button next to it changes what is behind the bench and behind the nodes of the Network: White, Clear Sky, Aurora, Sakura, Dusk or Citrus, with a grid that fades out
 toward the edges. The colors move slowly, and that can be turned off. They stand still when the mouse has not moved for half a minute.
+The Network has the same button. Turn off **Also in the Network** there to have the background of your Blender theme. Other node editors, such as
+those for shaders and geometry nodes, always keep theirs. The small dots in the Network are Blender's own grid.
 
 **Which leg is which:** point at a part in the group, or select one on the board, to see its pinout. The legs on the board get the same
 numbers and signs as the diagram, also when the part is turned.
@@ -101,7 +108,7 @@ along the edge. Parts connect when their legs share a column. The ditch in the m
 | NodeMCU ESP8266, Wemos D1 Mini | 3.3 V | 12 mA | Plugged in |
 
 A pin can listen, listen with a pull-up, be on or off, blink, give PWM, fade, follow a rule ("on while pin A0 is below 2.5 V") or
-follow another pin, as with a potentiometer. With the **Flow Controller** extension a board can also run
+follow another pin, as with a potentiometer. With the **SimBlend Controller** extension a board can also run
 a real Arduino or MicroPython program.
 
 The circuit check knows the boards. It warns about too many amps from a pin or from all pins, 5 V on a 3.3 V pin, a VIN outside its
@@ -293,11 +300,11 @@ bypass, manifold with three outlets, grow bed loop and neutralizer.
 
 Press **Extensions** at the top of the node editor. Each extension has a switch, and a click on its card opens its page with settings.
 
-- **Install from a File** takes the zip of an extension that somebody made for Flow Network. It stays off until you press **Allow and Turn On**, because its
+- **Install from a File** takes the zip of an extension that somebody made for SimBlend. It stays off until you press **Allow and Turn On**, because its
   code can do anything on your computer that you can. If its files change later, it asks again.
 - An extension that fails does not stop the others. Its page shows what went wrong, and you can copy the error for whoever made it.
-- Installed extensions and their files are in a folder of their own, so an update of Flow Network leaves them alone.
-- Turning Flow Network itself off in Blender's preferences forgets the settings of extensions, as Blender does with those of every add-on.
+- Installed extensions and their files are in a folder of their own, so an update of SimBlend leaves them alone.
+- Turning SimBlend itself off in Blender's preferences forgets the settings of extensions, as Blender does with those of every add-on.
 
 `API.md` in the zip tells how to write one.
 

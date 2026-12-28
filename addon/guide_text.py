@@ -265,7 +265,7 @@ PAGES = {
         ('SENSOR', 'TRANSISTOR', 'RESISTOR')),
     'MCU': Page(
         "A microcontroller with programmable pins",
-        "A small computer that reads and switches its GPIO pins (general-purpose inputs and outputs). Give each pin a rule, or run your own Arduino or MicroPython code with the Flow Controller extension.",
+        "A small computer that reads and switches its GPIO pins (general-purpose inputs and outputs). Give each pin a rule, or run your own Arduino or MicroPython code with the SimBlend Controller extension.",
         ("Blink a light, read a button, dim an LED with a knob",
          "Control a motor or a pump through a MOSFET",
          "Check that a circuit stays within the limits of the board before you build it"),

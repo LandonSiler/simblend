@@ -98,7 +98,7 @@ def _do(job):
     """Carry out a job. Returns False when it has to wait."""
     core, v, name = api(), job.values, job.name
     if core is None:
-        job.end("Flow Network itself is not turned on in Blender's preferences", True)
+        job.end("SimBlend itself is not turned on in Blender's preferences", True)
         return True
     if name not in SCHEMAS:
         job.end(f"There is no tool {name!r}", True)

@@ -29,7 +29,7 @@ def _prefs():
 
 
 def place(window):
-    """The area that shows the bubble: the largest 3D view, or else the largest node editor of Flow Network."""
+    """The area that shows the bubble: the largest 3D view, or else the largest node editor of SimBlend."""
     own = _prefs()
     if own is None or not own.bubble or own.where == 'SIM' and not window.workspace.name.startswith("Sim"):
         return None
@@ -439,7 +439,7 @@ def act(context, action, what):
 
 class FLOWA_OT_bubble(bpy.types.Operator):
     bl_idname = "flow_ai.bubble"
-    bl_label = "Flow Assistant"
+    bl_label = "SimBlend Assistant"
     bl_options = {'INTERNAL'}
     move: bpy.props.IntProperty(options={'SKIP_SAVE'})
 
@@ -468,7 +468,7 @@ CLASSES = (FLOWA_OT_bubble,)
 
 
 def attach():
-    """Lie on top of what Flow Network draws, and get the clicks before it does. So this comes after its own start."""
+    """Lie on top of what SimBlend draws, and get the clicks before it does. So this comes after its own start."""
     detach()
     if bpy.app.background:
         return

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The background of the breadboard: soft gradients that drift, and a grid that fades out toward the edges.
+"""The background of the breadboard and the network: soft gradients that drift, and a grid that fades out toward the edges.
 
 One small program on the graphics card draws it all, so it costs next to nothing.
 """
@@ -34,10 +34,20 @@ def _prefs():
 def redraw(_self=None, _context=None):
     from . import bench_view
     bench_view.redraw()
+    for area in networks():
+        area.tag_redraw()
+
+
+def networks():
+    """The editors on the screen that show the network."""
+    from . import nodes
+    if bpy.app.background:
+        return []
+    return [a for w in bpy.context.window_manager.windows for a in w.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type == nodes.TREE]
 
 
 def touch():
-    """The mouse moves over the breadboard."""
+    """The mouse moves over the breadboard or the network."""
     _seen['mouse'] = time.monotonic()
 
 
@@ -46,7 +56,7 @@ def _shader():
     if 'shader' not in _kept:
         info = gpu.types.GPUShaderCreateInfo()
         for name in ("one", "two", "three", "lines", "place", "free"):
-            info.push_constant('VEC4', name)        # w of the colors: time, width, height, strength of the grid. free: left, right
+            info.push_constant('VEC4', name)        # w of the colors: time, width, height, strength of the grid. free: left, right, whether what is written gets encoded
         info.vertex_in(0, 'VEC2', "pos")
         between = gpu.types.GPUStageInterfaceInfo("flow_scenery_between")
         between.smooth('VEC2', "spot")
@@ -90,7 +100,8 @@ def _shader():
             color = mix(color, lines.rgb, clamp(grid, 0.0, 0.75));
             color += (fract(sin(dot(px, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;      // no bands
             color = clamp(color, 0.0, 1.0);
-            result = vec4(mix(color / 12.92, pow((color + 0.055) / 1.055, vec3(2.4)), step(0.04045, color)), 1.0);
+            if (free.z > 0.5) color = mix(color / 12.92, pow((color + 0.055) / 1.055, vec3(2.4)), step(0.04045, color));
+            result = vec4(color, 1.0);
         }""")
         _kept['shader'] = gpu.shader.create_from_info(info)
         from gpu_extras.batch import batch_for_shader
@@ -98,7 +109,7 @@ def _shader():
     return _kept['shader'], _kept['batch']
 
 
-def draw(region, origin, step, ui, free):
+def draw(region, origin, step, ui, free, linear=True):
     """Fill the region. origin, step: a corner and the size of the squares of the grid, in pixels. free: (left, right) of what is seen of it."""
     import gpu
     own = _prefs()
@@ -119,15 +130,49 @@ def draw(region, origin, step, ui, free):
     shader.uniform_float("three", (*three, region.height))
     shader.uniform_float("lines", (*lines, grid))
     shader.uniform_float("place", (origin[0] % (step * 5), origin[1] % (step * 5), step, ui))
-    shader.uniform_float("free", (*free, 0.0, 0.0))
+    shader.uniform_float("free", (*free, float(linear), 0.0))
     batch.draw(shader)
     gpu.state.blend_set('ALPHA')
     if moving and now - _seen['mouse'] < REST and not bpy.app.timers.is_registered(_beat):
         bpy.app.timers.register(_beat, first_interval=1 / RATE)
 
 
+def wanted():
+    """Whether the network has this background too."""
+    own = _prefs()
+    return own is None or own.scenery_network
+
+
+def behind():
+    """The same behind the nodes of the network. Blender draws its own grid, the wires and the nodes over it. Other node editors stay as they are."""
+    from . import nodes
+    context = bpy.context
+    if context.space_data.tree_type != nodes.TREE or not wanted():
+        return
+    region, ui = context.region, context.preferences.system.ui_scale
+    view = region.view2d
+    x, y = view.view_to_region(0, 0, clip=False)
+    step = (view.view_to_region(1000 * ui, 0, clip=False)[0] - x) / 50     # a step is 20 units of the editor
+    left = right = 0
+    for other in context.area.regions:      # these lie over it
+        if other.width > 1 and other.type == 'TOOLS':
+            left = other.width
+        elif other.width > 1 and other.type == 'UI':
+            right = other.width
+    draw(region, (x, y), max(step, 0.5), ui, (left, region.width - right), linear=False)      # before the nodes, Blender takes colors as they are
+
+
+_handle = None
+
+
+def start():
+    global _handle
+    if not bpy.app.background:
+        _handle = bpy.types.SpaceNodeEditor.draw_handler_add(behind, (), 'WINDOW', 'PRE_VIEW')
+
+
 def _beat():
-    """Keeps it moving while the breadboard is on the screen and in use. A playing timeline draws it anyway."""
+    """Keeps it moving while the breadboard or the network is on the screen and in use. A playing timeline draws it anyway."""
     own = _prefs()
     at = time.monotonic()
     if own is None or not own.scenery_moves or at - _seen['at'] > 1.0 or at - _seen['mouse'] > REST:
@@ -138,6 +183,10 @@ def _beat():
 
 
 def stop():
+    global _handle
+    if _handle:
+        bpy.types.SpaceNodeEditor.draw_handler_remove(_handle, 'WINDOW')
+        _handle = None
     if bpy.app.timers.is_registered(_beat):
         bpy.app.timers.unregister(_beat)
     _kept.clear()

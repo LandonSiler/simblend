@@ -1062,6 +1062,8 @@ def draw_tabs(self, context):
     if more:
         self.layout.menu("FLOW_MT_tabs")
     self.layout.separator(factor=1.2)
+    if kind == nodes.TREE:
+        self.layout.popover("FLOW_PT_scenery", text="", icon='COLOR')
     if kind == bench_view.EDITOR:
         bench_view.draw_header(self.layout, context)
     if kind == modules_view.EDITOR:

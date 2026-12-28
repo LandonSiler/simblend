@@ -1,10 +1,10 @@
 id = "flow_aquaponics"
 name = "Aquaponics"
-version = "0.2.0"
+version = "0.2.1"
 api = 1
 start = true
 icon = "TANK"
-author = "Flow Network"
+author = "SimBlend"
 line = "Fish, biofilters and plants for tanks"
 about = """
 Gives tanks fish that eat and make waste, bacteria that turn ammonia into nitrate, and plants that take it up.

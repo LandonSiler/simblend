@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Flow Controller: MicroPython and Arduino programs for the boards of Flow Network.
+"""SimBlend Controller: MicroPython and Arduino programs for the boards of SimBlend.
 
 A program runs beside Blender, never in it, and only after someone pressed Run for exactly this code on this computer.
 So a file from somebody else can hold programs, but they stay still until then.
@@ -65,7 +65,7 @@ def prefs():
 
 
 def folder(name=""):
-    """A folder of our own that stays when Flow Network is updated."""
+    """A folder of our own that stays when SimBlend is updated."""
     if not _state['folder']:
         _state['folder'] = api().folder(KEY)
     path = os.path.join(_state['folder'], name) if name else _state['folder']
@@ -95,7 +95,7 @@ def allow(language, code):
         with open(os.path.join(folder(), "allowed.json"), "w", encoding="utf-8") as file:
             json.dump(sorted(_trusted), file)
     except OSError as err:
-        print("Flow Controller could not note what may run:", err)
+        print("SimBlend Controller could not note what may run:", err)
 
 
 # ---- the program of a board
@@ -206,7 +206,7 @@ def _facts(obj):
 
 
 class Maker:
-    """What Flow Network asks of an add-on that runs boards. API.md of Flow Network describes it."""
+    """What SimBlend asks of an add-on that runs boards. API.md of SimBlend describes it."""
 
     label, text = "Program", "MicroPython or Arduino C++ code"
     languages = {'arduino': 'ARDUINO', 'micropython': 'MICROPYTHON'}
@@ -559,11 +559,11 @@ class FLOWC_OT_compiler(bpy.types.Operator):
 
 
 class FLOWC_PT_text(bpy.types.Panel):
-    bl_label = "Flow Controller"
+    bl_label = "SimBlend Controller"
     bl_idname = "FLOWC_PT_text"
     bl_space_type = 'TEXT_EDITOR'
     bl_region_type = 'UI'
-    bl_category = "Flow"
+    bl_category = "SimBlend"
 
     @classmethod
     def poll(cls, context):
@@ -673,7 +673,7 @@ def _tick():
                 _state['seen'] = mark
                 redraw()
     except (ReferenceError, AttributeError, RuntimeError) as err:
-        print("Flow Controller:", err)
+        print("SimBlend Controller:", err)
     return 0.4
 
 

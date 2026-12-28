@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Flow Assistant: an AI that builds, checks and explains what is in Flow Network, from a chat or from an app of its own."""
+"""SimBlend Assistant: an AI that builds, checks and explains what is in SimBlend, from a chat or from an app of its own."""
 import json
 import os
 import shutil
@@ -24,7 +24,7 @@ def prefs():
 
 
 def folder():
-    """Where outside apps look for Blender. It stays the same when Blender or Flow Network is updated or moves."""
+    """Where outside apps look for Blender. It stays the same when Blender or SimBlend is updated or moves."""
     path = os.environ.get("FLOW_NETWORK_HOME") or os.path.join(os.path.expanduser("~"), ".flow_network")
     os.makedirs(path, mode=0o700, exist_ok=True)
     return path
@@ -56,11 +56,11 @@ def extension(path):
     """Write the extension for Claude Desktop, an MCP Bundle: a zip with a manifest and a server that Claude Desktop's own Node.js runs."""
     row = offer()
     manifest = {
-        'manifest_version': "0.3", 'name': "flow-network", 'display_name': "Flow Network in Blender", 'version': row['version'],
+        'manifest_version': "0.3", 'name': "simblend", 'display_name': "SimBlend in Blender", 'version': row['version'],
         'description': "Build, simulate and check circuits, breadboards and fluid networks in the Blender that is open.",
-        'long_description': "Works with the Flow Network add-on for Blender and its Flow Assistant extension. Blender has to be open, with Allow AI Apps on This Computer "
-                            "turned on in the Extensions tab, under Flow Assistant. Board programs run only after you allow them in Blender.",
-        'author': {'name': "Flow Network"}, 'icon': "icon.png",
+        'long_description': "Works with the SimBlend add-on for Blender and its SimBlend Assistant extension. Blender has to be open, with Allow AI Apps on This Computer "
+                            "turned on in the Extensions tab, under SimBlend Assistant. Board programs run only after you allow them in Blender.",
+        'author': {'name': "SimBlend"}, 'icon': "icon.png",
         'server': {'type': "node", 'entry_point': "server/index.js",
                    'mcp_config': {'command': "node", 'args': ["${__dirname}/server/index.js"], 'env': {}}},
         'tools': [{'name': t['name'], 'description': t['description']} for t in row['tools']], 'tools_generated': True,
@@ -163,6 +163,7 @@ class Settings(bpy.types.PropertyGroup):
                 ('BUTTON', "Connect Claude Desktop", "flow_ai.desktop", {}, "Now press Install in Claude Desktop")]
         if _state['made']:
             out.append(('TEXT', f"Did nothing open? In Claude Desktop, go to Settings, Extensions, Advanced settings, Install Extension, and choose {_state['made']}"))
+            out.append(('TEXT', "Is Flow Network in Blender listed there too? That is this extension under its old name, so remove it."))
         return out + [('TEXT', "Claude Code: paste the command into a terminal."),
                       ('BUTTON', "Copy Command for Claude Code", "flow_ai.setup", {'app': 'CODE'}, "Copied"),
                       ('BUTTON', "Copy Setup for Other Apps", "flow_ai.setup", {'app': 'JSON'}, "Copied")]
@@ -176,7 +177,7 @@ class FLOWA_OT_desktop(bpy.types.Operator):
 
     def execute(self, _context):
         own, place = prefs(), os.path.join(os.path.expanduser("~"), "Downloads")
-        path = os.path.join(place if os.path.isdir(place) else folder(), "flow-network.mcpb")
+        path = os.path.join(place if os.path.isdir(place) else folder(), "simblend.mcpb")
         try:
             extension(path)
         except OSError as err:
@@ -203,9 +204,9 @@ class FLOWA_OT_setup(bpy.types.Operator):
     def execute(self, context):
         program, *rest = command()
         if self.app == 'JSON':
-            text = json.dumps({'mcpServers': {'flow-network': {'command': program, 'args': rest}}}, indent=2)
+            text = json.dumps({'mcpServers': {'simblend': {'command': program, 'args': rest}}}, indent=2)
         else:
-            text = "claude mcp add flow-network -- " + " ".join(f'"{part}"' if " " in part or "\\" in part else part for part in (program, *rest))
+            text = "claude mcp add simblend -- " + " ".join(f'"{part}"' if " " in part or "\\" in part else part for part in (program, *rest))
         context.window_manager.clipboard = text
         self.report({'INFO'}, "Copied")
         return {'FINISHED'}
@@ -216,7 +217,7 @@ class FLOWA_OT_setup(bpy.types.Operator):
 def _tick():
     try:
         core = tools.api()
-        if core is not _state['core']:      # Flow Network was turned on or off
+        if core is not _state['core']:      # SimBlend was turned on or off
             _state['core'] = core
             bubble.attach() if core else bubble.detach()
             bubble.redraw()
@@ -227,7 +228,7 @@ def _tick():
             bubble.redraw()
         return 0.1 if busy or talk.busy or outside.running() else 0.3
     except (ReferenceError, AttributeError, RuntimeError) as err:
-        print("Flow Assistant:", err)
+        print("SimBlend Assistant:", err)
         return 1.0
 
 

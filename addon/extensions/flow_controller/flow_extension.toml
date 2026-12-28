@@ -1,10 +1,10 @@
 id = "flow_controller"
-name = "Flow Controller"
-version = "0.2.0"
+name = "SimBlend Controller"
+version = "0.2.1"
 api = 1
 start = true
 icon = "MCU"
-author = "Flow Network"
+author = "SimBlend"
 line = "Runs Arduino C++ and MicroPython programs on the boards"
 about = """
 Write a program for an Arduino or ESP board and see it work in the simulation. It reads the real voltages of the circuit and drives the pins.

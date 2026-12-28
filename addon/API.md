@@ -1,15 +1,15 @@
-# The API of Flow Network
+# The API of SimBlend
 
 Other add-ons, scripts and AI helpers use this to build, run and check circuits and fluid networks. It works on the same scene that
 you see: what a script builds shows up in the Breadboard, the Network and the 3D view, because all three show one simulation.
 
 ```python
 import bpy
-api = bpy.types.WindowManager.flow_api      # there while Flow Network is turned on
+api = bpy.types.WindowManager.flow_api      # there while SimBlend is turned on
 ```
 
 Everything goes in and out as plain values that fit into JSON. An add-on needs no import, and should use
-`getattr(bpy.types.WindowManager, 'flow_api', None)` when it starts, because Flow Network may be off.
+`getattr(bpy.types.WindowManager, 'flow_api', None)` when it starts, because SimBlend may be off.
 `api.VERSION` is 1. It goes up only when something that worked before stops working.
 
 ## A first circuit
@@ -64,7 +64,7 @@ Use these functions on Blender's main thread. From another thread, pass the work
 
 ```json
 {
-  "format": "flow_network", "version": 1,
+  "format": "simblend", "version": 1,
   "about": "Any note",
   "settings": {"time_scale": 5},
   "parts": [
@@ -136,7 +136,7 @@ Import takes this, and a plain description too.
 
 ## Extensions
 
-An extension adds to Flow Network and is managed in its Extensions tab. It is a folder, or a zip of it, with two files or more:
+An extension adds to SimBlend and is managed in its Extensions tab. It is a folder, or a zip of it, with two files or more:
 
 `flow_extension.toml` says what it is:
 
@@ -144,7 +144,7 @@ An extension adds to Flow Network and is managed in its Extensions tab. It is a 
 id = "rain_meter"               # also the name of its folder: small letters, digits and _
 name = "Rain Meter"
 version = "1.0.0"
-api = 1                         # what it needs. This version of Flow Network offers 1
+api = 1                         # what it needs. This version of SimBlend offers 1
 line = "Fills tanks when it rains"
 about = """
 More about it, for its page. Each line is a paragraph.
@@ -161,7 +161,7 @@ import bpy
 KEY = "rain_meter"
 
 
-class Settings(bpy.types.PropertyGroup):        # optional. Flow Network registers it, saves it and shows it on the page
+class Settings(bpy.types.PropertyGroup):        # optional. SimBlend registers it, saves it and shows it on the page
     speed: bpy.props.FloatProperty(name="Speed", default=1.0, description="Liters per minute")
 
     def page(self):                             # optional. Without it the page lists all settings
@@ -190,7 +190,7 @@ def unregister():
 
 ## Extensions and add-ons that run a board
 
-Flow Controller, which runs Arduino and MicroPython programs, uses only what is described here. Another add-on can do the same for
+SimBlend Controller, which runs Arduino and MicroPython programs, uses only what is described here. Another add-on can do the same for
 another language. It adds a **maker** under a key of its own, in any order of loading:
 
 ```python
@@ -234,4 +234,4 @@ class Thermostat:
         return []
 ```
 
-A program can come with a file from someone else. **Do not run code from a .blend file before the user has said yes**, as Flow Controller does.
+A program can come with a file from someone else. **Do not run code from a .blend file before the user has said yes**, as SimBlend Controller does.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Extensions tab: what adds to Flow Network, with a switch, a page and the settings of each."""
+"""The Extensions tab: what adds to SimBlend, with a switch, a page and the settings of each."""
 import math
 import os
 import time
@@ -256,11 +256,11 @@ def _blocks(front, row, state, color, width, count, ui, region, view):
     fault = extend.fault(row['id'])
     if state == 'SEPARATE':
         plans.append(("Runs as a separate add-on", "移行", 'NEXT', WARM, [
-            ('TEXT', "You installed it before Flow Network had extensions, and it still works like that."),
+            ('TEXT', "You installed it before SimBlend had extensions, and it still works like that."),
             ('TEXT', "Move Over turns the separate add-on off and this one on. Its settings and files come along. You can then uninstall the old add-on in Blender's preferences.")]))
     if state == 'ASK':
         plans.append(("Before you turn it on", "確認", 'WARNING', WARM, [
-            ('TEXT', "This extension does not come with Flow Network. Its code can do anything on this computer that you can, so allow it only if you trust where you got it."),
+            ('TEXT', "This extension does not come with SimBlend. Its code can do anything on this computer that you can, so allow it only if you trust where you got it."),
             ('TEXT', "If its files change later, it waits for your yes again."), ('BUTTON', "Look at Its Files", 'wm.path_open', {'filepath': row['path']}, "")]))
     if fault:
         rows = [('WARN', fault[0])]
@@ -278,7 +278,7 @@ def _blocks(front, row, state, color, width, count, ui, region, view):
                 part.append(one)
     if row['about']:
         plans.append(("What it does", "機能", 'STATE', color, [('TEXT', t) for t in row['about'].split("\n") if t.strip()]))
-    facts = [("Version", row['version'] or "Unknown"), ("Made by", row['author'] or "Unknown"), ("Where from", "Installed by you" if row['own'] else "Comes with Flow Network")]
+    facts = [("Version", row['version'] or "Unknown"), ("Made by", row['author'] or "Unknown"), ("Where from", "Installed by you" if row['own'] else "Comes with SimBlend")]
     plans.append(("At a glance", "仕様", 'BOOK', color, [('FACT', *f) for f in facts] + ([('TEXT', "Turn it on to see its settings.")] if state == 'OFF' else [])))
     wide = width(min(count, len(plans))) - 32 * ui
     out = []
@@ -596,7 +596,7 @@ def show(context, page=None, area=None):
 
 
 class FlowExtensionTree(bpy.types.NodeTree):
-    """What adds to Flow Network, with a switch and settings for each"""
+    """What adds to SimBlend, with a switch and settings for each"""
     bl_idname = EDITOR
     bl_label = "Extensions"
     bl_icon = 'PLUGIN'
@@ -605,7 +605,7 @@ class FlowExtensionTree(bpy.types.NodeTree):
 class FLOW_OT_extensions(bpy.types.Operator):
     bl_idname = "flow_sim.extensions"
     bl_label = "Extensions"
-    bl_description = "Turn extensions of Flow Network on or off, change their settings, and install more"
+    bl_description = "Turn extensions of SimBlend on or off, change their settings, and install more"
     page: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
 
     def execute(self, context):
@@ -628,7 +628,7 @@ class FLOW_OT_extensions(bpy.types.Operator):
 class FLOW_OT_extension_install(bpy.types.Operator):
     bl_idname = "flow_sim.extension_install"
     bl_label = "Install Extension"
-    bl_description = "Install an extension for Flow Network from a zip. It stays off until you allow it"
+    bl_description = "Install an extension for SimBlend from a zip. It stays off until you allow it"
     filepath: bpy.props.StringProperty(subtype='FILE_PATH')
     filter_glob: bpy.props.StringProperty(default="*.zip", options={'HIDDEN'})
 

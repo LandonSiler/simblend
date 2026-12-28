@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A small aquaponics loop, built with Flow Network's own shapes."""
+"""A small aquaponics loop, built with SimBlend's own shapes."""
 import bpy
 
 

@@ -6,7 +6,7 @@ const fs = require("fs"), net = require("net"), os = require("os"), path = requi
 
 const NEW = "2026-07-28", OLD = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"], PRE = "io.modelcontextprotocol/";
 const HOME = process.env.FLOW_NETWORK_HOME || path.join(os.homedir(), ".flow_network");
-const CLOSED = "Blender can't be reached. It has to be open, with Allow AI Apps on This Computer turned on in the Extensions tab of Flow Network, under Flow Assistant.";
+const CLOSED = "Blender can't be reached. It has to be open, with Allow AI Apps on This Computer turned on in the Extensions tab of SimBlend, under SimBlend Assistant.";
 let open = 0, over = false;
 
 // What the installed add-on offers now. The copy in the extension serves until Blender was started once.
@@ -44,7 +44,7 @@ async function answer(row) {
   const { id, method } = row, params = row.params || {};
   if (id === undefined || id === null) return;      // a notice, which gets no answer
   const version = (params._meta || {})[PRE + "protocolVersion"], modern = version !== undefined, now = told();
-  const self = { name: "flow-network", title: "Flow Network in Blender", version: now.version };
+  const self = { name: "simblend", title: "SimBlend in Blender", version: now.version };
   const result = (values, more) => send({ id, result: modern ? { resultType: "complete", ...values, ...more, _meta: { [PRE + "serverInfo"]: self } } : values });
   const fault = (code, message, data) => send({ id, error: { code, message, ...(data && { data }) } });
   if (modern && version !== NEW) return fault(-32022, "Unsupported protocol version", { supported: [NEW, ...OLD], requested: version });

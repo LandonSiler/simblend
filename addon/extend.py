@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Finds, loads and keeps the extensions of Flow Network. extend_view.py is their page, and API.md tells how to write one.
+"""Finds, loads and keeps the extensions of SimBlend. extend_view.py is their page, and API.md tells how to write one.
 
 An extension is a folder with flow_extension.toml and an __init__.py that has register() and unregister(). Those that come with
-Flow Network are in its extensions folder. What the user installs is in a folder that updates leave alone, and its code does not
+SimBlend are in its extensions folder. What the user installs is in a folder that updates leave alone, and its code does not
 run before the user has allowed exactly these files.
 """
 import hashlib
@@ -58,7 +58,7 @@ def home():
 
 
 def folder(key, name=""):
-    """A folder in which an extension can keep files. It stays when Flow Network or the extension is updated."""
+    """A folder in which an extension can keep files. It stays when SimBlend or the extension is updated."""
     path = os.path.join(_place("extension_data"), _proper(key), name)
     os.makedirs(path, exist_ok=True)
     return path
@@ -165,7 +165,7 @@ def find(key):
 
 
 def separate(key):
-    """The module of a separate add-on that does the same, from before Flow Network had extensions."""
+    """The module of a separate add-on that does the same, from before SimBlend had extensions."""
     return next((name for name in bpy.context.preferences.addons.keys() if name.rpartition(".")[2] == key), None)
 
 
@@ -243,7 +243,7 @@ def load(row):
     if row.get('broken'):
         return False
     if row['api'] > VERSION:
-        _faults[key] = "It needs a newer version of Flow Network", ""
+        _faults[key] = "It needs a newer version of SimBlend", ""
         return False
     if not allowed(row):
         return False
@@ -258,12 +258,12 @@ def load(row):
             setattr(FlowExtensionSettings, key, bpy.props.PointerProperty(type=kind))
         _loaded[key] = module
         module.register()
-    except (Exception, SystemExit) as err:      # noqa: BLE001  a broken extension must not stop Flow Network
+    except (Exception, SystemExit) as err:      # noqa: BLE001  a broken extension must not stop SimBlend
         whole = traceback.format_exc()
         _loaded.pop(key, None)
         _drop(key, module)
         _faults[key] = f"{type(err).__name__}: {err}"[:300], whole
-        print(f"Flow Network could not start the extension {key}:\n{whole}")
+        print(f"SimBlend could not start the extension {key}:\n{whole}")
         return False
     return True
 
@@ -331,8 +331,8 @@ def _inside(pack):
     spots = sorted((n[:-len(ABOUT)] for n in names if n.rpartition("/")[2] == ABOUT and n.count("/") <= 1), key=len)
     if not spots:
         if any(n.rpartition("/")[2] == "blender_manifest.toml" for n in names):
-            raise ExtensionError("This is an add-on for Blender, not an extension for Flow Network. Install it in Blender's preferences")
-        raise ExtensionError(f"This is no extension for Flow Network, because it has no {ABOUT}")
+            raise ExtensionError("This is an add-on for Blender, not an extension for SimBlend. Install it in Blender's preferences")
+        raise ExtensionError(f"This is no extension for SimBlend, because it has no {ABOUT}")
     return [(info, name[len(spots[0]):]) for info, name in zip(infos, names) if name.startswith(spots[0])]
 
 
@@ -352,9 +352,9 @@ def install(path):
         row = _about(work)
         key, old = row['id'], find(row['id'])
         if old and not old['own'] and _number(row['version']) <= _number(old['version']):
-            raise ExtensionError(f"{old['name']} {old['version']} comes with Flow Network and is not older than this one")
+            raise ExtensionError(f"{old['name']} {old['version']} comes with SimBlend and is not older than this one")
         if row['api'] > VERSION:
-            raise ExtensionError("It needs a newer version of Flow Network")
+            raise ExtensionError("It needs a newer version of SimBlend")
         unload(key)
         _faults.pop(key, None)
         goal = os.path.join(home(), key)
@@ -378,7 +378,7 @@ def remove(key):
     for name in ('on', 'allowed'):
         _note(name, key, None)
     rows(True)
-    row = find(key)         # the one that comes with Flow Network counts again
+    row = find(key)         # the one that comes with SimBlend counts again
     if row and wanted(row) and not separate(key):
         load(row)
 
@@ -420,7 +420,7 @@ def save():
 # ----
 
 def _begin():
-    """Start what is on. The settings are there only once Flow Network itself is."""
+    """Start what is on. The settings are there only once SimBlend itself is."""
     for row in list(rows(True)):
         if wanted(row) and not separate(row['id']):
             load(row)

@@ -110,7 +110,7 @@ class Log:
 
 
 class Program:
-    """A brain for a board, as Flow Network wants it. pins: {label: number of its GPIO}, order: the numbers that are told."""
+    """A brain for a board, as SimBlend wants it. pins: {label: number of its GPIO}, order: the numbers that are told."""
 
     timed = True
 

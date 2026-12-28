@@ -19,7 +19,8 @@ from . import anchor, bench, bench_make, boards, brain, canvas, check, component
 from .model import GALLON, GPM, PSI
 
 VERSION = 1                 # goes up only when something that worked before stops working
-FORMAT = "flow_network"
+FORMAT = "simblend"
+FORMATS = FORMAT, "flow_network"      # the second is from before the add-on got its name, and is read just the same
 NET = ("time_scale", "frame_start", "frames", "live", "live_accuracy", "liquid", "density", "viscosity", "touch_distance",
        "contact_ohms", "connect")
 MOST_FACES = 20000          # of a mesh in a description. A finer one comes back as the simple model of its kind
@@ -166,7 +167,7 @@ class _Plan:
         if not isinstance(spec, dict):
             self.problems.append("The description has to be an object with \"parts\", \"breadboard\" and \"connections\"")
             return
-        if spec.get('format', FORMAT) != FORMAT:
+        if spec.get('format', FORMAT) not in FORMATS:
             self.say("format", f"is {spec['format']!r}, but this reads {FORMAT!r}")
         if not isinstance(spec.get('version', VERSION), int) or spec.get('version', VERSION) > VERSION:
             self.say("version", f"is {spec['version']!r}. This add-on reads up to {VERSION}, so update it")
@@ -423,7 +424,7 @@ class _Plan:
             return self.say(where, "needs a language and the code")
         if row.get('language') not in languages:
             return self.say(f"{where}.language", (_unlike(row.get('language'), list(languages), "Choose one of") if languages
-                            else "nothing that runs programs is on, so use \"pins\" for simple rules, or turn on Flow Controller in the Extensions tab"))
+                            else "nothing that runs programs is on, so use \"pins\" for simple rules, or turn on SimBlend Controller in the Extensions tab"))
         key, maker = languages[row['language']]
         for text in maker.problems(row, board):
             self.say(where, text)
@@ -1181,7 +1182,7 @@ def simulate(seconds=10.0, scene=None, series=(), points=50):
 
 
 def redraw():
-    """Draw the editors of Flow Network again."""
+    """Draw the editors of SimBlend again."""
     from . import bench_view
     nodes.redraw()
     bench_view.redraw()

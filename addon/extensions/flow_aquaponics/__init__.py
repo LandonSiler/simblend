@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Aquaponics pack: fish, biofilters and plants for Flow Network tanks."""
+"""Aquaponics pack: fish, biofilters and plants for SimBlend tanks."""
 import bpy
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty
 

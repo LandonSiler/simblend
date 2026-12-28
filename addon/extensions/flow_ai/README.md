@@ -1,11 +1,11 @@
-# Flow Assistant 0.3.0
+# SimBlend Assistant 0.3.1
 
-An AI helper for Flow Network. It builds circuits and fluid networks, runs them, checks them and repairs what is wrong. Use the chat inside
+An AI helper for SimBlend. It builds circuits and fluid networks, runs them, checks them and repairs what is wrong. Use the chat inside
 Blender, or let an AI app outside of Blender do the work.
 
 ## Install
 
-It comes with Flow Network 0.20.0. Open the **Extensions** tab and turn it on. A click on its card opens its settings. If you have the older separate add-on,
+It comes with SimBlend 0.21.0. Open the **Extensions** tab and turn it on. A click on its card opens its settings. If you have the older separate add-on,
 press **Move Over** there. An extension that you installed in Claude Desktop before keeps working.
 
 ## The chat in Blender
@@ -30,14 +30,15 @@ These use their own account, so no API key is needed here. Blender has to be ope
 
 **Claude Desktop**
 
-1. In its settings press **Connect Claude Desktop**. This turns on Allow AI Apps on This Computer and writes `flow-network.mcpb` to your
+1. In its settings press **Connect Claude Desktop**. This turns on Allow AI Apps on This Computer and writes `simblend.mcpb` to your
    Downloads folder.
-2. Claude Desktop opens and asks to install *Flow Network in Blender*. Press Install.
+2. Claude Desktop opens and asks to install *SimBlend in Blender*. Press Install.
    If nothing opens, double-click the file, or drag it into the Claude Desktop window, or in Claude Desktop go to Settings > Extensions >
    Advanced settings > Install Extension and choose it.
+   Is *Flow Network in Blender* in that list, from before the add-on got its new name? Remove it, so that Claude does not have both.
 3. With Blender open, ask Claude to build something in Blender.
 
-You do this once. There is no settings file to edit, and it keeps working after updates of Blender and of Flow Network. The older way, an entry in
+You do this once. There is no settings file to edit, and it keeps working after updates of Blender and of SimBlend. The older way, an entry in
 `claude_desktop_config.json`, is not recommended: on Windows, Claude Desktop can overwrite that file and remove the entry.
 
 **Claude Code**
@@ -45,7 +46,7 @@ You do this once. There is no settings file to edit, and it keeps working after 
 Turn on Allow AI Apps on This Computer, press **Copy Command for Claude Code** and paste it into a terminal. If you did this with version 0.1.0, do it again.
 
 Other apps that speak the Model Context Protocol work as well, with the same command. Only programs on this computer can connect, and only those that can
-read a password file in your own user folder (`.flow_network`). It is there only while the setting is on.
+read a password file in your own user folder (`.flow_network`, which kept its name so that apps that were set up earlier stay connected). It is there only while the setting is on.
 
 ## Modules
 
@@ -61,4 +62,4 @@ When the assistant puts a program on a board, a card shows you the code, and it 
   the Python versions of Blender.
 - `mcp_bridge.py` follows the Model Context Protocol of [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/changelog.md), and the older
   ones that begin with `initialize`. It passes requests on to Blender over a local connection.
-- All tools use the public API of Flow Network, described in its `API.md`.
+- All tools use the public API of SimBlend, described in its `API.md`.

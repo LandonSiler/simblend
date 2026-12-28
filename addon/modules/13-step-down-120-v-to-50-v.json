@@ -7,7 +7,7 @@
  "notes": "The Step Down tool of the Sim page builds one for other voltages.",
  "ports": [],
  "circuit": {
-  "format": "flow_network",
+  "format": "simblend",
   "version": 1,
   "settings": {
    "time_scale": 1.0

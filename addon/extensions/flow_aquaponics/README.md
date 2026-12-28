@@ -1,8 +1,8 @@
-# Aquaponics 0.2.0
+# Aquaponics 0.2.1
 
-Adds fish, biofilters and plants to the tanks of Flow Network.
+Adds fish, biofilters and plants to the tanks of SimBlend.
 
-It comes with Flow Network 0.20.0 and is on from the start. You can turn it off in the **Extensions** tab. If you have the older separate add-on, press
+It comes with SimBlend 0.21.0 and is on from the start. You can turn it off in the **Extensions** tab. If you have the older separate add-on, press
 **Move Over** there.
 
 ## Use

@@ -828,6 +828,7 @@ def _draw_grounds(context, tree):
     """A ground symbol wherever a leg leads back to the source, as in a circuit diagram."""
     import gpu
     from gpu_extras.batch import batch_for_shader
+    from . import scenery
     view, scale = context.region.view2d, context.preferences.system.ui_scale
     points = {'DC': [], 'AC': []}
     for node in tree.nodes:
@@ -851,7 +852,8 @@ def _draw_grounds(context, tree):
     gpu.state.blend_set('ALPHA')
     for kind, spots in points.items():
         if spots:
-            shader.uniform_float("color", ALTERNATING if kind == 'AC' else COLORS['ELECTRIC'])
+            color = ALTERNATING if kind == 'AC' else COLORS['ELECTRIC']
+            shader.uniform_float("color", [0.5 * v for v in color[:3]] + [1.0] if scenery.wanted() else color)      # darker on white
             batch_for_shader(shader, 'LINES', {"pos": [
                 (*view.view_to_region(*p, clip=False), 0.0) for p in spots]}).draw(shader)
     gpu.state.blend_set('NONE')
@@ -866,6 +868,8 @@ def _open():
 
 def _hint(context):
     import blf
+    from . import scenery
+    tone = (0.10, 0.22, 0.34) if scenery.wanted() else (0.85, 0.85, 0.85)
     size = 14 * context.preferences.system.ui_scale
     blf.size(0, size)
     lines = ("This network is empty.",
@@ -873,7 +877,7 @@ def _hint(context):
              "Add > Examples builds a ready-made network.")
     for k, line in enumerate(lines):
         width = blf.dimensions(0, line)[0]
-        blf.color(0, 0.85, 0.85, 0.85, 1.0 if k == 0 else 0.7)
+        blf.color(0, *tone, 1.0 if k == 0 else 0.8)
         blf.position(0, max((context.region.width - width) / 2, 10),
                      context.region.height / 2 - k * size * 1.8, 0)
         blf.draw(0, line)

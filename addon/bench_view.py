@@ -2122,7 +2122,7 @@ class FLOW_PT_bench_check(bpy.types.Panel):
 
 class FLOW_PT_scenery(bpy.types.Panel):
     bl_label = "Background"
-    bl_description = "Choose the background of the breadboard"
+    bl_description = "Choose the background of the breadboard and the network"
     bl_space_type = 'NODE_EDITOR'
     bl_region_type = 'HEADER'
     bl_ui_units_x = 10
@@ -2134,6 +2134,7 @@ class FLOW_PT_scenery(bpy.types.Panel):
             col.column(align=True).prop(prefs, "scenery", expand=True)
             col.prop(prefs, "scenery_moves")
             col.prop(prefs, "scenery_grid", slider=True)
+            col.prop(prefs, "scenery_network")
 
 
 def draw_header(layout, context):
@@ -2203,6 +2204,7 @@ def start():
     if bpy.app.background:
         return
     _handle = bpy.types.SpaceNodeEditor.draw_handler_add(draw, (), 'WINDOW', 'POST_PIXEL')
+    scenery.start()
     bpy.app.handlers.frame_change_post.append(_on_frame)
     bpy.app.handlers.depsgraph_update_post.append(_on_change)
     keys = bpy.context.window_manager.keyconfigs.addon

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Flow Network: electricity, fluids and chemicals moving between meshes."""
+"""SimBlend: electricity, fluids and chemicals moving between meshes."""
 import csv
 import json
 import math
@@ -1252,7 +1252,7 @@ class FLOW_OT_export(bpy.types.Operator):
         return bool(net.electric_field or net.fluid_field)
 
     def invoke(self, context, _event):
-        self.filepath = self.filepath or "flow_network.csv"
+        self.filepath = self.filepath or "simblend.csv"
         context.window_manager.fileselect_add(self)
         return {'RUNNING_MODAL'}
 
@@ -1288,7 +1288,7 @@ class FLOW_OT_save_plan(bpy.types.Operator):
         return context.mode == 'OBJECT' and bool(model.parts_in(context.scene))
 
     def invoke(self, context, _event):
-        self.filepath = self.filepath or "flow_network.json"
+        self.filepath = self.filepath or "simblend.json"
         context.window_manager.fileselect_add(self)
         return {'RUNNING_MODAL'}
 
@@ -2108,10 +2108,12 @@ class FlowPreferences(bpy.types.AddonPreferences):
     parts_view: EnumProperty(name="Breadboard Parts", default='GRID', items=[
         ('GRID', "Grid", "Show the parts for the breadboard as 3D models"),
         ('LIST', "List", "Show the parts for the breadboard as a list")])
-    scenery: EnumProperty(name="Breadboard Background", default='AURORA', items=scenery.items(), update=scenery.redraw)
+    scenery: EnumProperty(name="Background", default='AURORA', items=scenery.items(), update=scenery.redraw)
     scenery_moves: BoolProperty(name="Moving Colors", default=True, update=scenery.redraw,
                                 description="Let the colors drift slowly. Turn it off to have a still picture")
     scenery_grid: FloatProperty(name="Grid", default=1.0, min=0, max=2, subtype='FACTOR', update=scenery.redraw, description="How strong the lines of the grid are")
+    scenery_network: BoolProperty(name="Also in the Network", default=True, update=scenery.redraw,
+                                  description="Show this background behind the nodes too. Turned off, the Network has the background of your Blender theme")
 
     pin_shows: EnumProperty(name="Pin Label Shows", options={'ENUM_FLAG'}, items=pin_label.items(), default=pin_label.PRESETS[1][3], update=scenery.redraw,
                             description="What the label shows when you point at a pin, a lead or a hole of the breadboard")
@@ -2128,6 +2130,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
         row = self.layout.row()
         row.prop(self, "scenery_moves")
         row.prop(self, "scenery_grid", slider=True)
+        self.layout.prop(self, "scenery_network")
         pin_label.draw_settings(self.layout.box())
 
 

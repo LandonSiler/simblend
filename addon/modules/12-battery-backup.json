@@ -7,7 +7,7 @@
  "notes": "The same idea as the UPS of a computer. Turn off Running on the AC Generator to see the battery take over.",
  "ports": [],
  "circuit": {
-  "format": "flow_network",
+  "format": "simblend",
   "version": 1,
   "settings": {
    "time_scale": 60.0

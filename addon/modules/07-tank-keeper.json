@@ -23,7 +23,7 @@
   }
  ],
  "circuit": {
-  "format": "flow_network",
+  "format": "simblend",
   "version": 1,
   "settings": {
    "time_scale": 5.0

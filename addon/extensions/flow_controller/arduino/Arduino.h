@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Arduino functions for a simulated board. Time is counted and not measured: it goes on with delay(), and a
-// little with every pin that is used. Flow Controller compiles this together with a sketch.
+// little with every pin that is used. SimBlend Controller compiles this together with a sketch.
 #pragma once
 #include <ctype.h>
 #include <math.h>

@@ -48,7 +48,7 @@ def write(path, code, language, board):
     save(path, code)
     if language == 'ARDUINO':
         facts = {"c_cpp_properties.json": {"version": 4, "configurations": [{
-            "name": "Flow Controller", "includePath": ["${workspaceFolder}/**", sketch.HERE], "defines": [m[2:] for m in sketch._marks(board)],
+            "name": "SimBlend Controller", "includePath": ["${workspaceFolder}/**", sketch.HERE], "defines": [m[2:] for m in sketch._marks(board)],
             "forcedInclude": [os.path.join(sketch.HERE, "Arduino.h")], "cppStandard": "gnu++17", "intelliSenseMode": "gcc-x64"}]},
             "settings.json": {"files.associations": {"*.ino": "cpp"}}}
     else:

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Runs the aquaponics chemistry in the tanks of a Flow Network.
+"""Runs the aquaponics chemistry in the tanks of SimBlend.
 
 Amounts are in g/L here, so the molar mass of these substances is set to 1 and
-Flow Network can treat them like any other chemical.
+SimBlend can treat them like any other chemical.
 """
 import numpy as np
 

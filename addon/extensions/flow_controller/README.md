@@ -1,11 +1,11 @@
-# Flow Controller 0.2.0
+# SimBlend Controller 0.2.1
 
-Runs Arduino C++ and MicroPython programs on the simulated boards of Flow Network. The program reads the real voltages of the
+Runs Arduino C++ and MicroPython programs on the simulated boards of SimBlend. The program reads the real voltages of the
 simulation and drives the pins, so it can blink an LED, read a sensor or switch a pump of the 3D scene through a relay.
 
 ## Install
 
-1. It comes with Flow Network 0.20.0 and is on from the start. Its settings are in the **Extensions** tab. If you have the older separate add-on, press **Move Over** there.
+1. It comes with SimBlend 0.21.0 and is on from the start. Its settings are in the **Extensions** tab. If you have the older separate add-on, press **Move Over** there.
 2. For Arduino sketches you need a C++ compiler. If you have none, press **Get a Compiler** on its page in the Extensions tab or beside the
    program. It downloads Zig, a free compiler of about 100 MB, from the Python package index. MicroPython works without it.
 

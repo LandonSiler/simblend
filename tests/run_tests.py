@@ -1,6 +1,6 @@
-"""Runs the Flow Network tests in Blenders of their own, in the background.
+"""Runs the SimBlend tests in Blenders of their own, in the background.
 
-python run_tests.py --blender <blender.exe> [--zip flow_sim-x.y.z.zip] [--jobs 8] [names]
+python run_tests.py --blender <blender.exe> [--zip simblend-x.y.z.zip] [--jobs 8] [names]
 
 Everything stays in this folder: settings, add-ons, temporary files and the home folder that the tests see. The Blender that is
 open is not touched. To stop: Ctrl+C, or make a file named STOP beside this one.
@@ -38,7 +38,7 @@ def main():
     ask.add_argument("--keep", action="store_true")
     ask.add_argument("names", nargs="*")
     told = ask.parse_args()
-    pack = os.path.abspath(told.zip) if told.zip else max(glob.glob(os.path.join(HERE, "flow_sim-*.zip")), key=lambda p: [int(n) for n in re.findall(r"\d+", os.path.basename(p))])
+    pack = os.path.abspath(told.zip) if told.zip else max(glob.glob(os.path.join(HERE, "simblend-*.zip")), key=lambda p: [int(n) for n in re.findall(r"\d+", os.path.basename(p))])
     work, stop = os.path.join(HERE, "work"), os.path.join(HERE, "STOP")
     shutil.rmtree(work, ignore_errors=True)
     scripts = os.path.join(work, "s")
@@ -49,7 +49,7 @@ def main():
     for path in glob.glob(os.path.join(HERE, "tests", "*.py")):
         with open(path, encoding="utf-8") as file:
             text = file.read().replace("/tmp/t", place).replace("').read()", "', encoding='utf-8').read()")
-        text = re.sub(r"flow_sim-\d+\.\d+\.\d+\.zip", os.path.basename(pack), text)
+        text = re.sub(r"(?:flow_sim|simblend)-\d+\.\d+\.\d+\.zip", os.path.basename(pack), text)
         with open(os.path.join(scripts, os.path.basename(path)), "w", encoding="utf-8", newline="\n") as file:
             file.write(text)
     for path in [pack, *glob.glob(os.path.join(HERE, "tests", "*.zip"))]:

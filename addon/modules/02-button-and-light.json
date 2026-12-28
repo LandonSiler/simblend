@@ -7,7 +7,7 @@
  "notes": "Click the button on the breadboard to press it.",
  "ports": [],
  "circuit": {
-  "format": "flow_network",
+  "format": "simblend",
   "version": 1,
   "settings": {
    "time_scale": 1.0
