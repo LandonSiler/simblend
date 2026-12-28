@@ -10,13 +10,16 @@ import socket
 import sys
 import threading
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from words import GUIDE, TOOLS  # noqa: E402
+if __package__:         # inside the add-on, which only wants the list of tools
+    from .words import GUIDE, TOOLS
+else:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from words import GUIDE, TOOLS
 
 NEW = "2026-07-28"
 OLD = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 PRE = "io.modelcontextprotocol/"
-SELF = {'name': "flow-network", 'title': "Flow Network in Blender", 'version': "0.1.0"}
+SELF = {'name': "flow-network", 'title': "Flow Network in Blender", 'version': "0.1.1"}
 CLOSED = ("Blender can't be reached. It has to be open, with Allow AI Apps on This Computer turned on in the preferences "
           "of the Flow Assistant add-on.")
 _lock = threading.Lock()

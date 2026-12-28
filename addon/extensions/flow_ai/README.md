@@ -28,14 +28,24 @@ answer it, and this is on by default.
 
 These use their own account, so no API key is needed here. Blender has to be open.
 
-1. Turn on **Allow AI Apps on This Computer** in the add-on's preferences.
-2. **Claude Desktop:** press Copy Setup for Claude Desktop. In Claude Desktop open Settings > Developer > Edit Config, paste it and restart the app. If the
-   file already has a part named `mcpServers`, add only the `flow-network` entry to it.
-   **Claude Code:** press Copy Command for Claude Code and paste it into a terminal.
-3. Ask the app to build something in Blender.
+**Claude Desktop**
+
+1. In the add-on's preferences press **Connect Claude Desktop**. This turns on Allow AI Apps on This Computer and writes `flow-network.mcpb` to your
+   Downloads folder.
+2. Claude Desktop opens and asks to install *Flow Network in Blender*. Press Install.
+   If nothing opens, double-click the file, or drag it into the Claude Desktop window, or in Claude Desktop go to Settings > Extensions >
+   Advanced settings > Install Extension and choose it.
+3. With Blender open, ask Claude to build something in Blender.
+
+You do this once. There is no settings file to edit, and it keeps working after updates of Blender and of this add-on. The older way, an entry in
+`claude_desktop_config.json`, is not recommended: on Windows, Claude Desktop can overwrite that file and remove the entry.
+
+**Claude Code**
+
+Turn on Allow AI Apps on This Computer, press **Copy Command for Claude Code** and paste it into a terminal. If you did this with version 0.1.0, do it again.
 
 Other apps that speak the Model Context Protocol work as well, with the same command. Only programs on this computer can connect, and only those that can
-read a password file in your own Blender folder.
+read a password file in your own user folder (`.flow_network`). It is there only while the setting is on.
 
 ## Programs need your click
 

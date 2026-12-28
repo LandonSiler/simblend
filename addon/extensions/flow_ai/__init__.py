@@ -2,17 +2,20 @@
 """Flow Assistant: an AI that builds, checks and explains what is in Flow Network, from a chat or from an app of its own."""
 import json
 import os
+import shutil
 import sys
+import tomllib
+import zipfile
 
 import bpy
 from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 
-from . import bubble, claude, outside, tools
+from . import bubble, claude, mcp_bridge, outside, tools, words
 from .chat import talk
 
 PATIENCE = 20       # seconds that an outside app waits for the user before it is told to ask again
-_state = {'core': None, 'mark': None, 'fault': ""}
+_state = {'core': None, 'mark': None, 'fault': "", 'made': ""}
 
 
 def prefs():
@@ -21,7 +24,52 @@ def prefs():
 
 
 def folder():
-    return bpy.utils.extension_path_user(__package__, path="", create=True)
+    """Where outside apps look for Blender. It stays the same when Blender or this add-on is updated or moves."""
+    path = os.environ.get("FLOW_NETWORK_HOME") or os.path.join(os.path.expanduser("~"), ".flow_network")
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
+def _beside(name):
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
+
+
+def _about():
+    with open(_beside("blender_manifest.toml"), "rb") as file:
+        return tomllib.load(file)
+
+
+def offer():
+    """What an outside app is told: the version, the guide and the tools."""
+    return {'version': _about()['version'], 'guide': words.GUIDE, 'tools': mcp_bridge.tools()}
+
+
+def _lay_out():
+    """Put what outside apps start and read into the folder, so that it always fits this version."""
+    for name in ("mcp_bridge.py", "words.py"):
+        shutil.copyfile(_beside(name), os.path.join(folder(), name))
+    with open(os.path.join(folder(), "tools.json"), "w", encoding="utf-8") as file:
+        json.dump(offer(), file, ensure_ascii=False)
+
+
+def extension(path):
+    """Write the extension for Claude Desktop, an MCP Bundle: a zip with a manifest and a server that Claude Desktop's own Node.js runs."""
+    row = offer()
+    manifest = {
+        'manifest_version': "0.3", 'name': "flow-network", 'display_name': "Flow Network in Blender", 'version': row['version'],
+        'description': "Build, simulate and check circuits, breadboards and fluid networks in the Blender that is open.",
+        'long_description': "Works with the Flow Network and Flow Assistant add-ons for Blender. Blender has to be open, with Allow AI Apps on This Computer "
+                            "turned on in the preferences of Flow Assistant. Board programs run only after you allow them in Blender.",
+        'author': {'name': "Flow Network"}, 'icon': "icon.png",
+        'server': {'type': "node", 'entry_point': "server/index.js",
+                   'mcp_config': {'command': "node", 'args': ["${__dirname}/server/index.js"], 'env': {}}},
+        'tools': [{'name': t['name'], 'description': t['description']} for t in row['tools']], 'tools_generated': True,
+        'license': "GPL-3.0-or-later", 'compatibility': {'platforms': ["win32", "darwin", "linux"], 'runtimes': {'node': ">=16.0.0"}}}
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as pack:
+        pack.writestr("manifest.json", json.dumps(manifest, indent=2))
+        pack.write(_beside("icon.png"), "icon.png")
+        pack.write(_beside("link.js"), "server/index.js")
+        pack.writestr("server/tools.json", json.dumps(row))
 
 
 def python():
@@ -35,7 +83,7 @@ def python():
 
 def command():
     """How an outside app starts the bridge."""
-    return [python() or "python", "-s", "-E", "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcp_bridge.py"), folder()]
+    return [python() or "python", "-s", "-E", "-B", os.path.join(folder(), "mcp_bridge.py"), folder()]
 
 
 # ---- apps outside of Blender
@@ -66,6 +114,7 @@ def _switch(self=None, _context=None):
     _state['fault'] = ""
     if own and own.outside:
         try:
+            _lay_out()
             outside.start(folder(), _answer)
         except OSError as err:
             _state['fault'] = f"It could not be opened: {err}"
@@ -122,11 +171,40 @@ class FlowAIPreferences(bpy.types.AddonPreferences):
             box.label(text=_state['fault'], icon='ERROR')
         col = box.column(align=True)
         col.scale_y = 0.85
-        col.label(text="Claude Desktop: open Settings, Developer, Edit Config, paste the setup there, and restart it.")
+        col.label(text="Claude Desktop: press the button, then Install in the window that Claude Desktop opens. Do it once.")
+        if _state['made']:
+            col.label(text="Did nothing open? In Claude Desktop, go to Settings, Extensions, Advanced settings, Install Extension, and choose")
+            col.label(text=_state['made'], icon='FILE')
         col.label(text="Claude Code: paste the command into a terminal.")
+        box.operator("flow_ai.desktop", icon='IMPORT')
         row = box.row()
-        row.operator("flow_ai.setup", text="Copy Setup for Claude Desktop", icon='COPYDOWN').app = 'DESKTOP'
         row.operator("flow_ai.setup", text="Copy Command for Claude Code", icon='COPYDOWN').app = 'CODE'
+        row.operator("flow_ai.setup", text="Copy Setup for Other Apps", icon='COPYDOWN').app = 'JSON'
+
+
+class FLOWA_OT_desktop(bpy.types.Operator):
+    bl_idname = "flow_ai.desktop"
+    bl_label = "Connect Claude Desktop"
+    bl_description = "Make the extension for Claude Desktop and open it there. Also turns on Allow AI Apps on This Computer"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, _context):
+        own, place = prefs(), os.path.join(os.path.expanduser("~"), "Downloads")
+        path = os.path.join(place if os.path.isdir(place) else folder(), "flow-network.mcpb")
+        try:
+            extension(path)
+        except OSError as err:
+            self.report({'ERROR'}, f"The extension could not be written: {err}")
+            return {'CANCELLED'}
+        _state['made'] = path
+        if own and not own.outside:
+            own.outside = True
+        try:
+            bpy.ops.wm.path_open(filepath=path)
+        except RuntimeError:        # no app takes such files, the text beside the button tells what to do
+            pass
+        self.report({'INFO'}, f"Install it in Claude Desktop: {path}")
+        return {'FINISHED'}
 
 
 class FLOWA_OT_setup(bpy.types.Operator):
@@ -134,11 +212,11 @@ class FLOWA_OT_setup(bpy.types.Operator):
     bl_label = "Copy Setup"
     bl_description = "Copy what the other app needs to find Blender"
     bl_options = {'INTERNAL'}
-    app: EnumProperty(items=(('DESKTOP', "Desktop", ""), ('CODE', "Code", "")))
+    app: EnumProperty(items=(('JSON', "JSON", ""), ('CODE', "Code", "")))
 
     def execute(self, context):
         program, *rest = command()
-        if self.app == 'DESKTOP':
+        if self.app == 'JSON':
             text = json.dumps({'mcpServers': {'flow-network': {'command': program, 'args': rest}}}, indent=2)
         else:
             text = "claude mcp add flow-network -- " + " ".join(f'"{part}"' if " " in part or "\\" in part else part for part in (program, *rest))
@@ -175,7 +253,7 @@ def _on_load(*_):
             card['state'] = 'OLD'
 
 
-CLASSES = (FlowAIPreferences, FLOWA_OT_setup, *bubble.CLASSES)
+CLASSES = (FlowAIPreferences, FLOWA_OT_desktop, FLOWA_OT_setup, *bubble.CLASSES)
 
 
 def register():
