@@ -219,7 +219,7 @@ def solar(context):
     made += [
         model(c, "Battery", 'BATTERY', (1.9, -1.2, 0.4), (0.45, 0.35, 0.5), volts=12, technology='LEAD', fill=60),
         tube(c, "Battery Cable", 'CABLE', [(1.9, -1.05, 0.4), (1.9, 0, 0.4)], 0.035, **wire),
-        tube(c, "Light Cable", 'CABLE', [(3.2, 0, 0.4), (3.2, 1.3, 0.4), (3.75, 1.3, 0.4)], 0.035, diameter=1)]
+        tube(c, "Light Cable", 'CABLE', [(3.2, 0, 0.4), (3.2, 1.3, 0.4), (3.75, 1.3, 0.4)], 0.035, diameter=1.5)]
     made += _row(c, 0.4, 1.3, 3.73, [
         ("Resistor", 'RESISTOR', 0.45, dict(resistance=140)), ("LED Cable", 0.6, dict(diameter=1)),
         ("LED", 'LED', 0.5, dict(led_color='WHITE', led_count=3))])
@@ -257,7 +257,6 @@ def backup(context):
     for frame, on in ((start, True), (start + 80, False)):
         made[0].flow_part.running = on
         made[0].keyframe_insert("flow_part.running", frame=frame)
-    net.scope.show = True
     net.scope.traces.clear()
     for obj, what in ((made[0], 'AMPS'), (made[2], 'VOLTS'), (made[6], 'VOLTS')):
         row = net.scope.traces.add()
@@ -265,4 +264,27 @@ def backup(context):
     return made
 
 
-BUILD = {'ELECTRICITY': electricity, 'SOLAR POWER': solar, 'AC BACKUP': backup, 'WATER': water, 'CHEMICALS': chemicals}
+def step_down(context):
+    """PWM, a resistor and a capacitor bring 120 V down to 50 V for a lamp, as Step Down builds it."""
+    net, c, wire = context.scene.flow_net, context, dict(diameter=4)
+    net.time_scale = 1
+    made = _row(c, 0.45, 0, 0, [
+        ("Generator", 'GENERATOR', 0.8, dict(volts=120, max_amps=20)), ("Main Cable", 0.8, wire),
+        ("PWM Switch", 'PWM', 0.6, dict(duty=50, khz=20)), ("PWM Cable", 0.7, wire),
+        ("Step Down Resistor", 'RESISTOR', 0.6, dict(resistance=17.5)), ("Filter Cable", 1.4, wire),
+        ("Lamp", 'LAMP', 0.6, dict(volts=50, watts=100))])
+    x = sum(v.co.x for v in made[5].data.vertices) / len(made[5].data.vertices)
+    made += [
+        model(c, "Filter Capacitor", 'CAPACITOR', (x, -1.0, 0.45), _size('CAPACITOR', 0.5), microfarads=100,
+              rated_volts=160, ripple_volts=0.6, start_volts=50),
+        tube(c, "Capacitor Cable", 'CABLE', [(x, -0.9, 0.45), (x, 0, 0.45)], 0.035, **wire)]
+    net.scope.traces.clear()
+    for obj, what in ((made[2], 'VOLTS'), (made[7], 'VOLTS'), (made[7], 'RIPPLE')):
+        row = net.scope.traces.add()
+        row.part, row.show = obj, what
+    net.scope.view = 'CLOSE'
+    return made
+
+
+BUILD = {'ELECTRICITY': electricity, 'SOLAR POWER': solar, 'AC BACKUP': backup, 'STEP DOWN': step_down,
+         'WATER': water, 'CHEMICALS': chemicals}

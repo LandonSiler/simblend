@@ -421,6 +421,7 @@ class Run:
         if self.sim:
             for d, rec in self.records.items():     # the ratings look at the whole run
                 self.sim.record[d]['table'] = rec['table']
+            self.sim.first = self.start + self.base
             out += self.sim.late_notes()
             for d in self.records:
                 self.sim.record[d]['table'] = []
@@ -435,11 +436,11 @@ class Run:
     def look_closer(self, scene, frame, seconds):
         """Work on a Close Up at a frame. Returns whether there is more to do."""
         net = scene.flow_net
-        if 'ELECTRIC' not in self.points or not net.scope.show or net.scope.view != 'CLOSE':
+        if 'ELECTRIC' not in self.points or net.scope.view != 'CLOSE' or not scope.places():
             self.probe = None
             return False
         i = int(np.clip(frame - self.base, 0, len(self.states) - 1))
-        want = i, self.sim.serial, net.scope.waves, net.scope.window
+        want = i, self.sim.serial, net.scope.waves, net.scope.window, net.scope.follow
         if self.probe is None or self.probe['done']:
             if self.probe and self.probe['want'] == want:
                 return False
@@ -665,6 +666,7 @@ def _tell(net, run):
         net.summary = text
     if net.warnings != notes:
         net.warnings = notes
+        nodes.mark(net.id_data)
 
 
 def progress(scene):

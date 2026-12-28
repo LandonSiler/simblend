@@ -6,23 +6,22 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from . import batteries, chemistry, components, geometry, packs, power
+from . import batteries, check, chemistry, components, geometry, packs, power
 from .solver import GRAVITY, Network, mix_step
 
 PSI = 6894.757
 GPM = 6.30902e-5
-SAFE_SPEED = 3.05     # m/s, 10 ft/s, a common upper design limit for water pipes
 GALLON = 3.785411784e-3
 
 ELECTRIC = {'GENERATOR', 'BATTERY', 'CABLE', 'SWITCH', 'LOAD', 'RESISTOR', 'CAPACITOR', 'INDUCTOR',
-            'DIODE', 'LED', 'FUSE', 'RELAY', 'MOTOR', 'SOLAR', 'CONVERTER', 'INVERTER', 'RECTIFIER'}
+            'DIODE', 'LED', 'FUSE', 'RELAY', 'MOTOR', 'SOLAR', 'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM'}
 FLUID = {'SUPPLY', 'TANK', 'PIPE', 'PUMP', 'VALVE', 'DRAIN'}
 TUBES = {'CABLE', 'PIPE'}
 AXIAL = {'PUMP', 'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'LED', 'FUSE', 'RELAY', 'CONVERTER',
-         'INVERTER', 'RECTIFIER'}      # their In and Out follow the Direction setting
+         'INVERTER', 'RECTIFIER', 'PWM'}      # their In and Out follow the Direction setting
 TWO_SIDED = AXIAL | {'VALVE', 'SWITCH'}
 RETURNS = {'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'LED'}     # with a free Out side, they lead back
-LINKED = {'CONVERTER', 'INVERTER', 'RECTIFIER'}      # take power on one side, give it on the other
+LINKED = {'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM'}      # take power on one side, give it on the other
 RATED = {'RESISTOR', 'CAPACITOR', 'SOLAR', 'CONVERTER', 'INVERTER', 'MOTOR'}
 AXES = {'+X': (1, 0, 0), '-X': (-1, 0, 0), '+Y': (0, 1, 0),
         '-Y': (0, -1, 0), '+Z': (0, 0, 1), '-Z': (0, 0, -1)}
@@ -32,7 +31,7 @@ ROUGHNESS = {'PLASTIC': 1.5e-6, 'COPPER': 1.5e-6, 'STEEL': 4.5e-5, 'IRON': 2.6e-
              'CONCRETE': 1e-3}
 LIQUIDS = {'WATER': (998.0, 1.0e-3), 'SEAWATER': (1025.0, 1.07e-3), 'GLYCOL': (1070.0, 5.0e-3),
            'OIL': (870.0, 0.05), 'HONEY': (1420.0, 10.0)}
-COLUMNS = ('pot', 'flow', 'watts', 'loss', 'fill', 'store', 'speed', 'across', 'hertz', 'state')
+COLUMNS = ('pot', 'flow', 'watts', 'loss', 'fill', 'store', 'speed', 'across', 'hertz', 'state', 'coil', 'ripple')
 STATE = ('charge', 'amps', 'turn', 'heat', 'blown', 'pulled', 'want', 'limit', 'load')
 KEPT = STATE + ('supply', 'energy', 'volume', 'speed')      # carried from one frame to the next
 
@@ -48,6 +47,7 @@ class Part:
         self.segments = []      # tubes: (branch, node a, node b, start, end)
         self.through, self.splits, self.search = False, False, None
         self.supply, self.sign, self.smooth = 0.0, 1.0, 0.0
+        self.coil, self.share, self.held = None, 0.0, None      # of a PWM switch, and in its pulses
         self.kinds = [None]     # 'AC', 'DC' or None for each electric side
         self.hertz, self.off = 0.0, False
         # What a component remembers from one step to the next
@@ -189,6 +189,8 @@ class Simulation:
         self.notes = []
         self.conc = None        # mixture of every cell, once the first step has made them
         self.instant = None     # seconds into a cycle, while the oscilloscope traces waves
+        self.phase = None       # seconds into the pulses of PWM switches, while those are looked at
+        self.pulses = []        # (share of the time, network, potentials, flows) of each pulse part
         self.hard = False       # whether rectifiers needed the slower, surer search
         self.unit = scene.unit_settings.scale_length or 1.0
         if net.liquid == 'CUSTOM':
@@ -225,12 +227,16 @@ class Simulation:
             {n: (p.role, p.obj.flow_part) for n, p in electric.items()},
             [(a.obj.name, a.spots[i].get('side', 0), b.obj.name, b.spots[j].get('side', 0))
              for a, i, b, j in self.joints['ELECTRIC']])
-        self.notes += [f"{name} {text}" for name, text in found.notes]
+        self.notes += [(check.SERIOUS if name in found.off else "") + f"{name} {text}"
+                       for name, text in found.notes]
         for name, part in electric.items():
             part.kinds = [found.kind(name, side) for side in range(3)]
             part.hertz = found.hertz(name) or found.hertz(name, power.OUT)
             part.off = name in found.off
             part.splits = name in found.splits
+        for part in electric.values():
+            if part.role == 'PWM':
+                part.coil = self._coil(part)
         # Whatever holds up the output of a rectifier between two peaks
         for name, part in electric.items():
             if part.splits:
@@ -248,6 +254,39 @@ class Simulation:
                 group = found.group(name, power.OUT)
                 part.charging = any(p.role == 'BATTERY' and found.group(n) == group
                                     for n, p in electric.items())
+
+    def reach(self, name, side, through):
+        """The electric parts that a side leads to, passing on only through some roles."""
+        near = {}
+        for a, i, b, j in self.joints['ELECTRIC']:
+            one = a.obj.name, a.spots[i].get('side', 0)
+            two = b.obj.name, b.spots[j].get('side', 0)
+            near.setdefault(one, []).append(two)
+            near.setdefault(two, []).append(one)
+        parts, seen, todo = self.parts['ELECTRIC'], set(), [(name, side)]
+        while todo:
+            spot = todo.pop()
+            if spot in seen:
+                continue
+            seen.add(spot)
+            todo += near.get(spot, ())
+            part = parts[spot[0]]
+            if part.role in through and part.role in TWO_SIDED and spot[1] < 2:
+                todo.append((spot[0], 1 - spot[1]))
+        return [parts[n] for n in dict.fromkeys(n for n, _side in seen) if n != name]
+
+    def _coil(self, part):
+        """Henries that keep the current of a PWM switch going between its pulses, or None.
+
+        A motor's own winding does so too. Behind a capacitor a coil makes no difference.
+        """
+        near = self.reach(part.obj.name, power.OUT, PASSING)
+        if any(p.role == 'BATTERY' or p.role == 'CAPACITOR' and not p.through for p in near):
+            return None
+        if any(p.role == 'MOTOR' for p in near):
+            return math.inf
+        coils = [p.obj.flow_part.millihenries / 1000 for p in near if p.role == 'INDUCTOR']
+        return 1 / sum(1 / h for h in coils) if coils else None
 
     @staticmethod
     def _floor(part, found, electric):
@@ -642,6 +681,8 @@ class Simulation:
         part.ohms, part.full = (1 - share) * s.volts / full, full
         if not s.running:
             part.main = network.branch(here, ground, a=1e9)
+        elif self.phase is not None:        # the winding keeps the current going
+            part.main = network.branch(here, ground, a=1e6, offset=-1e6 * part.held)
         elif self.instant is not None:      # the speed hardly changes within a few cycles
             back = share * s.volts * part.turn
             if s.motor_type == 'AC':        # its own voltage swings along with the supply
@@ -684,7 +725,11 @@ class Simulation:
             part.main = network.branch(here, there, a=DIODE_OHMS, offset=drop, least=0)
             return
         network.branch(there, ground, a=BLEED)
-        if self.instant is None:
+        if self.phase is not None and part.held is not None:    # its capacitor holds the voltage
+            part.intake = network.branch(here, ground, a=part.load)
+            part.main = network.branch(ground, there, a=ESR, offset=-part.held, least=0)
+            part.second = network.branch(ground, there, a=1e9)
+        elif self.instant is None:
             # Averages: the peak voltage sags until the next peak comes, but not below the
             # average of the bare humps.
             part.intake = network.branch(here, ground, a=part.load)
@@ -702,6 +747,89 @@ class Simulation:
                 part.second = network.branch(there, ground, a=ESR + dt / (s.smoothing * 1e-6),
                                              offset=part.charge)
 
+    def _pwm(self, network, part, s, ground, _dt):
+        """A switch that is on for a share of the time, and a diode that keeps a coil's current going."""
+        here, there = part.nodes[:2]
+        share = part.share = min(max(s.duty / 100, 0.0), 1.0) if s.running else 0.0
+        drop = components.diode_drop(s)
+        network.branch(there, ground, a=BLEED)
+        if self.phase is not None:
+            on = share >= 1 or (self.phase * s.khz * 1000 + share / 2) % 1.0 < share - 1e-9
+            part.main = network.branch(here, there, a=PWM_OHMS if on else 1e9)
+            part.second = network.branch(ground, there, a=DIODE_OHMS, offset=drop, least=0)
+            part.intake = network.branch(here, ground, a=1e9)
+        elif part.coil is None or not 0 < share < 1:
+            # Current only flows during the pulses, as if through more resistance.
+            more = 1e9 if share == 0 else 0.0 if share == 1 else part.load
+            part.main = network.branch(here, there, a=PWM_OHMS + more)
+            part.second = network.branch(ground, there, a=DIODE_OHMS, offset=drop, least=0)
+            part.intake = network.branch(here, ground, a=1e9)
+        else:
+            # The coil's current goes on, so this side sees the average voltage of the pulses.
+            volts, least = part.supply, 2 * part.coil * s.khz * 1000 * part.amps
+            mean, slope = max(share * volts - (1 - share) * drop, 0.0), 0.0
+            if least < share * (1 - share) * volts:     # unless it dies out before the next pulse
+                # The voltage is then higher, and falls as more current flows.
+                more = 1 + least / (share ** 2 * max(volts, 1e-9))
+                if volts / more > mean:
+                    mean, slope = volts / more, 2 * part.coil * s.khz * 1000 / (share * more) ** 2
+                    part.share = mean / max(volts, 1e-9)
+            part.main = network.branch(ground, there, a=PWM_OHMS + slope, least=0,
+                                       offset=-mean - slope * part.amps)
+            part.second = network.branch(here, there, a=1e9)
+            part.intake = network.branch(here, ground, a=part.load)
+
+    @staticmethod
+    def _repulse(part, i, on):
+        """Match the resistance that stands for a PWM switch to its pulses. Returns the change."""
+        share, old = part.share, part.load
+        if on <= 1e-9 or i <= 0:
+            return 0.0
+        rest = (old + PWM_OHMS) * i / (on - i) if on > i * (1 + 1e-9) else old / 2
+        part.load = min(max(rest * (1 - share) / share, 1e-6), 1e8)
+        return abs(part.load - old) / max(part.load, old)
+
+    def _pulse(self, network, head, q, dt):
+        """Solve the pulses of PWM switches around the averages that were just found.
+
+        Capacitors and coils hardly change within a pulse, so each part of it is a network of
+        its own. Together they tell the true heat and the current that the averages stand for.
+        """
+        parts = [p for p in self.parts['ELECTRIC'].values() if not p.off]
+        chops = [p for p in parts if p.role == 'PWM' and 0 < p.share < 1]
+        if not chops:
+            return []
+        keep = [(p, p.charge, p.amps, p.share) for p in parts]
+        for p in parts:
+            self._hold(p, head, q, dt)
+        out, edges = [], sorted({0.0, 1.0, *(p.share for p in chops)})
+        duties = {p: p.share for p in chops}
+        try:
+            for start, stop in zip(edges, edges[1:]):
+                middle = (start + stop) / 2
+                self.phase = 0.0
+                net = self._build('ELECTRIC', 1e-9)
+                for p in chops:         # all of them begin their pulses together
+                    net.rows[p.main]['a'] = PWM_OHMS if middle < duties[p] else 1e9
+                near = net.solve()
+                out.append((stop - start, net, *near))
+        finally:
+            self.phase = None
+            for p, charge, amps, share in keep:     # every build numbers its branches alike
+                p.charge, p.amps, p.share = charge, amps, share
+        return out
+
+    def _hold(self, part, head, q, dt):
+        """Move a part to the end of a step of dt, and keep there what a pulse is too short to change."""
+        if part.role == 'CAPACITOR' and not self._swings(part):
+            part.charge += float(q[part.main]) * dt / part.rating.farads
+        elif part.role == 'INDUCTOR' and not self._swings(part):
+            part.amps = float(q[part.main])
+        elif part.role == 'MOTOR':
+            part.held = float(q[part.main])
+        elif part.splits and part.role == 'RECTIFIER' and part.smooth:
+            part.held = float(head[part.nodes[1]])
+
     def _power(self, network, head, q, node, branch):
         """Real power that a branch carries at a node, positive along the branch."""
         if node in network.alternating:
@@ -711,6 +839,9 @@ class Simulation:
     def _given(self, network, part, head, q):
         """Watts and amps on the Out side of a converter, inverter or rectifier."""
         node = part.nodes[1]
+        if part.role == 'PWM':
+            amps = float(q[part.main] + q[part.second])
+            return float(head[node] * amps), amps
         amps = q[part.main] + (q[part.second] if part.role not in {'CONVERTER', 'INVERTER'}
                                and part.second is not None else 0.0)
         if part.role == 'INVERTER':
@@ -737,7 +868,11 @@ class Simulation:
                 part.limit = max(now * math.sqrt(there / max(taken, 1e-9)), 1e-9)
                 return abs(part.limit - old) / max(part.limit, old, 1e-6)
             return 0.0
-        taken = watts + self._bridge(part, s)[0] * max(amps, 0)
+        if part.role == 'PWM':
+            part.amps = max(amps, 0.0)
+            taken = watts + (1 - part.share) * components.diode_drop(s) * part.amps + PWM_OHMS * amps ** 2
+        else:
+            taken = watts + self._bridge(part, s)[0] * max(amps, 0)
         old, supply = part.load, part.supply
         if part.search is None:
             part.supply = volts
@@ -763,11 +898,17 @@ class Simulation:
 
     def _links(self):
         return [p for p in self.parts['ELECTRIC'].values() if not p.off and
-                (p.role in {'CONVERTER', 'INVERTER'} or getattr(p, 'splits', False))]
+                (p.role in {'CONVERTER', 'INVERTER'} or p.splits or p.role == 'PWM' and p.coil is not None
+                 and p.obj.flow_part.running and 0 < p.obj.flow_part.duty < 100)]
 
     def _settle_links(self, q, dt):
         """Solve the electric network until every converting part takes what it gives."""
-        links, ok = self._links(), True
+        links, ok, self.pulses = self._links(), True, []
+        seeks = [p for p in links if p.role not in {'CONVERTER', 'INVERTER'}]
+        chops = [p for p in self.parts['ELECTRIC'].values() if p.role == 'PWM' and not p.off]
+        for part in chops:
+            if part.coil is None and part.load >= 1e8:
+                part.load = 1.0         # a first guess
         for part in links:
             part.limit = math.inf
         for part in links:
@@ -775,16 +916,18 @@ class Simulation:
         for hold in (False, True):
             for turn in range(100):
                 if turn == (4 if self.hard else 15):    # plain steps may swing around the answer
-                    for part in links:
-                        if part.splits:
+                    for part in seeks:
+                        if part.search is None:
                             part.search = dict(low=0.0, high=None, draw=False,
                                                step=1e-4 * max(part.supply, 0.1))
-                    self.hard = any(p.splits for p in links)
+                    self.hard = bool(seeks)
                 network = self._build('ELECTRIC', dt)
                 network.q = q
                 head, q = network.solve()
-                change = max((self._relink(network, p, head, q, hold and not p.splits)
+                change = max((self._relink(network, p, head, q, hold and p not in seeks)
                               for p in links), default=0)
+                if change < 1e-2 and chops:
+                    change = max(change, self._match(network, head, q, dt, chops))
                 if change < 1e-4:
                     break
             else:
@@ -797,6 +940,16 @@ class Simulation:
                 self.starved[part.obj.name] = self.clock
         network.ok = network.ok and ok
         return head, q, network
+
+    def _match(self, network, head, q, dt, chops):
+        """Compare the averages with the pulses that they stand for. Returns the largest change."""
+        self.pulses = self._pulse(network, head, q, dt)
+        change = 0.0
+        for part in chops:
+            if part.coil is None and 0 < part.share < 1:
+                on = max(float(now[part.main]) for _share, _net, _head, now in self.pulses)
+                change = max(change, self._repulse(part, float(q[part.main]), on))
+        return change
 
     @staticmethod
     def pump_watts(part):
@@ -918,6 +1071,7 @@ class Simulation:
         self.record = {d: dict(head=[], q=[], table=[], level=[], conc=[], life=[], state=[],
                                energy=[]) for d in self.parts}
         self.starved, self.kept = {}, None
+        self.first = net.frame_start        # the frame that the records begin with
         self.unsettled, self.clock = 0, 0.0
         for part in self.parts['FLUID'].values():
             part.speed = 0.0
@@ -1084,16 +1238,18 @@ class Simulation:
             part.charge += amps * dt / part.rating.farads
         elif role == 'INDUCTOR' and not self._swings(part):
             part.amps = amps
-        elif self.instant is not None:
-            if part.splits and role == 'RECTIFIER' and s.smoothing:
+        elif self.instant is not None or self.phase is not None:
+            if self.phase is None and part.splits and role == 'RECTIFIER' and s.smoothing:
                 part.charge += float(q[part.second]) * dt / (s.smoothing * 1e-6)
         elif role == 'FUSE' and not part.blown:
-            goal = (amps / s.fuse_amps) ** 2
+            goal = sum(share * float(now[part.main]) ** 2 for share, _n, _h, now in self.pulses) \
+                or amps ** 2        # pulses heat more than their average
+            goal /= s.fuse_amps ** 2
             part.heat = goal + (part.heat - goal) * math.exp(
                 -dt / components.FUSES[s.fuse_speed][1])
             if part.heat >= components.MELT:
                 part.blown = True
-                self.notes.append(f"{part.obj.name} blew at frame {self._frame()}, "
+                self.notes.append(f"{check.SERIOUS}{part.obj.name} blew at frame {self._frame()}, "
                                   f"with {batteries.short(abs(amps))} A through it")
         elif role == 'RELAY':
             volts = head[part.nodes[2]] / s.coil_volts
@@ -1131,69 +1287,123 @@ class Simulation:
             volts = head[part.nodes[0]]
             watts, amps = self._given(network, part, head, q)
             taken = self._power(network, head, q, part.nodes[0], part.intake)
+            if role == 'PWM':
+                taken += self._power(network, head, q, part.nodes[0], part.main) if part.coil is None \
+                    or self.phase is not None else 0.0
             return volts, abs(amps), max(watts, 0.0), max(taken - watts, 0.0), 0.0, 0.0
         lost = volts * amps
         return volts, amps, lost, lost, 0.0, 0.0
 
+    def _row(self, domain, part, network, head, q, loss):
+        """The values of a part, in the order of COLUMNS, and its level."""
+        s, role = part.obj.flow_part, part.role
+        joined = sum(abs(q[p['branch']]) for p in part.spots)
+        amount = abs(q[part.main]) if part.main is not None else 0.0
+        across = state = coil = 0.0
+        through = max((abs(q[x[0]]) for x in part.segments), default=0.0) \
+            if role in TUBES else amount if len(part.nodes) > 1 else (joined + amount) / 2
+        pot = max(head[n] for n in part.nodes)
+        fill = store = speed = watts = level = 0.0
+        lost = sum(loss[x[0]] for x in part.segments)
+        if domain == 'ELECTRIC':
+            across = pot
+            if part.off:
+                pass
+            elif role in COMPONENTS:
+                across, through, watts, lost, fill, store = \
+                    self._component_row(part, network, head, q)
+                speed = part.turn
+                state = float({'FUSE': part.blown, 'RELAY': part.pulled}.get(role, 0))
+                if role == 'RELAY':
+                    coil = head[part.nodes[2]]
+                if role in LINKED or part.splits:
+                    pot = head[part.nodes[1]]
+            elif role in {'GENERATOR', 'BATTERY'}:
+                watts = pot * q[part.main]
+                lost = q[part.main] ** 2 * s.inner_ohms
+            elif role in {'LOAD', 'PUMP'}:
+                watts = pot * q[part.main]
+            elif role == 'SWITCH':
+                lost = loss[part.main]
+            if part.kinds[0] == 'AC' and role in {'GENERATOR', 'LOAD', 'PUMP'} and not part.off:
+                watts = self._power(network, head, q, part.nodes[0], part.main)
+            if role == 'BATTERY':
+                store = part.energy / 3600
+                fill = level = store / part.limits.wh
+                # Includes the voltage that collapses at the current limit.
+                lost = 0.0 if part.off else q[part.main] * (s.volts - pot) \
+                    + self._battery_flow(part, q[part.main])[1]
+        else:
+            z = float(part.shape.centre[2]) * self.unit
+            if role == 'PIPE':
+                speed = through / part.hold
+                store, fill = part.hold * part.length, 1.0
+                z = min((float(p['point'][2]) for p in part.spots),
+                        default=float(part.shape.centre[2])) * self.unit
+            elif role == 'PUMP':
+                watts = q[part.main] * (head[part.nodes[1]] - head[part.nodes[0]])
+            elif role == 'TANK':
+                z = part.low
+                store, fill = part.volume, part.volume / part.capacity
+                level = self._surface(part)
+                pot = self.weight * level + s.gas_psi * PSI
+            elif role in {'VALVE', 'DRAIN'}:
+                lost = loss[part.main]
+            pot -= self.weight * z
+        return (pot, through, watts, lost, fill, store, speed, across, part.hertz, state, coil, 0.0), level
+
+    def _ripples(self, head, q):
+        """{capacitor or rectifier: volts from the lowest to the highest point of its ripple}."""
+        parts, out = self.parts['ELECTRIC'], {}
+        chops = [p for p in parts.values() if p.role == 'PWM' and not p.off and 0 < p.share < 1]
+        for name, part in parts.items():
+            if part.off:
+                continue
+            if part.role == 'CAPACITOR' and not part.through and part.kinds[0] != 'AC' and self.pulses:
+                hertz = min(p.obj.flow_part.khz for p in chops) * 1000
+                moved = sum(share * abs(float(now[part.main])) for share, _n, _h, now in self.pulses) / 2
+                bank, swing = part.rating.farads, 0.0
+                for p in self.reach(name, power.IN, WIRES):
+                    if p.role == 'CAPACITOR' and not p.through:
+                        bank += p.rating.farads
+                    elif p.role == 'INDUCTOR' and p.through:     # its current goes up and down in a triangle
+                        swing += sum(share * abs(float(at[p.nodes[0]] - at[p.nodes[1]] - p.obj.flow_part.coil_ohms
+                                                       * now[p.main]))
+                                     for share, _n, at, now in self.pulses) / 2 \
+                            / (hertz * p.obj.flow_part.millihenries / 1000)
+                out[name] = moved / (hertz * part.rating.farads) + swing / (8 * hertz * bank)
+            if part.splits and 0 < part.smooth < math.inf:
+                volts = float(head[part.nodes[1]])
+                amps = abs(self._given(None, part, head, q)[1])
+                gap = 1 / (part.hertz * (2 if self._bridge(part, part.obj.flow_part)[1] else 1))
+                peak, sag = max(math.sqrt(2) * part.supply, volts, 1e-6), 0.0
+                for _ in range(20):     # it sags until the next peak has come close enough
+                    early = math.acos(1 - min(sag / peak, 1)) / (2 * math.pi * part.hertz)
+                    sag = amps * (gap - early) / part.smooth
+                out[name] = max(out.get(name, 0.0), sag)
+                group = self.kinds.group(name, power.OUT)
+                for other, p in parts.items():
+                    if p.role == 'CAPACITOR' and not p.through and self.kinds.group(other) == group \
+                            and p in self.reach(name, power.OUT, WIRES):
+                        out[other] = out.get(other, 0.0) + sag
+        return out
+
     def _save(self, domain, network, head, q, dt):
-        rec = self.record[domain]
+        rec, parts = self.record[domain], list(self.parts[domain].values())
         loss = q * network.friction(q)
-        rows, levels = [], []
-        for part in self.parts[domain].values():
-            s, role = part.obj.flow_part, part.role
-            joined = sum(abs(q[p['branch']]) for p in part.spots)
-            amount = abs(q[part.main]) if part.main is not None else 0.0
-            across = state = 0.0
-            through = max((abs(q[x[0]]) for x in part.segments), default=0.0) \
-                if role in TUBES else amount if len(part.nodes) > 1 else (joined + amount) / 2
-            pot = max(head[n] for n in part.nodes)
-            fill = store = speed = watts = level = 0.0
-            lost = sum(loss[x[0]] for x in part.segments)
-            if domain == 'ELECTRIC':
-                across = pot
-                if part.off:
-                    pass
-                elif role in COMPONENTS:
-                    across, through, watts, lost, fill, store = \
-                        self._component_row(part, network, head, q)
-                    speed = part.turn
-                    state = float({'FUSE': part.blown, 'RELAY': part.pulled}.get(role, 0))
-                    if role in LINKED or part.splits:
-                        pot = head[part.nodes[1]]
-                elif role in {'GENERATOR', 'BATTERY'}:
-                    watts = pot * q[part.main]
-                    lost = q[part.main] ** 2 * s.inner_ohms
-                elif role in {'LOAD', 'PUMP'}:
-                    watts = pot * q[part.main]
-                elif role == 'SWITCH':
-                    lost = loss[part.main]
-                if part.kinds[0] == 'AC' and role in {'GENERATOR', 'LOAD', 'PUMP'} and not part.off:
-                    watts = self._power(network, head, q, part.nodes[0], part.main)
-                if role == 'BATTERY':
-                    store = part.energy / 3600
-                    fill = level = store / part.limits.wh
-                    # Includes the voltage that collapses at the current limit.
-                    lost = 0.0 if part.off else q[part.main] * (s.volts - pot) + self._battery_flow(part, q[part.main])[1]
-            else:
-                z = float(part.shape.centre[2]) * self.unit
-                if role == 'PIPE':
-                    speed = through / part.hold
-                    store, fill = part.hold * part.length, 1.0
-                    z = min((float(p['point'][2]) for p in part.spots),
-                            default=float(part.shape.centre[2])) * self.unit
-                elif role == 'PUMP':
-                    watts = q[part.main] * (head[part.nodes[1]] - head[part.nodes[0]])
-                elif role == 'TANK':
-                    z = part.low
-                    store, fill = part.volume, part.volume / part.capacity
-                    level = self._surface(part)
-                    pot = self.weight * level + s.gas_psi * PSI
-                elif role in {'VALVE', 'DRAIN'}:
-                    lost = loss[part.main]
-                pot -= self.weight * z
-            rows.append((pot, through, watts, lost, fill, store, speed, across,
-                         part.hertz, state))
-            levels.append(level)
+        rows, levels = zip(*(self._row(domain, p, network, head, q, loss) for p in parts))
+        if domain == 'ELECTRIC':
+            if self.pulses:         # the average of true values, as heat follows the pulses
+                rows, self.phase = 0.0, 0.0
+                for share, net, at, now in self.pulses:
+                    heat = now * net.friction(now)
+                    rows = rows + share * np.array([self._row(domain, p, net, at, now, heat)[0] for p in parts])
+                self.phase = None
+            ripples = self._ripples(head, q)
+            if ripples:
+                rows = np.array(rows)
+                for k, part in enumerate(parts):
+                    rows[k, COLUMNS.index('ripple')] = ripples.get(part.obj.name, 0.0)
         rec['head'].append(head.copy())
         rec['q'].append(q.copy())
         rec['table'].append(rows)
@@ -1213,64 +1423,20 @@ class Simulation:
         return rows or list(part.nodes)
 
     def _check_ratings(self):
-        notes = []
-        for d, unit, scale, col in (('ELECTRIC', "A", 1.0, 1), ('FLUID', "psi", PSI, 0)):
-            table = np.array(self.record[d]['table'])
-            if not len(table):
-                continue
-            for k, part in enumerate(self.parts[d].values()):
-                limit = part.obj.flow_part.rating
-                if part.role in TUBES and limit:
-                    top = float(table[:, k, col].max()) / scale
-                    if top > limit:
-                        notes.append(f"{part.obj.name} reaches {top:.3g} {unit}, "
-                                     f"above its {limit:.3g} {unit} rating")
-                elif part.role == 'CABLE' and not part.obj.flow_part.unrealistic:
-                    top = float(table[:, k, 1].max())
-                    if top > part.safe_amps:
-                        notes.append(f"{part.obj.name} reaches {top:.3g} A. A cable this thin "
-                                     f"is safe to about {part.safe_amps:.3g} A")
-                elif d == 'ELECTRIC':
-                    notes += self._check_component(part, table[:, k])
-                if part.role == 'PIPE' and not part.obj.flow_part.unrealistic:
-                    top = float(table[:, k, 6].max())
-                    if top > SAFE_SPEED:
-                        notes.append(f"{part.obj.name} reaches {top / 0.3048:.3g} ft/s. Pipes "
-                                     f"usually stay under {SAFE_SPEED / 0.3048:.0f} ft/s")
-        return notes
-
-    def _check_component(self, part, rows):
-        """Warn where a component gets more than it can take."""
-        s, role, say = part.obj.flow_part, part.role, batteries.short
-        top = {key: float(np.abs(rows[:, COLUMNS.index(key)]).max())
-               for key in ('flow', 'watts', 'across')}
-        name, most = part.obj.name, None
-        if role == 'RESISTOR' and not s.unrealistic and top['watts'] > part.rating.watts:
-            most = f"turns {say(top['watts'])} W into heat. One this size stands about " \
-                   f"{say(part.rating.watts)} W"
-        elif role == 'LED' and top['flow'] > 1.05 * s.led_amps:
-            most = f"gets {say(top['flow'])} A but is made for {say(s.led_amps)} A. A larger " \
-                   "resistor in front protects it"
-        elif role == 'CAPACITOR' and top['across'] * (
-                math.sqrt(2) if part.kinds[0] == 'AC' else 1) > s.rated_volts * 1.001:
-            most = f"gets {say(top['across'])} V, above its {say(s.rated_volts)} V rating"
-        elif role == 'MOTOR' and top['across'] > 1.15 * s.volts:
-            most = f"gets {say(top['across'])} V but is made for {say(s.volts)} V"
-        elif role in {'DIODE', 'RECTIFIER', 'INDUCTOR', 'RELAY'} and s.rating \
-                and top['flow'] > s.rating:
-            most = f"reaches {say(top['flow'])} A, above its {say(s.rating)} A rating"
-        elif role == 'CAPACITOR' and part.through and part.kinds[0] != 'AC':
-            most = "sits in line, where it blocks direct current once it is full. Leave its Out " \
-                   "side free to smooth the voltage instead"
-        return [f"{name} {most}"] if most else []
+        tables = {d: np.array(self.record[d]['table']) for d in self.parts}
+        return check.inspect(self, {d: t for d, t in tables.items() if len(t)}, COLUMNS)
 
 
 ESR = 1e-3              # ohms inside a capacitor
 BLEED = 1e6             # ohms that empty a side that nothing feeds, as in real converters
 DIODE_OHMS = 0.01       # on top of the fixed drop
+PWM_OHMS = 5e-3         # of the transistor in a PWM switch while it is on
+WIRES = {'CABLE', 'SWITCH', 'FUSE', 'RELAY'}
+PASSING = WIRES | {'RESISTOR'}
 COMPONENTS = {
     'RESISTOR': Simulation._resistor, 'CAPACITOR': Simulation._capacitor,
     'INDUCTOR': Simulation._inductor, 'DIODE': Simulation._diode, 'LED': Simulation._led,
     'FUSE': Simulation._fuse, 'RELAY': Simulation._relay, 'MOTOR': Simulation._motor,
     'SOLAR': Simulation._solar, 'CONVERTER': Simulation._converter,
-    'INVERTER': Simulation._converter, 'RECTIFIER': Simulation._rectifier}
+    'INVERTER': Simulation._converter, 'RECTIFIER': Simulation._rectifier,
+    'PWM': Simulation._pwm}

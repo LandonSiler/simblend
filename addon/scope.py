@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The oscilloscope of the Sim tab.
+"""The oscilloscope, an editor of its own that fits in any area or window.
+
+Blender has no way to add a new kind of editor, but every kind of node tree shows up as one.
+So the oscilloscope is a node editor for a tree that never exists, and draws over its space.
 
 Whole Run draws the values that are stored for every frame. One wave of the mains is
 far shorter than a frame, so Close Up works the network out again in tiny steps, starting
@@ -16,7 +19,8 @@ STEPS = 320         # in each wave
 SETTLE = 4          # waves that pass before the picture begins
 COLORS = ((1.0, 0.82, 0.2), (0.25, 0.8, 1.0), (1.0, 0.4, 0.75), (0.45, 0.95, 0.45),
           (1.0, 0.55, 0.2), (0.75, 0.6, 1.0))
-UNITS = {'VOLTS': "V", 'AMPS': "A", 'WATTS': "W", 'INPUT': "V"}
+EDITOR = 'FlowScopeTree'
+UNITS = {'VOLTS': "V", 'AMPS': "A", 'WATTS': "W", 'INPUT': "V", 'RIPPLE': "V"}
 
 
 # ---- the short run in tiny steps
@@ -64,7 +68,7 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE):
 
     Gives None after every step, so a caller can do something else in between, and at last
     (values, step length, frequency). The values are (steps, parts, 3): volts, amps and volts
-    on the In side. Without alternating current they cover window seconds.
+    on the In side. Without alternating current or PWM they cover window seconds.
     """
     net = sim.net
     slow = net.time_scale / (sim.scene.render.fps / sim.scene.render.fps_base) / net.substeps
@@ -72,10 +76,21 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE):
     parts = list(sim.parts['ELECTRIC'].values())
     head, q, network = sim._settle_links(None, slow)
     hertz = max((p.hertz for p in parts), default=0.0)
+    chops = [p for p in parts if p.role == 'PWM' and not p.off and 0 < p.share < 1]
+    pulses = bool(chops) and not (hertz and net.scope.follow == 'WAVES')
     root = math.sqrt(2)
+    if pulses:      # let the capacitors find their level within this one frame
+        for turn in range(6):
+            for part in parts if turn else ():
+                sim._hold(part, head, q, slow / 6)
+            head, q, network = sim._settle_links(q, slow / 6)
+            yield None
     for part in parts:
         s = part.obj.flow_part
         if part.off:
+            continue
+        if pulses:      # thousands of times faster than any wave, so AC stays an RMS value here
+            sim._hold(part, head, q, slow / 6)
             continue
         ends = [network.wave_head[n] for n in part.nodes] if network.alternating else [0, 0]
         if part.kinds[0] == 'AC':
@@ -87,6 +102,10 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE):
                 part.load = min(head[part.nodes[0]] / max(abs(q[part.main]), 1e-9), 1e9)
         if part.role == 'RECTIFIER' and part.splits:
             part.charge = float(head[part.nodes[1]])
+    if pulses:
+        hertz = min(p.obj.flow_part.khz for p in chops) * 1000
+        yield from _follow_pulses(sim, parts, chops, hertz, waves, fine, settle)
+        return
     if hertz:
         dt, count, skip = 1 / hertz / fine, int(waves * fine) + 1, settle * fine
     else:
@@ -112,6 +131,91 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE):
     yield out, dt, hertz
 
 
+def _follow_pulses(sim, parts, chops, hertz, waves, fine, settle):
+    """The same for PWM. Steps end just where a switch turns on or off, so no pulse gets too long."""
+    dt, count, skip = 1 / hertz / fine, int(waves * fine) + 1, settle * fine
+    out, q, edges = np.zeros((count, len(parts), 3)), None, set()
+    for part in chops:
+        own, half = part.obj.flow_part.khz * 1000, part.obj.flow_part.duty / 200
+        for turn in range(int((settle + waves) * own / hertz) + 2):
+            edges |= {(turn + half) / own, (turn + 1 - half) / own}
+    edges, at = sorted(edges), 0
+    yield from _balance(sim, parts, hertz, fine, edges)
+    for step in range(skip + count):
+        start, stop = step * dt, (step + 1) * dt
+        cuts = [start]
+        while at < len(edges) and edges[at] < stop:
+            if edges[at] > start + 1e-6 * dt:
+                cuts.append(edges[at])
+            at += 1
+        for one, two in zip(cuts, cuts[1:] + [stop]):
+            sim.phase = (one + two) / 2
+            network = sim._build('ELECTRIC', two - one)
+            network.q = q
+            head, q = network.solve()
+            if one == start and step >= skip:
+                out[step - skip] = [_probe(p, head, q) for p in parts]
+            sim._advance('ELECTRIC', network, head, q, two - one)
+        yield None
+    sim.phase = None
+    yield out, dt, hertz
+
+
+def _balance(sim, parts, hertz, fine, edges):
+    """Take away the small swing that is left when the averages do not quite fit the pulses.
+
+    Works out one pulse, and one more for a nudge to each capacitor and coil. Those tell at
+    which values a pulse would end just as it began. What is still charging is left alone.
+    """
+    held = [(p, 'charge') for p in parts if p.role == 'CAPACITOR' and p.kinds[0] != 'AC' and not p.off] \
+        + [(p, 'amps') for p in parts if p.role == 'INDUCTOR' and p.kinds[0] != 'AC' and not p.off]
+    if not 0 < len(held) <= 8 or len({p.obj.flow_part.khz for p in parts if p.role == 'PWM' and not p.off}) > 1:
+        return
+    begin = np.array([getattr(p, key) for p, key in held])
+    kept = [(p, {key: getattr(p, key) for key in model.KEPT if hasattr(p, key)}) for p in parts]
+    cuts = sorted({k / hertz / fine for k in range(fine + 1)} | {e for e in edges if e < 1 / hertz})
+
+    def after(values):
+        for (part, key), value in zip(held, values):
+            setattr(part, key, float(value))
+        q = None
+        for one, two in zip(cuts, cuts[1:]):
+            if two - one < 1e-6 / hertz / fine:
+                continue
+            sim.phase = (one + two) / 2
+            network = sim._build('ELECTRIC', two - one)
+            network.q = q
+            head, q = network.solve()
+            sim._advance('ELECTRIC', network, head, q, two - one)
+            yield None
+        yield np.array([getattr(p, key) for p, key in held])
+
+    def run(values):
+        for found in after(values):
+            if found is None:
+                yield None
+        ends.append(found)
+
+    ends = []
+    yield from run(begin)
+    nudge = 1e-3 * np.maximum(np.abs(begin), 1e-3)
+    for k in range(len(held)):
+        yield from run(begin + nudge * (np.arange(len(held)) == k))
+    grown = np.stack([(end - ends[0]) / size for end, size in zip(ends[1:], nudge)], 1)
+    try:
+        better = begin + np.linalg.solve(np.eye(len(held)) - grown, ends[0] - begin)
+    except np.linalg.LinAlgError:
+        better = begin
+    small = np.abs(better - begin) < 0.02 * np.abs(begin) + 1e-3 * np.abs(begin).max()
+    for part, values in kept:
+        for key, value in values.items():
+            setattr(part, key, value)
+    if small.all():
+        for (part, key), value in zip(held, better):
+            setattr(part, key, float(value))
+    sim.phase = None
+
+
 def _probe(part, head, q):
     """Volts, amps and In side volts of a part at one instant."""
     if part.role in model.TUBES:
@@ -123,6 +227,8 @@ def _probe(part, head, q):
     if part.role in model.LINKED or part.splits:
         if part.role == 'RECTIFIER' and part.splits and part.second is not None:
             amps = amps - q[part.second]        # what its own capacitor takes stays inside
+        if part.role == 'PWM':
+            amps = amps + q[part.second]        # through its transistor or its diode
         return head[part.nodes[1]], amps, here
     if len(part.nodes) > 1:
         return here - head[part.nodes[1]], amps, here
@@ -181,9 +287,10 @@ def lines(context):
             k = names.index(name)
             column = {'VOLTS': 0, 'AMPS': 1, 'INPUT': 2}.get(what)
             volts = data[:, k, 0]
-            values = volts * data[:, k, 1] if column is None else data[:, k, column]
+            values = volts * data[:, k, 1] if what == 'WATTS' else volts - volts.mean() \
+                if what == 'RIPPLE' else data[:, k, column]
             out.append((name, what, values))
-        kind = f"{hertz:g} Hz" if hertz else "steady"
+        kind = "steady" if not hertz else f"{hertz:g} Hz" if hertz < 1000 else f"{hertz / 1000:g} kHz"
         return f"Close Up at frame {at:.0f}, {kind}", (steps - 1) * dt, out, None
     table, (start, frames) = display.table_of(field)[0], display.span(field)
     if not frames:
@@ -191,7 +298,8 @@ def lines(context):
     for name, what in wanted:
         k = names.index(name)
         role = roles[k]
-        column = {'AMPS': 'flow', 'WATTS': 'watts', 'INPUT': 'across'}.get(
+        column = {'AMPS': 'flow', 'WATTS': 'watts', 'INPUT': 'across',
+                  'RIPPLE': 'ripple'}.get(
             what, 'across' if role in display.IN_LINE else 'pot')
         if column == 'watts' and role in display.IN_LINE:
             column = 'loss'
@@ -253,23 +361,28 @@ def _fit(text, size, wide):
 
 
 def draw():
-    """Draw the scope over the lower part of the Sim node editor."""
+    """Draw the scope over its whole editor."""
     context = bpy.context
-    space = context.space_data
-    if space.tree_type != 'FlowNodeTree' or not context.scene.flow_net.scope.show:
+    if context.space_data.tree_type != EDITOR:
         return
     import gpu
     from gpu_extras.batch import batch_for_shader
     ui = context.preferences.system.ui_scale
-    left, right = 10 * ui, context.region.width - 10 * ui
-    for region in context.area.regions:     # sidebar and toolbar lie on top
+    left, right, low, tall = 0, context.region.width, 0, context.region.height
+    for region in context.area.regions:     # these lie on top
         if region.type == 'UI' and region.width > 1:
             right -= region.width
         elif region.type == 'TOOLS' and region.width > 1:
             left += region.width
-    low, tall = 10 * ui, context.region.height * context.scene.flow_net.scope.height
+        elif region.type == 'HEADER' and region.alignment == 'BOTTOM':
+            low += region.height
+            tall -= region.height
+        elif region.type == 'HEADER':
+            tall -= region.height
     legend, size = 190 * ui, 11 * ui
-    if right - left < 1.6 * legend or tall < 110 * ui:
+    if right - left < 1.6 * legend:
+        legend = 0          # too narrow for more than the picture
+    if right - left < 60 * ui or tall < 80 * ui:
         return
     flat = gpu.shader.from_builtin('UNIFORM_COLOR')
     line = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
@@ -288,8 +401,8 @@ def draw():
         batch_for_shader(line, kind, {"pos": [(float(x), float(y), 0.0) for x, y in points]}).draw(line)
 
     gpu.state.blend_set('ALPHA')
-    block(left, low, right, low + tall, (0.035, 0.045, 0.05, 0.96))
-    x0, x1, y0, y1 = left + legend, right - 10 * ui, low + 24 * ui, low + tall - 26 * ui
+    block(left, low, right, low + tall, (0.035, 0.045, 0.05, 1))
+    x0, x1, y0, y1 = left + max(legend, 10 * ui), right - 10 * ui, low + 24 * ui, low + tall - 26 * ui
     block(x0, y0, x1, y1, (0.01, 0.05, 0.045, 1))
     grid = [p for k in range(11) for p in ((x0 + (x1 - x0) * k / 10, y0), (x0 + (x1 - x0) * k / 10, y1))]
     grid += [p for k in range(9) for p in ((x0, y0 + (y1 - y0) * k / 8), (x1, y0 + (y1 - y0) * k / 8))]
@@ -298,36 +411,51 @@ def draw():
     top = low + tall - 17 * ui
     found = lines(context)
     if isinstance(found, str):
-        _text(left + 10 * ui, top, size, "Oscilloscope", white)
         _text(x0 + 12 * ui, (y0 + y1) / 2, size * 1.15, _fit(found, size * 1.15, x1 - x0 - 20 * ui), white)
         gpu.state.blend_set('NONE')
         return
     title, seconds, sets, playhead = found
-    _text(left + 10 * ui, top, size, "Oscilloscope", white)
     _text(x0, top, size, _fit(title, size, (x1 - x0) * 0.7), grey)
     _text(x1 - 105 * ui, top, size, f"{seconds_text(seconds / 10)} / div", grey)
-    scales = {unit: scale_of([v for _n, w, v in sets if UNITS[w] == unit])
-              for unit in {UNITS[w] for _n, w, _v in sets}}
-    y = top - 20 * ui
+    kinds = [w if w == 'RIPPLE' else UNITS[w] for _n, w, _v in sets]      # ripple has its own scale
+    limits = [_limit(name) if w == 'RIPPLE' else 0.0 for name, w, _v in sets]
+    away = playhead is None         # a Close Up, where ripple swings around zero
+    scales = {kind: scale_of([v for (_n, _w, v), other in zip(sets, kinds) if other == kind]
+                             + [np.array((-x / 2, x / 2) if away else (0, x))
+                                for x, other in zip(limits, kinds) if other == kind and x])
+              for kind in set(kinds)}
+    y = top if legend else -1
     for k, (name, what, values) in enumerate(sets):
         color, unit = COLORS[k % len(COLORS)], UNITS[what]
-        step, base = scales[unit]
+        step, base = scales[kinds[k]]
+        if limits[k]:
+            for mark in (-limits[k] / 2, limits[k] / 2) if away else (limits[k],):
+                height = y0 + (mark - base) / (8 * step) * (y1 - y0)
+                dots = np.linspace(x0, x1, 80)
+                stroke([(x, height) for x in dots], (*color, 0.7), 1.2 * ui, 'LINES')
         level = y0 + (np.clip((values - base) / (8 * step), 0, 1)) * (y1 - y0)
         pick = np.unique(np.linspace(0, len(values) - 1, min(len(values), 1500)).astype(int))
         along = x0 + (x1 - x0) * pick / max(len(values) - 1, 1)
         stroke(list(zip(along, level[pick])), (*color, 0.95), 1.8 * ui)
         if y < low + 12 * ui:
             continue
-        label = f"{name}{' in' if what == 'INPUT' else ''}, {step:g} {unit} / div"
+        label = f"{name}{' in' if what == 'INPUT' else ' ripple' if what == 'RIPPLE' else ''}, " \
+                f"{step:g} {unit} / div"
         _text(left + 10 * ui, y, size, _fit(label, size, legend - 20 * ui), (*color, 1))
         rms = math.sqrt(float((values ** 2).mean()))
         mean = float(values.mean())
         mean = 0.0 if abs(mean) < 1e-4 * rms else mean
-        for text in (f"{_short(values.min())} to {_short(values.max())} {unit}",
-                     f"average {_short(mean)}, RMS {_short(rms)}"):
+        rows = [(f"{_short(values.min())} to {_short(values.max())} {unit}", grey),
+                (f"average {_short(mean)}, RMS {_short(rms)}", grey)]
+        if what == 'RIPPLE':
+            whole = float(values.max() - values.min()) if away else float(values.max())
+            fine = whole <= limits[k] * 1.02
+            rows = [(f"{_short(whole)} V" + (f" of {_short(limits[k])} V accepted" if limits[k] else ""),
+                     grey if not limits[k] else (0.45, 0.95, 0.5, 1) if fine else (1, 0.35, 0.3, 1))]
+        for text, tone in rows:
             y -= 14 * ui
             if y > low + 6 * ui:
-                _text(left + 16 * ui, y, size * 0.92, text, grey)
+                _text(left + 16 * ui, y, size * 0.92, text, tone)
         y -= 20 * ui
     for unit, (step, base) in scales.items():
         zero = y0 - base / (8 * step) * (y1 - y0)
@@ -341,17 +469,106 @@ def draw():
     gpu.state.blend_set('NONE')
 
 
+def _limit(name):
+    obj = bpy.data.objects.get(name)
+    return obj.flow_part.ripple_volts if obj and obj.flow_part.role == 'CAPACITOR' else 0.0
+
+
 def _short(x):
     return "0" if abs(x) < 5e-7 else f"{x:.3g}" if abs(x) < 1000 else f"{x:,.0f}"
 
 
 # ---- settings and buttons
 
-def _redraw(_self, context):
+def places():
+    """[(window, area)] of every oscilloscope that is open."""
+    return [(w, a) for w in bpy.context.window_manager.windows for a in w.screen.areas
+            if a.type == 'NODE_EDITOR' and a.ui_type == EDITOR]
+
+
+def _redraw(_self, _context):
+    for _window, area in places():
+        area.tag_redraw()
+
+
+def _region(area):
+    return next(r for r in area.regions if r.type == 'WINDOW')
+
+
+def show_beside():
+    """Open the oscilloscope beside the 3D view of the Sim tab, unless one is open already.
+
+    There it takes no room from the nodes.
+    """
+    if bpy.app.background or places():
+        return
+    context = bpy.context
     for window in context.window_manager.windows:
-        for area in window.screen.areas:
-            if area.type == 'NODE_EDITOR':
-                area.tag_redraw()
+        areas = list(window.screen.areas)
+        sim = next((a for a in areas if a.type == 'NODE_EDITOR' and a.ui_type == 'FlowNodeTree'), None)
+        if sim is None:
+            continue
+        area = max((a for a in areas if a.type == 'VIEW_3D'), key=lambda a: a.width * a.height, default=sim)
+        had = {a.as_pointer() for a in areas}
+        with context.temp_override(window=window, area=area, region=_region(area)):
+            bpy.ops.screen.area_split(direction='VERTICAL', factor=0.42)
+        new = next((a for a in window.screen.areas if a.as_pointer() not in had), None)
+        if new:
+            new.ui_type = EDITOR
+            new.spaces.active.show_region_ui = False
+        return
+
+
+class FlowScopeTree(bpy.types.NodeTree):
+    """The volts, amps and watts of the network as curves"""
+    bl_idname = EDITOR
+    bl_label = "Oscilloscope"
+    bl_icon = 'FORCE_HARMONIC'
+
+
+class FLOW_OT_scope(bpy.types.Operator):
+    bl_idname = "flow_sim.scope"
+    bl_label = "Oscilloscope"
+    bl_description = "Open or close the oscilloscope beside the 3D view. It is an editor of its own, so you " \
+                     "can also choose it in any other area"
+    detach: bpy.props.BoolProperty(default=False, options={'HIDDEN', 'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, _context, props):
+        return "Move the oscilloscope to its own window, for example on a second screen" \
+            if props.detach else cls.bl_description
+
+    def execute(self, context):
+        found = places()
+        if self.detach:
+            for window, area in found:
+                if len(window.screen.areas) == 1:       # it has one already
+                    return {'CANCELLED'}
+            before = {w.as_pointer() for w in context.window_manager.windows}
+            bpy.ops.wm.window_new()
+            new = next(w for w in context.window_manager.windows if w.as_pointer() not in before)
+            new.screen.areas[0].ui_type = EDITOR
+        elif not found:
+            show_beside()
+        for window, area in found:
+            with context.temp_override(window=window, area=area, region=_region(area)):
+                if len(window.screen.areas) == 1:
+                    bpy.ops.wm.window_close()
+                else:
+                    bpy.ops.screen.area_close()
+        return {'FINISHED'}
+
+
+def draw_header(self, context):
+    """What the header of the oscilloscope offers."""
+    if context.space_data.tree_type != EDITOR:
+        return
+    layout, scope = self.layout, context.scene.flow_net.scope
+    layout.row(align=True).prop(scope, "view", expand=True)
+    layout.operator("flow_sim.channel", text="Add Selected Part", icon='ADD')
+    row = layout.row(align=True)
+    row.operator("flow_sim.scope", text="", icon='WINDOW').detach = True
+    row.operator("flow_sim.scope", text="", icon='X')
 
 
 class FlowTrace(bpy.types.PropertyGroup):
@@ -360,22 +577,23 @@ class FlowTrace(bpy.types.PropertyGroup):
     show: bpy.props.EnumProperty(name="Signal", default='VOLTS', update=_redraw, items=(
         ('VOLTS', "Volts", "Between both sides of a component, or on the Out side of a converting part"),
         ('AMPS', "Amps", "Through the part"), ('WATTS', "Watts", "Volts times amps"),
-        ('INPUT', "Volts In", "On the In side")))
+        ('INPUT', "Volts In", "On the In side"),
+        ('RIPPLE', "Ripple", "Only what the volts swing around their average, with the most that a capacitor "
+                             "is set to accept as dotted lines")))
 
 
 class FlowScope(bpy.types.PropertyGroup):
-    show: bpy.props.BoolProperty(name="Oscilloscope", default=False, update=_redraw,
-                                 description="Draw the calculated signals over the lower part of "
-                                             "this editor")
     view: bpy.props.EnumProperty(name="View", default='RUN', update=_redraw, items=(
         ('RUN', "Whole Run", "Every frame of the calculation"),
         ('CLOSE', "Close Up", "The true waves within a fraction of a second")))
     waves: bpy.props.IntProperty(name="Waves", default=3, min=1, max=20,
-                                 description="How many waves of alternating current a capture holds")
+                                 description="How many waves of alternating current, or pulses of PWM, a "
+                                             "capture holds")
+    follow: bpy.props.EnumProperty(name="Follow", default='PULSES', update=_redraw, items=(
+        ('PULSES', "PWM Pulses", "Close Up shows the pulses, and alternating current as RMS values"),
+        ('WAVES', "AC Waves", "Close Up shows the waves, and PWM as its average")))
     window: bpy.props.FloatProperty(name="Window (ms)", default=100.0, min=0.001,
                                     description="Length of a capture without alternating current")
-    height: bpy.props.FloatProperty(name="Height", default=0.5, min=0.15, max=0.95, subtype='FACTOR',
-                                    update=_redraw)
     traces: bpy.props.CollectionProperty(type=FlowTrace)
 
 
@@ -398,7 +616,6 @@ class FLOW_OT_capture(bpy.types.Operator):
         field = context.scene.flow_net.electric_field
         field['flow_scope_stamp'] = field.get('flow_scope_stamp', 0) + 1
         context.scene.flow_net.scope.view = 'CLOSE'
-        context.scene.flow_net.scope.show = True
         return {'FINISHED'}
 
 
@@ -436,10 +653,7 @@ class FLOW_PT_scope(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        return context.space_data.tree_type == 'FlowNodeTree'
-
-    def draw_header(self, context):
-        self.layout.prop(context.scene.flow_net.scope, "show", text="")
+        return context.space_data.tree_type == EDITOR
 
     def draw(self, context):
         layout, scope = self.layout, context.scene.flow_net.scope
@@ -453,7 +667,9 @@ class FLOW_PT_scope(bpy.types.Panel):
         col.prop(scope, "waves")
         if not hertz:
             col.prop(scope, "window")
-        col.prop(scope, "height", slider=True)
+        roles = {o.flow_part.role for o in model.parts_in(context.scene)}
+        if 'PWM' in roles and roles & {'GENERATOR', 'INVERTER'}:
+            layout.row().prop(scope, "follow", expand=True)
         col = layout.column(align=True)
         if not scope.traces:
             col.label(text="Shows the selected part", icon='INFO')
@@ -466,7 +682,8 @@ class FLOW_PT_scope(bpy.types.Panel):
         col.operator("flow_sim.channel", text="Add Selected Part", icon='ADD')
 
 
-CLASSES = (FlowTrace, FlowScope, FLOW_OT_capture, FLOW_OT_channel, FLOW_PT_scope)
+CLASSES = (FlowTrace, FlowScope, FLOW_OT_capture, FLOW_OT_channel, FLOW_OT_scope, FLOW_PT_scope,
+           FlowScopeTree)
 _handle = None
 
 
@@ -474,10 +691,12 @@ def start():
     global _handle
     if not bpy.app.background:
         _handle = bpy.types.SpaceNodeEditor.draw_handler_add(draw, (), 'WINDOW', 'POST_PIXEL')
+    bpy.types.NODE_HT_header.append(draw_header)
 
 
 def stop():
     global _handle
+    bpy.types.NODE_HT_header.remove(draw_header)
     if _handle:
         bpy.types.SpaceNodeEditor.draw_handler_remove(_handle, 'WINDOW')
         _handle = None

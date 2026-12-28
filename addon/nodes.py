@@ -18,16 +18,17 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, PointerProperty, StringProperty
 from mathutils import Euler, Vector
 
-from . import grow, model, power
+from . import check, grow, model, power
 
 TREE = 'FlowNodeTree'
 COLORS = {'ELECTRIC': (1.0, 0.72, 0.18, 1.0), 'FLUID': (0.25, 0.6, 1.0, 1.0)}
 ALTERNATING = (0.78, 0.42, 1.0, 1.0)      # wires with alternating current
 TINTS = {'ELECTRIC': (0.33, 0.26, 0.12), 'FLUID': (0.13, 0.25, 0.37)}
+MARKS = {1: (0.42, 0.33, 0.02), 2: (0.5, 0.06, 0.05)}      # nodes that the circuit check found
 WIDTH, ROW = 200, 60
 SOURCES = {'GENERATOR', 'SUPPLY', 'SOLAR'}
 # These have a fixed In and Out side, so their wires always run from the left to the right.
-DIRECTED = {'PUMP', 'DIODE', 'LED', 'RELAY', 'CONVERTER', 'INVERTER', 'RECTIFIER'}
+DIRECTED = {'PUMP', 'DIODE', 'LED', 'RELAY', 'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM'}
 EITHER = {'VALVE', 'SWITCH', 'RESISTOR', 'INDUCTOR', 'FUSE', 'CAPACITOR'}
 SLOW = 1.0          # seconds of measuring after which meshes are only checked on request
 
@@ -197,6 +198,14 @@ def part_nodes(tree):
     return {n.part: n for n in tree.nodes if getattr(n, 'part', None)}
 
 
+def chosen(context):
+    """The mesh of the active node in the node editor, or else the active mesh."""
+    space, tree = context.space_data, context.scene.flow_net.tree
+    if space and space.type == 'NODE_EDITOR' and space.tree_type == TREE and tree:
+        return getattr(tree.nodes.active, "part", None)
+    return context.view_layer.objects.active
+
+
 # ---- direct or alternating current
 
 _power = {'time': 0.0, 'tree': None, 'kinds': None}
@@ -229,8 +238,25 @@ def power_kind(node, socket):
 
 
 def power_notes(node):
-    """What is wrong with the kind of current that reaches a node."""
-    return [text for name, text in _power_of(node.id_data).notes if name == node.name]
+    """[(serious, text)] of what is wrong with the kind of current that reaches a node."""
+    found = _power_of(node.id_data)
+    return [(name in found.off, text) for name, text in found.notes if name == node.name]
+
+
+def mark(scene):
+    """Color the nodes that the circuit check found something about."""
+    tree = scene.flow_net.tree
+    if tree is None:
+        return
+    rows = check.rows(scene.flow_net)
+    ours = [tuple(round(x, 3) for x in c) for c in (*TINTS.values(), *MARKS.values())]
+    with quiet():
+        for obj, node in part_nodes(tree).items():
+            want = MARKS.get(check.level(rows, obj.name),
+                             TINTS['ELECTRIC' if node.role in model.ELECTRIC else 'FLUID'])
+            now = tuple(round(x, 3) for x in node.color)
+            if now in ours and now != tuple(round(x, 3) for x in want):     # else a color of the user's
+                node.color = want
 
 
 # ---- wires
@@ -356,6 +382,12 @@ def survey(scene):
             if a in names and b in names]
     # A valve works both ways, so its In is simply the side that the flow comes from.
     want = {frozenset((a, b)): {a: i, b: j} for a, b, i, j in rows}
+    for node in tree.nodes:     # with one side in use, that is where the current comes in
+        if getattr(node, 'part', None) and node.role in model.RETURNS:
+            mine = [ends for pair, ends in want.items() if node.name in pair]
+            if mine and all(ends[node.name] == 'OUT' for ends in mine):
+                for ends in mine:
+                    ends[node.name] = 'IN'
     head = _heads(tree, want)
     for node in tree.nodes:
         if getattr(node, 'part', None) and node.role in EITHER:
@@ -486,6 +518,8 @@ def _heads(tree, want):
                        'LOAD': -1000.0, 'PUMP': 0.0, 'SOLAR': 1000.0, 'MOTOR': -1000.0}.get(node.role)
         if node.role == 'TANK':
             fixed[name] = node.part.matrix_world.translation.z
+        if node.role in model.RETURNS and sum(name in pair for pair in want) == 1:
+            fixed[name] = -1000.0       # it leads back to the source
     head = {n: v or 0.0 for n, v in fixed.items()}
     for _ in range(200):
         gather = {}
@@ -552,11 +586,15 @@ def _domain(node):
 def place(tree, nodes, everything=False):
     """Give nodes a spot: all of them in columns, or new ones next to their neighbours."""
     if not everything:
-        old = [n for n in tree.nodes if n not in nodes]
-        for node in nodes:
-            by = [link.from_node if link.to_node == node else link.to_node
-                  for link in tree.links if node in (link.from_node, link.to_node)]
-            by = [n for n in by if n in old]
+        old, todo = [n for n in tree.nodes if n not in nodes], list(nodes)
+        while todo:
+            feeds = {n.name: [link.from_node for link in tree.links if link.to_node == n] for n in todo}
+            near = {n.name: feeds[n.name] or [link.to_node for link in tree.links if link.from_node == n]
+                    for n in todo}
+            # One after the other along the wires. What only hangs on the side comes last.
+            node = min(todo, key=lambda n: (not any(m in old for m in near[n.name]), n.role == 'CAPACITOR'))
+            todo.remove(node)
+            by = [n for n in near[node.name] if n in old]
             left = max((n.location.x for n in by or old), default=0)
             low = min((n.location.y for n in by or old), default=0)
             node.location = (left + WIDTH + ROW, low)
@@ -638,6 +676,7 @@ def refresh(scene, measure=False):
             if not _fits(start, end):
                 tree.links.remove(link)
     pull(scene, measure)
+    mark(scene)
     allow_loops(tree)
     _follow(scene)
     redraw()
@@ -1049,7 +1088,7 @@ class FLOW_OT_arrange(InTree, bpy.types.Operator):
         return {'FINISHED'}
 
 
-def show_all(context, made=(), tree=True):
+def show_all(context, made=(), tree=True, wait=0.1):
     """Fit the tree in every Sim editor on screen, and new objects in the Sim tab's 3D view."""
     names = [obj.name for obj in made]
 
@@ -1061,31 +1100,14 @@ def show_all(context, made=(), tree=True):
                 with bpy.context.temp_override(window=window, area=area, region=region):
                     if area.type == 'NODE_EDITOR' and space.tree_type == TREE and tree:
                         bpy.ops.node.view_all()
-                        _above_scope(region, space.edit_tree)
                     elif area.type == 'VIEW_3D' and names:
-                        _look_at(space.region_3d, region,
+                        _look_at(space.region_3d, area, region,
                                  [bpy.data.objects[n] for n in names if n in bpy.data.objects])
     if context.window and not bpy.app.background:
-        bpy.app.timers.register(fit, first_interval=0.1)
+        bpy.app.timers.register(fit, first_interval=wait)
 
 
-def _above_scope(region, tree):
-    """The oscilloscope covers the lower part, so move the nodes up, and out until they fit."""
-    scope, scale = bpy.context.scene.flow_net.scope, bpy.context.preferences.system.ui_scale
-    if not scope.show or not tree or not tree.nodes:
-        return
-    rects = [_rect(n, scale) for n in tree.nodes]
-    top, low = max(r[3] for r in rects), min(r[2] for r in rects)
-    room = region.height * (1 - scope.height) - 45 * scale
-    for _ in range(12):
-        high, deep = (region.view2d.view_to_region(0, y, clip=False)[1] for y in (top, low))
-        if high - deep <= room:
-            break
-        bpy.ops.view2d.zoom_out()
-    bpy.ops.view2d.pan(deltay=int(high - region.height + 25 * scale))
-
-
-def _look_at(view, region, objs):
+def _look_at(view, area, region, objs):
     """Turn a 3D view to these objects, seen from the front and a little above."""
     if not objs or view.view_perspective == 'CAMERA':
         return
@@ -1095,14 +1117,17 @@ def _look_at(view, region, objs):
     view.view_location = (low + high) / 2
     flat = [view.view_rotation.inverted() @ (p - view.view_location) for p in spots]
     wide, tall = (max(abs(p[k]) for p in flat) for k in range(2))
-    shape = region.width / max(region.height, 1)
     # The sidebar and toolbar lie over the view, so leave room for them.
-    view.view_distance = max(3.2 * max(wide / shape * 1.35, tall * 1.1) * max(shape, 1) ** 0.5,
+    left, right = (sum(r.width for r in area.regions if r.type == kind and r.width > 1) for kind in ('TOOLS', 'UI'))
+    shape = max(region.width - left - right, 100) / max(region.height, 1)
+    view.view_distance = max(3.2 * max(wide / shape * 1.3, tall * 1.1) * max(shape, 1) ** 0.5,
                              8 * (high - low).length if len(objs) == 1 else 0)
+    seen = 1.44 * view.view_distance / max(region.width, region.height)     # width of a pixel out there
+    view.view_location += view.view_rotation @ Vector(((right - left) / 2 * seen, 0, 0))
 
 
-OPERATORS = (FLOW_OT_node_add, FLOW_OT_node_fill, FLOW_OT_place, FLOW_OT_node_selected, FLOW_OT_node_mesh, FLOW_OT_arrange,
-             FLOW_OT_extend, FLOW_OT_drag_begin, FLOW_OT_drag_end, FLOW_OT_drag)
+OPERATORS = (FLOW_OT_node_add, FLOW_OT_node_fill, FLOW_OT_place, FLOW_OT_node_selected, FLOW_OT_node_mesh,
+             FLOW_OT_arrange, FLOW_OT_extend, FLOW_OT_drag_begin, FLOW_OT_drag_end, FLOW_OT_drag)
 _handle = None
 _keys = []
 

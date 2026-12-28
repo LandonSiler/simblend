@@ -18,12 +18,12 @@ ICONS = {'GENERATOR': 'LIGHT_SUN', 'BATTERY': 'SHADERFX', 'CABLE': 'CURVE_PATH',
          'RESISTOR': 'RNDCURVE', 'CAPACITOR': 'PAUSE', 'INDUCTOR': 'FORCE_MAGNETIC', 'DIODE': 'PLAY',
          'LED': 'OUTLINER_OB_LIGHT', 'FUSE': 'UNLINKED', 'RELAY': 'DECORATE_KEYFRAME', 'MOTOR': 'FORCE_VORTEX',
          'SOLAR': 'LIGHT_AREA', 'CONVERTER': 'ARROW_LEFTRIGHT', 'INVERTER': 'FORCE_HARMONIC',
-         'RECTIFIER': 'IPO_LINEAR'}
+         'RECTIFIER': 'IPO_LINEAR', 'PWM': 'IPO_CONSTANT'}
 TURNS = {'OUT': ((1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, 1), (-1, 0, 0)),
          'IN': ((-1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 0)),
          'POWER': ((0, -1, 0), (0, 1, 0), (0, 0, 1), (-1, 0, 0), (1, 0, 0))}
 TURNS['COIL'] = TURNS['POWER']
-INLINE = ('SWITCH', 'FUSE', 'RELAY', 'RESISTOR', 'INDUCTOR', 'DIODE', 'CONVERTER', 'INVERTER', 'RECTIFIER')
+INLINE = ('SWITCH', 'FUSE', 'RELAY', 'RESISTOR', 'INDUCTOR', 'DIODE', 'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM')
 
 
 def choices(role, side):
@@ -142,7 +142,7 @@ def _solid(context, name, role, size, centre=None, end=None, way=None, forward=1
     return obj
 
 
-def make(context, name, role, near):
+def make(context, name, role, near, larger=1.0):
     """The mesh of a new part. near: (object, side of it that the wire is on) pairs."""
     depsgraph = context.evaluated_depsgraph_get()
     shapes = [(geometry.shape_of(obj, depsgraph), obj, side) for obj, side in near]
@@ -184,7 +184,7 @@ def make(context, name, role, near):
     if other not in model.TUBES:
         return _solid(context, name, role, size, _beside(context, _boxes(context, ()), size))
     end, way, radius = _free_end(shape, boxes, side)
-    size *= radius / ACROSS[_domain(other)]
+    size *= radius / ACROSS[_domain(other)] * larger
     floor = min([float(shape.low[2]) - radius, *(float(a[2]) for a, _b in boxes)])
     return _solid(context, name, role, size, end=end - way * 0.3 * radius, way=way,
                   forward=1 if side == 'OUT' else -1, floor=floor)
@@ -192,19 +192,26 @@ def make(context, name, role, near):
 
 def _between(context, name, role, one, two):
     """A tube from one part to another."""
-    usual, ends, sizes = ACROSS[_domain(role)], [], []
+    usual, ends, sizes, ahead = ACROSS[_domain(role)], [], [], []
     for (shape, obj, side), (other, _obj, _side) in ((one, two), (two, one)):
         if obj.flow_part.role in model.TUBES:
             spot, _way, radius = _free_end(shape, (), side)
             sizes.append(radius)
         else:
-            port = models.port(obj)
-            if port is None:
+            port, way = models.port(obj), None
+            if port is not None and obj.flow_part.role in model.AXIAL and side in {'IN', 'OUT'}:
+                way = _ways(obj, side)[0]       # leave by the end that is meant, not through the part
+                spot = _wall(shape, obj, way)
+                if np.dot(other.centre - spot, way) > 0.95 * np.linalg.norm(other.centre - spot):
+                    way = None      # straight ahead already
+            elif port is None:
                 spot = np.array(shape.tree.find_nearest(Vector(other.centre))[0])
             else:
                 way = other.centre - port
                 spot = _wall(shape, obj, way / max(float(np.linalg.norm(way)), 1e-9))
             sizes.append(usual * _scale(shape, obj, obj.flow_part.role))
+            if way is not None and port is not None and obj.flow_part.role in model.AXIAL:
+                ahead.append((len(ends), way))
         ends.append(spot)
     way = ends[1] - ends[0]
     length = float(np.linalg.norm(way))
@@ -213,7 +220,15 @@ def _between(context, name, role, one, two):
         ends[1] = ends[0] + way
     radius = min(*sizes, 0.2 * length)
     into = way / length * 0.3 * radius      # far enough in to touch
-    return _tube(context, name, role, (ends[0] - into, ends[1] + into), radius)
+    points = [ends[0] - into, ends[1] + into]
+    bends = {k: ends[k] + go * min(6 * radius, 0.4 * length) for k, go in ahead}
+    if 0 in bends:
+        points[0] = ends[0] - ahead[0][1] * 0.3 * radius
+        points.insert(1, bends[0])
+    if 1 in bends:
+        points[-1] = ends[1] - ahead[-1][1] * 0.3 * radius
+        points.insert(-1, bends[1])
+    return _tube(context, name, role, points, radius)
 
 
 def _beside(context, boxes, size):

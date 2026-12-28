@@ -1,4 +1,4 @@
-# Flow Network 0.9.0
+# Flow Network 0.10.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -12,7 +12,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.9.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.10.0.zip`. It replaces an older version if you have one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -37,6 +37,8 @@ Use a new, empty scene, because every part in a scene belongs to the same networ
   cloud passes at frame 50. The motor gets stuck at frame 120 and blows its fuse about 40 frames later.
 - **AC Backup:** a 60 Hz generator charges a battery through a rectifier, and an inverter runs a lamp and
   a fan motor. The generator stops at frame 81, and the lamp stays on. The oscilloscope is open.
+- **Step Down:** PWM, a resistor and a capacitor bring 120 V down to 50 V for a lamp. The oscilloscope shows
+  the pulses and the ripple that is left.
 - **Water:** a battery runs a pump that fills a high tank, which drains through a valve.
 - **Chemicals:** an acid and a base meet in a pipe and turn into salt water.
 
@@ -65,7 +67,7 @@ Save Numbers as CSV writes all values.
 | Motor | DC or AC, rated volts and watts, load, spin-up time | V, A, W, speed |
 | LED | Color, rated amps, how many in a row | V, A, W |
 | Resistor | Ohms | V across it, A, W of heat |
-| Capacitor | Kind, capacitance, highest volts | V across it, A, joules held |
+| Capacitor | Kind, capacitance, highest volts, most ripple | V across it, A, ripple, joules held |
 | Inductor | Inductance, wire resistance | V across it, A, joules held |
 | Diode | Silicon or Schottky | V across it, A |
 | Fuse | Rated amps, fast or slow | A, whole or blown |
@@ -73,6 +75,7 @@ Save Numbers as CSV writes all values.
 | DC Converter | Volts out, largest watts, efficiency | V, A, W, watts lost |
 | Inverter (DC to AC) | Volts out, frequency, wave, largest watts | V, A, W, watts lost |
 | Rectifier (AC to DC) | Full or half wave, smoothing | V, A, W, watts lost |
+| PWM Switch | On Time, frequency, diode | V out, A, W, watts lost |
 | Fluid Supply | psi, largest gpm, chemicals | psi, gpm |
 | Tank | Fill, capacity, gas pressure, chemicals, sources | psi at the bottom, gallons, g/L |
 | Pipe | Wall, bore, length, bends, psi rating | psi, gpm, ft/s, gallons held, g/L |
@@ -117,7 +120,7 @@ values, the usual way to give them: 120 V mains peak at 170 V.
 
 ### Using the components
 
-- Current goes from the In side to the Out side of a diode, LED, converter, inverter or rectifier. Without
+- Current goes from the In side to the Out side of a diode, LED, converter, inverter, rectifier or PWM switch. Without
   wires, the Out side is where **Out Side** points, which is local +X.
 - A resistor, capacitor, inductor or LED with nothing on its Out side leads back to the source. So a
   capacitor on one cable smooths the voltage there, and an LED can end a branch.
@@ -128,19 +131,64 @@ values, the usual way to give them: 120 V mains peak at 170 V.
   3.5 times that, within the limits of a [car fuse data sheet](https://www.mouser.com/catalog/specsheets/littelfuse_littelfuse_atof_datasheet.pdf).
 - A converter or inverter takes less power rather than pull its source too low. That keeps a solar panel at
   its best volts, and you get a note when the output sags for it.
-- You get a warning when an LED, motor, capacitor or resistor gets more than it is made for. Only fuses
-  really break the circuit.
+- A **PWM Switch** turns DC on and off thousands of times a second. **On Time** sets the average voltage. After
+  it, use a coil or a resistor with a capacitor on the cable behind it, or connect a motor or lamp directly. It
+  has a diode inside that keeps the current of a coil going.
+
+### Circuit check
+
+The circuit is tested all the time while Live is on, and after every Calculate. Only fuses really break the
+circuit. For everything else you get a mark on the node, in the 3D view and in the **Circuit Check** panel:
+
+- **Yellow triangle:** something is off, but nothing breaks. A part gets less than 90% or more than 110% of its
+  volts, a cable is above its safe current or uses up more than 5% of the voltage, a source or converter is at its
+  limit, a battery runs empty, a fuse is too large for the cable behind it, or the ripple is above what you accept.
+- **Red octagon:** something could break. More than 120% of the rated volts, twice the safe heat in a cable
+  (about 1.4 times the safe amps), a capacitor above its rating or the wrong way around, an LED above 1.5 times its
+  amps, a resistor above its heat limit, an overcharged battery, AC on a part for DC, or a blown fuse.
+
+**Check** at the top of the node editor lists everything, with what to do about it. Click a name to select the
+part. A cable counts by its heat over 10 seconds, so a motor that starts does not set it off. The limits
+are common rules of thumb, set by me. They are no replacement for an electrical code.
+
+### Step Down
+
+Select a cable, a source or a load, and press **Step Down** at the top of the node editor or under Selected Part. It
+fills in the volts that come in, what the load is rated for and what it draws. Change them if you like,
+choose one of three ways, and it builds the parts, already wired:
+
+| Way | What it builds | Good to know |
+| --- | --- | --- |
+| PWM + Resistor | PWM switch, resistor, capacitor | Wastes as much as a plain resistor, but On Time adjusts it |
+| PWM + Coil | PWM switch, coil, capacitor | What real converters do. Wastes little and holds its voltage |
+| Resistor | One resistor | Simplest |
+
+A resistor drops its voltage by turning power into heat. From 120 V to 50 V that is 58% of all power, with or
+without PWM. It also only gives the right voltage at one current. The window shows both numbers before you
+build. With a coil, the voltage still rises when the load is very small, and the window says from where.
+
+**Most Ripple** is the largest ripple or noise that you accept, from its lowest to its highest point. The capacitor is
+chosen for it, in sizes that are really sold. The oscilloscope shows the ripple between two dotted lines, and the
+circuit check warns when it gets larger.
+
+If something is connected already, its old connection is cut and the new parts go in between. Your
+own meshes stay where they are.
 
 ### Oscilloscope
 
-Press **Oscilloscope** at the top right of the node editor. It draws the signals of the selected part over the
-lower part of the editor. To keep several signals on screen, select a part and press Add Selected
-Part in the sidebar. Each channel can show volts, amps, watts or the volts on the In side.
+Press **Oscilloscope** at the top right of the node editor. It opens beside the 3D view, so the nodes keep their
+room. The window button in its header moves it to a window of its own, for example on a second screen. It is
+an editor like any other, so you can also pick it from the editor menu of any area.
+
+It shows the selected part. To keep several signals on screen, select a part and press Add Selected Part. Each
+channel can show volts, amps, watts, the volts on the In side, or only the ripple. Its settings are in
+its sidebar (press N over it).
 
 - **Whole Run** shows every frame, with a line at the current one. AC appears as RMS values here.
 - **Close Up** shows the true waves. One wave of 60 Hz lasts 1/60 s, far less than most
   frames, so the add-on works out a few waves again in tiny steps. Live, it follows the playhead by itself.
   With a calculated result, go to a frame and press **Capture at This Frame** to look there.
+- With a PWM switch, a Close Up shows its pulses, and AC as RMS values. **Follow** in the sidebar swaps the two.
 - Next to each signal are its lowest, highest, average and RMS value.
 
 ### Simple models
@@ -237,7 +285,7 @@ The other electric parts have rough limits too:
 | Electrolytic capacitor | 1.3 J per cm3 at its highest volts | A 680 uF, 450 V type of 53 cm3 in [Electronic Design](https://www.electronicdesign.com/technologies/power/article/21806817/selecting-film-or-electrolytic-capacitors-for-power-conversion-circuits) |
 | Supercapacitor | 30 J per cm3 | A 3.3 Wh, 60 mm wide [Maxwell cell](https://maxwell.com/wp-content/uploads/2022/11/3003279-EN.3_DS_2.7V-3000F-Cell-BCAP3000-P270.pdf), taken as 0.4 L |
 | Film capacitor | 0.3 J per cm3 | My estimate |
-| Resistor | 1 W per cm2 of surface, as a warning | [Free-air rating](https://www.pe2bz.philpem.me.uk/Comm01/-%20-%20Parts-NonActive/Resisters/appnotes_res_select.pdf) of 6.3 W per square inch, 300 C above the room |
+| Resistor | 1 W per cm2 of surface | [Free-air rating](https://www.pe2bz.philpem.me.uk/Comm01/-%20-%20Parts-NonActive/Resisters/appnotes_res_select.pdf) of 6.3 W per square inch, 300 C above the room |
 | Solar panel | 220 W per m2 in full sun | Panels of 22 to 24.7% in [this 2026 list](https://www.cleanenergyreviews.info/blog/most-efficient-solar-panels) |
 | Converter, inverter | 4.3 W per cm3 | A 30 W [Murata module](https://www.murata.com/-/media/webrenewal/products/power/datasheet/uls-30w.pdf) of 6.9 cm3. Boxed ones give much less |
 | Motor | 1 W per cm3 | My estimate, for a servo motor |
@@ -340,6 +388,9 @@ The core only moves things and lets chemicals react. You add what makes or uses 
   at any time scale. Changes much faster than a frame show as one jump.
 - AC is worked out with complex numbers, so capacitors and inductors shift the current as they should.
   Rectifiers use the average of their output, and a Close Up uses real diodes and real waves.
+- PWM switches are worked out as an average for each frame. The add-on solves the circuit once with the switch
+  on and once with it off, so heat and current are those of the real pulses. A Close Up
+  follows every pulse. In my tests the two agreed within about 1%, and the ripple within about 12%.
 - Pipes use Darcy-Weisbach friction (Swamee-Jain, and laminar flow at low speed). Pumps
   follow a curve from top pressure at no flow to no pressure at top flow.
 - The network solver is the kind used for water supply networks.
@@ -356,7 +407,8 @@ The core only moves things and lets chemicals react. You add what makes or uses 
 - One fluid per scene, at one temperature. Chemicals do not change its density or thickness.
 - Reactions give no heat. Gases and solids they make stay in the fluid.
 - AC has one phase, and all AC sources in a network swing together. AC motors draw current in step with the
-  voltage. There are no transformers, transistors or chips.
+  voltage. There are no transformers, and a PWM switch is the only transistor.
+- PWM switches lose power in their resistance and diode, but not from the switching itself.
 - In the Whole Run, the current into a rectifier is given as if it were a clean sine. Its real pulses, which are
   taller, show in a Close Up. Motor speed, fuses and relays do not change within a Close Up.
 - LEDs, motors and capacitors never break. No pressure waves or bursting pipes.

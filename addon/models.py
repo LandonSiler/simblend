@@ -351,6 +351,20 @@ def _rectifier(m):
     return _module(m, 'Green', 'Yellow')
 
 
+def _pwm(m):
+    """An open board: a transistor on its cooler, a coil of pulses drawn on the lid."""
+    m.box((-0.45, -0.5, 0), (0.45, 0.5, 0.12), 'Green')
+    m.box((-0.3, -0.34, 0.12), (0.3, 0.06, 0.62), 'Dark', 0.03)
+    for k in range(4):
+        y = -0.3 + k * 0.107
+        m.box((-0.28, y - 0.025, 0.6), (0.28, y + 0.025, 1), 'Steel')
+    for x in (-0.2, 0.0, 0.2):
+        m.box((x - 0.06, 0.18, 0.12), (x + 0.06, 0.4, 0.4 if x else 0.3), 'Copper')
+    m.box((-0.5, -0.24, 0.12), (-0.4, 0.24, 0.44), 'Yellow')
+    m.box((0.4, -0.24, 0.12), (0.5, 0.24, 0.44), 'Yellow')
+    return (0, 0, 0.28)
+
+
 # key: (builder, role, proportions, may lie on its side to follow a pipe)
 MODELS = {
     'GENERATOR': (_generator, 'GENERATOR', (1, 0.8, 0.9), False),
@@ -376,6 +390,7 @@ MODELS = {
     'CONVERTER': (_converter, 'CONVERTER', (0.9, 0.7, 0.5), False),
     'INVERTER': (_inverter, 'INVERTER', (1.1, 0.9, 0.6), False),
     'RECTIFIER': (_rectifier, 'RECTIFIER', (0.9, 0.7, 0.5), False),
+    'PWM': (_pwm, 'PWM', (0.9, 0.7, 0.5), False),
 }
 NAMES = {'LAMP': "Lamp", 'HEATER': "Heater", 'TANK': "Round Tank", 'CRATE': "Square Tank"}
 

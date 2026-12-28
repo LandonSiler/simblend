@@ -442,13 +442,14 @@ def _electric_lines(role, row):
 
 
 IN_LINE = {'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'LED', 'FUSE', 'RELAY'}
-CONVERTS = {'CONVERTER', 'INVERTER', 'RECTIFIER'}
+CONVERTS = {'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM'}
 FROM_AC = {'RECTIFIER', 'DIODE'}        # their hertz are on the In side
 
 
 def _extra(role, row):
     if role == 'CAPACITOR':
-        return [f"holds {_scaled(row['store'], 'J')} ({row['fill'] * 100:.0f}%)"]
+        ripple = [f"{_scaled(row['ripple'], 'V')} ripple"] if row.get('ripple', 0) > 5e-7 else []
+        return ripple + [f"holds {_scaled(row['store'], 'J')} ({row['fill'] * 100:.0f}%)"]
     if role == 'INDUCTOR':
         return [f"holds {_scaled(row['store'], 'J')}"]
     if role == 'FUSE':
@@ -468,6 +469,8 @@ def lines_for(obj, part_name, frame):
     if not count:
         return []
     table, mixture, life = table_of(obj)
+    if not len(table):
+        return []
     f = int(np.clip(frame - start, 0, count - 1))
     row = dict(zip(COLUMNS, table[f, k]))
     role = obj['flow_part_roles'][k]
@@ -509,8 +512,9 @@ def export_rows(obj):
     else:
         # What is stored counts in watt-hours for batteries and in joules for the rest.
         head = ["volts", "amps", "watts", "loss_watts", "charge_percent", "stored_wh_or_j",
-                "", "volts_across", "hertz", "state"][:table.shape[2]]
-        scale = np.array((1, 1, 1, 1, 100, 1, 1, 1, 1, 1))[:len(head)]
+                "", "volts_across", "hertz", "state",
+                "coil_volts", "ripple_volts"][:table.shape[2]]
+        scale = np.array((1, 1, 1, 1, 100, 1, 1, 1, 1, 1, 1, 1))[:len(head)]
     use = [k for k, h in enumerate(head) if h]
     yield ["frame", "seconds", "part", "type", *(h for h in head if h),
            *(f"{c}_g_per_L" for c in chems),

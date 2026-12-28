@@ -5,7 +5,7 @@ Works on names and sides only, so the calculation (which knows the meshes) and t
 editor (which knows the wires) get the same answer.
 """
 
-BOTH = {'SWITCH', 'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'LED', 'FUSE', 'RELAY'}  # same kind on both sides
+BOTH = {'SWITCH', 'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'LED', 'FUSE', 'RELAY', 'PWM'}  # same kind on both sides
 RECTIFYING = {'DIODE', 'RECTIFIER'}
 POLAR = {'ELECTROLYTIC', 'SUPER'}       # capacitors that alternating current destroys
 IN, OUT, COIL = 0, 1, 2
@@ -31,7 +31,7 @@ def needs(role, s):
     if role == 'CAPACITOR':
         return {IN: 'DC', OUT: 'DC'} if s.capacitor_type in POLAR else {}
     return {'LED': {IN: 'DC', OUT: 'DC'}, 'CONVERTER': {IN: 'DC', OUT: 'DC'},
-            'INVERTER': {IN: 'DC', OUT: 'AC'}, 'DIODE': {OUT: 'DC'},
+            'PWM': {IN: 'DC', OUT: 'DC'}, 'INVERTER': {IN: 'DC', OUT: 'AC'}, 'DIODE': {OUT: 'DC'},
             'RECTIFIER': {OUT: 'DC'}}.get(role, {})
 
 

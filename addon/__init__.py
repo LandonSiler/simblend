@@ -3,6 +3,7 @@
 import csv
 import math
 import random
+import textwrap
 import time
 
 import bpy
@@ -10,8 +11,9 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import batteries, build, chemistry, components, display, examples, geometry, grow, live, look, model, \
-    models, nodes, packs, scope, styles, workspace
+from . import batteries, build, check, chemistry, components, display, examples, geometry, grow, live, look, \
+    model, models, nodes, packs, scope, stepdown, styles, \
+    workspace
 
 ROLES = (
     ('NONE', "Not a Part", "This mesh takes no part in the network"),
@@ -39,6 +41,8 @@ ROLES = (
     ('CONVERTER', "DC Converter", "Turns one DC voltage into another, up or down"),
     ('INVERTER', "Inverter", "Turns DC into AC"),
     ('RECTIFIER', "Rectifier", "Turns AC into DC"),
+    ('PWM', "PWM Switch", "Turns DC on and off thousands of times a second. The share of the time that it "
+                          "is on sets the average voltage. A coil or a resistor with a capacitor smooths it"),
 )
 FIELDS = {
     'GENERATOR': ("running", "power_type", "volts", "hertz", "wave_shape", "max_amps", "inner_ohms"),
@@ -55,7 +59,7 @@ FIELDS = {
     'VALVE': ("opened", "diameter"),
     'DRAIN': ("opening",),
     'RESISTOR': ("resistance", "axis", "unrealistic"),
-    'CAPACITOR': ("capacitor_type", "microfarads", "rated_volts", "start_volts", "axis", "unrealistic"),
+    'CAPACITOR': ("capacitor_type", "microfarads", "rated_volts", "ripple_volts", "start_volts", "axis", "unrealistic"),
     'INDUCTOR': ("millihenries", "coil_ohms", "rating", "axis"),
     'DIODE': ("diode_type", "rating", "axis"),
     'LED': ("led_color", "led_amps", "led_count", "axis"),
@@ -67,6 +71,7 @@ FIELDS = {
     'INVERTER': ("running", "ac_volts", "hertz", "wave_shape", "max_watts", "efficiency", "min_volts", "axis",
                  "unrealistic"),
     'RECTIFIER': ("rectifier_type", "smoothing", "diode_type", "rating", "axis"),
+    'PWM': ("running", "duty", "khz", "diode_type", "rating", "axis"),
 }
 LABELS = {
     ('BATTERY', "fill"): "Charge (%)", ('TANK', "fill"): "Fill (%)",
@@ -75,7 +80,7 @@ LABELS = {
     ('CABLE', "diameter"): "Wire Diameter (mm)", ('PIPE', "diameter"): "Bore (mm)",
     ('MOTOR', "volts"): "Rated Volts", ('MOTOR', "watts"): "Rated Watts",
     ('PUMP', "axis"): "Pushes Toward", ('SOLAR', "max_watts"): "Watts in Full Sun",
-    **{(role, "rating"): "Rating (A)" for role in ('INDUCTOR', 'DIODE', 'RELAY', 'RECTIFIER')},
+    **{(role, "rating"): "Rating (A)" for role in ('INDUCTOR', 'DIODE', 'RELAY', 'RECTIFIER', 'PWM')},
     ('CABLE', "rating"): "Rating (A)", ('PIPE', "rating"): "Rating (psi)",
     ('PUMP', "psi"): "Top Pressure (psi)", ('PUMP', "max_gpm"): "Top Flow (gpm)",
 }
@@ -220,6 +225,15 @@ class FlowPart(bpy.types.PropertyGroup):
                                description="1,000,000 uF is one farad")
     rated_volts: FloatProperty(name="Highest Volts", default=200.0, min=0.1,
                                description="A higher rating leaves room for less capacitance")
+    ripple_volts: FloatProperty(name="Most Ripple (V)", default=0.0, min=0.0, precision=3,
+                                description="Largest ripple or noise to accept here, from the lowest to the "
+                                            "highest point. The oscilloscope draws it, and the circuit check "
+                                            "warns above it. 0 accepts any")
+    duty: FloatProperty(name="On Time", default=50.0, min=0.0, max=100.0, subtype='PERCENTAGE', precision=2,
+                        description="Share of the time that it is on. Can be animated")
+    khz: FloatProperty(name="Frequency (kHz)", default=20.0, min=0.01, soft_max=1000.0,
+                       description="Thousands of pulses in each second. Faster pulses need a smaller "
+                                   "capacitor or coil")
     start_volts: FloatProperty(name="Volts at Start", default=0.0)
     millihenries: FloatProperty(name="Inductance (mH)", default=100.0, min=0.0001, precision=3)
     coil_ohms: FloatProperty(name="Wire Resistance (ohm)", default=0.5, min=0.0001, precision=3)
@@ -561,7 +575,7 @@ def run(context):
         if traces[k].part is None or traces[k].part.name not in context.scene.objects:
             traces.remove(k)
     net.scope.view = 'RUN'
-    if any(p.hertz and not p.off for p in sim.parts['ELECTRIC'].values()) and net.electric_field:
+    if any((p.hertz or p.role == 'PWM') and not p.off for p in sim.parts['ELECTRIC'].values()) and net.electric_field:
         scope.capture(context, context.scene.frame_current)
         net.scope.view = 'CLOSE'
     return sim
@@ -578,7 +592,7 @@ def finish(op, context):
         live.show_colors(context.screen)
     net = context.scene.flow_net
     if net.warnings:
-        op.report({'WARNING'}, net.warnings.replace("\n", ". "))
+        op.report({'WARNING'}, ". ".join(f"{name} {text}".strip() for _serious, name, text in check.rows(net)))
     else:
         op.report({'INFO'}, f"{net.summary}. Press Space to play")
     return {'FINISHED'}
@@ -810,7 +824,10 @@ class FLOW_OT_example(ObjectMode, bpy.types.Operator):
             return {'CANCELLED'}
         if self.kind == 'CHEMICALS':
             add_starters(context.scene.flow_net)
+        context.scene.flow_net.scope.traces.clear()
         made = found(context) if found else extra[1](context, examples)
+        if context.scene.flow_net.scope.traces and not bpy.app.background:
+            bpy.app.timers.register(scope.show_beside, first_interval=0.02)
         for obj in context.selected_objects:
             obj.select_set(False)
         context.view_layer.objects.active = made[0]
@@ -825,7 +842,7 @@ class FLOW_OT_example(ObjectMode, bpy.types.Operator):
             done = {'FINISHED'}
         else:
             done = finish(self, context)
-        nodes.show_all(context, made)
+        nodes.show_all(context, made, wait=0.4 if context.scene.flow_net.scope.traces else 0.1)
         return done
 
 
@@ -1172,14 +1189,27 @@ class FLOW_PT_network(FlowPanel, bpy.types.Panel):
                 col.label(text=line)
             if net.live:
                 col.label(text=live.progress(context.scene))
-            for line in filter(None, net.warnings.split("\n")):
-                layout.label(text=line, icon='ERROR')
             row = layout.row(align=True)
             row.operator("flow_sim.export", icon='EXPORT')
             if not net.live:
                 row.operator("flow_sim.clear", text="", icon='TRASH')
         elif net.live and net.warnings:
             layout.label(text=net.warnings, icon='INFO')
+
+
+class FLOW_PT_check(FlowPanel, bpy.types.Panel):
+    bl_label = "Circuit Check"
+
+    def draw_header_preset(self, context):
+        rows = check.rows(context.scene.flow_net)
+        if rows:
+            row = self.layout.row()
+            row.alert = rows[0][0]
+            row.label(text=str(len(rows)), icon='CANCEL' if rows[0][0] else 'ERROR')
+
+    def draw(self, context):
+        draw_findings(self.layout, context.scene.flow_net,
+                      context.region.width / max(context.preferences.system.ui_scale, 0.1) - 40)
 
 
 class FLOW_PT_part(FlowPanel, bpy.types.Panel):
@@ -1208,6 +1238,8 @@ class FLOW_PT_part(FlowPanel, bpy.types.Panel):
         if part.role == 'BATTERY' and part.technology == 'CUSTOM':
             for key in ("own_density", "own_charge", "own_discharge", "own_efficiency"):
                 col.prop(part, key)
+        if part.role in model.ELECTRIC and part.role != 'CAPACITOR':
+            layout.operator("flow_sim.step_down", icon='SORT_ASC')
         if part.role in MEASURED:
             row = layout.row()
             row.label(text=part.measured or "Size not measured yet")
@@ -1449,6 +1481,28 @@ class FLOW_PT_examples(FlowPanel, bpy.types.Panel):
         draw_examples(self.layout.column(align=True))
 
 
+def _warn(shader, x, y, size, serious):
+    """A yellow triangle, or a red octagon where something could break, with a mark in it."""
+    import blf
+    from gpu_extras.batch import batch_for_shader
+    count, turn = (8, math.pi / 8) if serious else (3, math.pi / 2)
+    for grow_, color in ((1.35, (0.03, 0.03, 0.03, 1)),
+                         (1.05, (0.9, 0.1, 0.08, 1) if serious else (1.0, 0.78, 0.1, 1))):
+        ring = [(x + size * grow_ * math.cos(turn + 2 * math.pi * k / count),
+                 y + size * grow_ * math.sin(turn + 2 * math.pi * k / count)) for k in range(count)]
+        shader.uniform_float("color", color)
+        batch_for_shader(shader, 'TRIS', {"pos": [p for k in range(1, count - 1)
+                                                  for p in (ring[0], ring[k], ring[k + 1])]}).draw(shader)
+    blf.disable(0, blf.SHADOW)
+    blf.size(0, size * 1.4)
+    blf.color(0, *((1, 1, 1, 1) if serious else (0.1, 0.08, 0, 1)))
+    wide = blf.dimensions(0, "!")[0]
+    blf.position(0, x - wide / 2, y - size * 0.5, 0)
+    blf.draw(0, "!")
+    blf.enable(0, blf.SHADOW)
+    blf.size(0, 12 * bpy.context.preferences.system.ui_scale)
+
+
 def draw_labels():
     """Write each part's values next to it in the 3D view."""
     import blf
@@ -1457,17 +1511,17 @@ def draw_labels():
     from bpy_extras.view3d_utils import location_3d_to_region_2d
     context = bpy.context
     net = context.scene.flow_net
-    if not net.show_labels or not (net.electric_field or net.fluid_field):
+    if not (net.electric_field or net.fluid_field) or not context.space_data.overlay.show_overlays:
         return
-    if not context.space_data.overlay.show_overlays:
-        return
+    rows = check.rows(net)
     size = 12 * context.preferences.system.ui_scale
     blf.size(0, size)
     blf.enable(0, blf.SHADOW)
     blf.shadow(0, 5, 0, 0, 0, 0.9)
     shader = gpu.shader.from_builtin('UNIFORM_COLOR')
     gpu.state.blend_set('ALPHA')
-    taken, found = [], []
+    taken, found, marks = [], [], []
+    ui = context.preferences.system.ui_scale
     for obj in model.parts_in(context.scene):
         if not obj.visible_get():
             continue
@@ -1477,11 +1531,15 @@ def draw_labels():
         spot = location_3d_to_region_2d(context.region, context.region_data, middle)
         if spot is not None:
             depth = (context.region_data.view_matrix @ middle).z
-            found.append((not obj.select_get(), obj.flow_part.role in model.TUBES, -depth, obj.name,
-                          obj, spot))
+            if check.level(rows, obj.name):
+                marks.append((check.level(rows, obj.name), spot))
+            found.append((not obj.select_get(), -check.level(rows, obj.name),
+                          obj.flow_part.role in model.TUBES, -depth, obj.name, obj, spot))
     # Selected parts come first, then the nearest. Text that would cover other text is
     # shortened to the name, or left out.
-    for *_order, name, obj, spot in sorted(found, key=lambda f: f[:4]):
+    for *_order, name, obj, spot in sorted(found, key=lambda f: f[:5]):
+        if not net.show_labels:
+            continue
         lines = readout(context, obj)
         for text in ([name] + lines[:4], [name] + lines[:1], [name]) if lines else ():
             wide = max(blf.dimensions(0, line)[0] for line in text)
@@ -1499,6 +1557,8 @@ def draw_labels():
                 blf.position(0, x, y + k * size * 1.25, 0)
                 blf.draw(0, line)
             break
+    for level, spot in sorted(marks, key=lambda m: m[0]):       # on top of every text
+        _warn(shader, spot.x - 12 * ui, spot.y + 12 * ui, 11 * ui, level == 2)
     gpu.state.blend_set('NONE')
     blf.disable(0, blf.SHADOW)
 
@@ -1518,7 +1578,8 @@ NODE_FIELDS = {**FIELDS, 'BATTERY': ("technology", "volts", "fill"),
                'MOTOR': ("running", "motor_type", "volts", "watts"), 'SOLAR': ("sunlight", "panel_volts"),
                'CONVERTER': ("running", "out_volts"),
                'INVERTER': ("running", "ac_volts", "hertz", "wave_shape"),
-               'RECTIFIER': ("rectifier_type", "smoothing"), 'CABLE': ("metal", "diameter"),
+               'RECTIFIER': ("rectifier_type", "smoothing"), 'PWM': ("running", "duty", "khz"),
+               'CABLE': ("metal", "diameter"),
                'TANK': ("fill",), 'PIPE': ("pipe_wall", "diameter"),
                'PUMP': ("running", "psi", "max_gpm"), 'VALVE': ("opened",)}
 
@@ -1548,14 +1609,82 @@ def draw_node(node, context, layout):
         col.scale_y = 0.75
         for line in lines[:4]:
             col.label(text=line)
-    told = nodes.power_notes(node)
-    for line in told:       # known before anything is calculated
-        layout.label(text=line, icon='ERROR')
-    for line in context.scene.flow_net.warnings.split("\n"):
-        if line.partition(" ")[2] in told or line[len(node.part.name) + 1:] in told:
-            continue
-        if line.startswith(node.part.name + " ") or line.startswith(node.part.name + ":"):
-            layout.label(text=line[len(node.part.name) + 1:].strip(), icon='ERROR')
+    told = nodes.power_notes(node)      # known before anything is calculated
+    texts = {text for _serious, text in told}
+    told += [(serious, text) for serious, name, text in check.rows(context.scene.flow_net)
+             if name == node.part.name and text not in texts]
+    for serious, text in told:
+        paragraph(layout, text, node.width, serious)
+
+
+def paragraph(layout, text, wide, serious, name=""):
+    """A finding over as many lines as it needs. With a name, a click selects that part."""
+    box = layout.box().column(align=True)
+    box.alert = serious and bool(name)      # on a node its color tells it
+    icon, rows = 'CANCEL' if serious else 'ERROR', textwrap.wrap(text, max(int(wide / 6.6) - 4, 12))
+    if name:
+        box.operator("flow_sim.select_part", text=name, icon=icon, emboss=False).name = name
+    col = box.column(align=True)
+    col.scale_y = 0.75
+    for k, row in enumerate(rows):
+        col.label(text=row, icon='BLANK1' if k or name else icon)
+
+
+def draw_findings(layout, net, wide):
+    """Everything that the circuit check found, the emergencies first."""
+    rows = check.rows(net)
+    if not net.summary:
+        layout.label(text=net.warnings or "Nothing to check yet", icon='INFO')
+        return
+    if not rows:
+        layout.label(text="No weak points found", icon='CHECKMARK')
+    for title, level in (("Could break something", True), ("Worth a look", False)):
+        found = [row[1:] for row in rows if row[0] == level]
+        if found:
+            head = layout.row()
+            head.alert = level
+            head.label(text=f"{title} ({len(found)})", icon='CANCEL' if level else 'ERROR')
+        for name, text in found:
+            paragraph(layout, text[:1].upper() + text[1:], wide, level, name)
+
+
+class FLOW_OT_select_part(bpy.types.Operator):
+    bl_idname = "flow_sim.select_part"
+    bl_label = "Select Part"
+    bl_description = "Select this part, in the 3D view and in the nodes"
+    bl_options = {'INTERNAL', 'UNDO'}
+    name: StringProperty(options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        obj = context.view_layer.objects.get(self.name)
+        if obj is None or context.mode != 'OBJECT' or not obj.visible_get():
+            return {'CANCELLED'}
+        for other in context.selected_objects:
+            other.select_set(False)
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        nodes.schedule()
+        return {'FINISHED'}
+
+
+class FLOW_OT_check(bpy.types.Operator):
+    bl_idname = "flow_sim.check"
+    bl_label = "Check Circuit"
+    bl_description = "List the weak points: too many volts or amps, too few, and what could break. " \
+                     "Calculates first if nothing is calculated yet"
+
+    def invoke(self, context, _event):
+        net = context.scene.flow_net
+        if not net.summary and not net.live:
+            finish(self, context)
+        return context.window_manager.invoke_popup(self, width=420)
+
+    def execute(self, _context):
+        return {'FINISHED'}
+
+    def draw(self, context):
+        self.layout.label(text="Circuit Check")
+        draw_findings(self.layout, context.scene.flow_net, 420)
 
 
 def _in_tree(context):
@@ -1565,7 +1694,7 @@ def _in_tree(context):
 
 GROUPS = (("Electricity", ('GENERATOR', 'BATTERY', 'SOLAR', 'CABLE', 'SWITCH', 'LOAD', 'MOTOR', 'LED')),
           ("Components", ('RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'FUSE', 'RELAY')),
-          ("Conversion", ('CONVERTER', 'INVERTER', 'RECTIFIER')),
+          ("Conversion", ('CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM')),
           ("Fluid", ('SUPPLY', 'TANK', 'PIPE', 'PUMP', 'VALVE', 'DRAIN')))
 NAMES = {role: label for role, label, _text in ROLES}
 
@@ -1618,7 +1747,13 @@ def draw_header(self, context):
         row.prop(context.scene.flow_net, "live", icon='PLAY', toggle=True)
         row.operator("flow_sim.run", icon='FILE_TICK')
         row.operator("flow_sim.arrange", icon='SNAP_GRID')
-        row.prop(context.scene.flow_net.scope, "show", icon='FORCE_HARMONIC', toggle=True)
+        rows = check.rows(context.scene.flow_net)
+        sub = row.row(align=True)
+        sub.alert = bool(rows) and rows[0][0]
+        sub.operator("flow_sim.check", text=f"Check: {len(rows)}" if rows else "Check", icon=
+                     'CHECKMARK' if not rows else 'CANCEL' if rows[0][0] else 'ERROR')
+        row.operator("flow_sim.step_down", icon='SORT_ASC')
+        row.operator("flow_sim.scope", icon='FORCE_HARMONIC', depress=bool(scope.places()))
 
 
 def _twin(panel):
@@ -1628,6 +1763,8 @@ def _twin(panel):
         'bl_space_type': 'NODE_EDITOR', 'bl_region_type': 'UI', 'bl_idname': name,
         'bl_category': panel.bl_category, 'bl_label': panel.bl_label,
         'bl_options': getattr(panel, 'bl_options', set()), 'draw': panel.draw,
+        **({'draw_header_preset': panel.draw_header_preset} if hasattr(panel, 'draw_header_preset')
+           else {}),
         'poll': classmethod(lambda cls, context: _in_tree(context))})
 
 
@@ -1654,7 +1791,8 @@ CLASSES = (FlowLink, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPa
            FLOW_OT_example, FLOW_OT_export, FLOW_OT_measure, FLOW_OT_add_model, FLOW_OT_use_model,
            FLOW_OT_style, FLOW_OT_save_style, FLOW_OT_remove_style, FLOW_OT_next_style,
            FLOW_OT_surprise, FLOW_OT_reset_style,
-           FLOW_PT_network, FLOW_PT_part, FLOW_PT_links,
+           FLOW_OT_select_part, FLOW_OT_check, stepdown.FLOW_OT_step_down,
+           FLOW_PT_network, FLOW_PT_check, FLOW_PT_part, FLOW_PT_links,
            FLOW_PT_chemistry, FLOW_PT_examples,
            FLOW_PT_look, FLOW_PT_color, FLOW_PT_display,
            FLOW_MT_selected, FLOW_MT_examples, FLOW_MT_models, FLOW_MT_add_model,
