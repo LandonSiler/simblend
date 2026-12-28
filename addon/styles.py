@@ -4,8 +4,11 @@ import json
 import os
 
 import bpy
+import bpy.utils.previews
 
 from . import look, packs
+
+PICTURES = os.path.join(os.path.dirname(__file__), "pictures")
 
 
 def _path(create=False):
@@ -45,7 +48,53 @@ def from_packs():
 
 
 def every():
-    return {**saved(), **from_packs(), **look.STYLES}
+    out = dict(look.STYLES)
+    for more in (from_packs(), saved()):
+        out.update((k, v) for k, v in more.items() if k not in out)
+    return out
+
+
+def picture(name):
+    """The ready-made style whose picture stands for this one."""
+    for style in look.STYLES:
+        if name in (style, f"Surprise ({style})"):
+            return style
+    like = every().get(name, {}).get('picture')
+    if like in look.STYLES:
+        return like
+    movers = every().get(name, {}).get('contents')
+    return next((s for s, v in look.STYLES.items() if v.get('contents') == movers), "Particles")
+
+
+_pictures = None
+_items = []         # Blender needs the text of a changing list to stay in memory
+
+
+def gallery():
+    """The styles as items with pictures, for a list to pick from."""
+    fresh = []
+    for name in every():
+        like, icon = picture(name), 0
+        if _pictures is not None:
+            if like not in _pictures:
+                path = os.path.join(PICTURES, like.lower().replace(' ', '_') + ".png")
+                _pictures.load(like, path, 'IMAGE')
+            icon = _pictures[like].icon_id
+        fresh.append((name, name, "", icon, len(fresh)))
+    if fresh != _items:
+        _items[:] = fresh
+    return _items
+
+
+def start():
+    global _pictures
+    _pictures = bpy.utils.previews.new()
+
+
+def stop():
+    global _pictures
+    bpy.utils.previews.remove(_pictures)
+    _pictures = None
 
 
 def _write(data):

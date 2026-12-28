@@ -1,0 +1,914 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Sim node editor: one node per part, wires as connections.
+
+The parts stay on their meshes (`obj.flow_part`), so files, the sidebar and the
+calculation do not depend on the nodes. The tree is kept equal to them:
+
+- `push` writes the wires into the parts right after the user edits the tree.
+- `pull` adds, replaces and wires nodes after something changed outside the tree.
+
+Meshes that touch connect on their own. The tree remembers which pairs touch, so that
+removing such a wire can be stored as a cut and drawing it again takes the cut away.
+"""
+import json
+import time
+
+import bpy
+from bpy.app.handlers import persistent
+from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, PointerProperty, StringProperty
+from mathutils import Euler, Vector
+
+from . import examples, geometry, model
+
+TREE = 'FlowNodeTree'
+COLORS = {'ELECTRIC': (1.0, 0.72, 0.18, 1.0), 'FLUID': (0.25, 0.6, 1.0, 1.0)}
+TINTS = {'ELECTRIC': (0.33, 0.26, 0.12), 'FLUID': (0.13, 0.25, 0.37)}
+WIDTH, ROW = 200, 60
+SLOW = 1.0          # seconds of measuring after which meshes are only checked on request
+
+_state = {'busy': 0, 'survey': False, 'timer': False, 'node': None, 'object': None, 'slow': False}
+
+
+class quiet:
+    """While active, edits to the tree or the parts do not trigger each other."""
+
+    def __enter__(self):
+        _state['busy'] += 1
+
+    def __exit__(self, *_):
+        _state['busy'] -= 1
+
+
+# ---- tree, sockets and nodes
+
+def scene_of(tree):
+    return next((s for s in bpy.data.scenes
+                 if hasattr(s, 'flow_net') and s.flow_net.tree == tree), None)
+
+
+def allow_loops(tree):
+    """Blender marks wires that close a loop as wrong, but a flow may well go around."""
+    for link in tree.links:
+        if not link.is_valid and link.from_socket.bl_idname == link.to_socket.bl_idname:
+            link.is_valid = True
+
+
+class FlowNodeTree(bpy.types.NodeTree):
+    """Build and read a network of parts"""
+    bl_idname = TREE
+    bl_label = "Sim"
+    bl_icon = 'MOD_FLUIDSIM'
+
+    touching: StringProperty(default="[]")
+
+    @classmethod
+    def get_from_context(cls, context):
+        tree = context.scene.flow_net.tree
+        return tree, tree, tree
+
+    def update(self):
+        allow_loops(self)
+        if not _state['busy'] and scene_of(self):
+            push(self)
+            schedule()
+
+
+class FlowSocket:
+    """Joins parts. The wire can go either way, the pressure or voltage decides"""
+
+    def draw(self, _context, layout, _node, text):
+        layout.label(text=text)
+
+    def draw_color(self, _context, _node):
+        return COLORS[self.domain]
+
+    @classmethod
+    def draw_color_simple(cls):
+        return COLORS[cls.domain]
+
+
+class FlowSocketElectric(FlowSocket, bpy.types.NodeSocket):
+    bl_idname = 'FlowSocketElectric'
+    bl_label = "Electricity"
+    domain = 'ELECTRIC'
+
+
+class FlowSocketFluid(FlowSocket, bpy.types.NodeSocket):
+    bl_idname = 'FlowSocketFluid'
+    bl_label = "Fluid"
+    domain = 'FLUID'
+
+
+SOCKETS = {'ELECTRIC': 'FlowSocketElectric', 'FLUID': 'FlowSocketFluid'}
+
+
+def _usable(self, obj):
+    return obj.type == 'MESH' and obj.flow_part.role in {'NONE', self.role} \
+        and 'flow_kind' not in obj and not any(
+            n != self and getattr(n, 'part', None) == obj for n in self.id_data.nodes)
+
+
+def _picked(self, _context):
+    if _state['busy']:
+        return
+    with quiet():
+        old, self.held, self.filled = self.held, self.part, self.part is not None
+        if old and old != self.part:
+            old.flow_part.role = 'NONE'
+        if self.part:
+            self.part.flow_part.role = self.role
+            push(self.id_data)
+    schedule(survey=True)
+
+
+class FlowNode:
+    role = ""
+    part: PointerProperty(name="Mesh", type=bpy.types.Object, poll=_usable, update=_picked,
+                          description="The mesh that this part is")
+    held: PointerProperty(type=bpy.types.Object)
+    filled: BoolProperty(description="Had a mesh, so without one the node is a leftover")
+
+    @classmethod
+    def poll(cls, tree):
+        return tree.bl_idname == TREE
+
+    def init(self, _context):
+        self.width = WIDTH
+        self.use_custom_color = True
+        main = 'ELECTRIC' if self.role in model.ELECTRIC else 'FLUID'
+        self.color = TINTS[main]
+        kind = SOCKETS[main]
+        name = "Power" if main == 'ELECTRIC' else "Fluid"
+        both = self.role in model.TWO_SIDED
+        entry = self.inputs.new(kind, "In" if both else name, identifier='IN',
+                                use_multi_input=True)
+        leave = self.outputs.new(kind, "Out" if both else name, identifier='OUT')
+        entry.hide = self.role in {'GENERATOR', 'SUPPLY'}
+        leave.hide = self.role == 'DRAIN'
+        if self.role == 'PUMP':
+            self.inputs.new(SOCKETS['ELECTRIC'], "Power", identifier='POWER',
+                            use_multi_input=True)
+
+    def copy(self, _original):
+        # Two nodes can't be the same mesh, so a copy waits for its own.
+        with quiet():
+            self.part = self.held = None
+            self.filled = False
+
+    def free(self):
+        if not _state['busy'] and self.part:
+            with quiet():
+                self.part.flow_part.role = 'NONE'
+            schedule()
+
+    def draw_label(self):
+        return self.part.name if self.part else self.bl_label
+
+    def draw_buttons(self, context, layout):
+        draw_node(self, context, layout)
+
+
+NODES = {}
+draw_node = None        # set by the add-on, which knows the settings of every part
+
+
+def make_nodes(roles):
+    for role, label, text in roles:
+        if role != 'NONE':
+            NODES[role] = type(f"FlowNode{role.title()}", (FlowNode, bpy.types.Node), {
+                '__doc__': text, 'bl_idname': f"FlowNode{role.title()}", 'bl_label': label,
+                'role': role})
+    return tuple(NODES.values())
+
+
+def part_nodes(tree):
+    """Nodes that stand for a mesh, by object."""
+    return {n.part: n for n in tree.nodes if getattr(n, 'part', None)}
+
+
+# ---- wires
+
+def _source(socket, seen=0):
+    """The part's socket behind any reroute dots on the way to an input."""
+    while socket.node.bl_idname == 'NodeReroute' and seen < 100:
+        behind = socket.node.inputs[0].links
+        if not behind:
+            return None
+        socket, seen = behind[0].from_socket, seen + 1
+    return socket
+
+
+def _wires(tree):
+    """[(link, output socket, input socket)] between two part nodes."""
+    out = []
+    for link in tree.links:
+        if link.to_node.bl_idname == 'NodeReroute':
+            continue
+        start = _source(link.from_socket)
+        if start and hasattr(start.node, 'part') and hasattr(link.to_node, 'part'):
+            out.append((link, start, link.to_socket))
+    return out
+
+
+def _fits(start, end):
+    return start.node != end.node and start.bl_idname == end.bl_idname
+
+
+def _end(socket):
+    """Which side of a two-sided part a wire is on."""
+    return socket.identifier if socket.node.role in model.TWO_SIDED \
+        and socket.identifier in {'IN', 'OUT'} else 'AUTO'
+
+
+def find_link(a, b):
+    """(owner, index) of the stored link between two parts, whoever holds it."""
+    for one, two in ((a, b), (b, a)):
+        for k, item in enumerate(one.flow_part.links):
+            if item.target == two:
+                return one, k
+    return None, -1
+
+
+def _remove(a, b, name):
+    for one, two in ((a, b), (b, a)):
+        rows = getattr(one.flow_part, name)
+        for k in reversed(range(len(rows))):
+            if rows[k].target == two:
+                rows.remove(k)
+
+
+def uncut(a, b):
+    _remove(a, b, "cuts")
+
+
+def _touches(net, a, b):
+    return all(model.connect_mode(o, net) in {'TOUCH', 'BOTH'} for o in (a, b))
+
+
+def _touching(tree):
+    """{pair of node names: {node name: side}} of meshes that were found touching."""
+    return {frozenset((a, b)): {a: i, b: j} for a, b, i, j in json.loads(tree.touching)}
+
+
+def push(tree):
+    """Store the wires in the parts."""
+    scene = scene_of(tree)
+    net, wired, sockets = scene.flow_net, {}, {}
+    for link, start, end in _wires(tree):
+        if _fits(start, end) and not link.is_muted and start.node.part and end.node.part:
+            pair = frozenset((start.node.name, end.node.name))
+            wired[pair] = {start.node.name: _end(start), end.node.name: _end(end)}
+            sockets.setdefault(pair, []).extend((start, end))
+    touching = _touching(tree)
+    held = {n.name: n.part for n in tree.nodes if getattr(n, 'part', None)}
+    # Once one wire of a valve or pump is moved by hand, all of its wires name their side.
+    moved = {n for pair, ends in wired.items() for n in pair
+             if ends[n] != touching.get(pair, {}).get(n, ends[n])}
+    with quiet():
+        for pair, ends in wired.items():
+            one, two = sorted(pair)
+            a, b = held[one], held[two]
+            near = touching.get(pair) if _touches(net, a, b) else None
+            _remove(a, b, "cuts")
+            owner, k = find_link(a, b)
+            if owner is None:
+                if near == ends and not moved & pair:
+                    continue
+                owner = a
+                owner.flow_part.links.add().target = b
+                k = len(a.flow_part.links) - 1
+            item = owner.flow_part.links[k]
+            mine, other = (one, two) if owner == a else (two, one)
+            if (item.end, item.target_end) != (ends[mine], ends[other]):
+                item.end, item.target_end = ends[mine], ends[other]
+            for socket in sockets[pair]:
+                if socket.identifier == 'POWER' and not socket.node.part.flow_part.powered:
+                    socket.node.part.flow_part.powered = True
+            for obj in (a, b):      # a drawn wire counts, whatever was chosen before
+                if model.connect_mode(obj, net) == 'TOUCH':
+                    obj.flow_part.connect = 'BOTH'
+        known = set(held)
+        stored = {frozenset((n, m)) for n, a in held.items() for item in a.flow_part.links
+                  for m, b in held.items() if item.target == b and a != b}
+        for pair in (stored | set(touching)) - set(wired):
+            if not pair <= known or len(pair) < 2:
+                continue
+            a, b = (held[n] for n in pair)
+            _remove(a, b, "links")
+            if pair in touching and _touches(net, a, b) and not any(
+                    c.target == b for c in a.flow_part.cuts):
+                a.flow_part.cuts.add().target = b
+
+
+def survey(scene):
+    """Find out which parts touch, and on which side."""
+    tree = scene.flow_net.tree
+    began = time.perf_counter()
+    names = {obj: node.name for obj, node in part_nodes(tree).items()}
+    rows = [(names[a], names[b], i, j) for a, b, i, j in model.touching(scene)
+            if a in names and b in names]
+    # A valve works both ways, so its In is simply the side that the flow comes from.
+    want = {frozenset((a, b)): {a: i, b: j} for a, b, i, j in rows}
+    head = _heads(tree, want)
+    for node in tree.nodes:
+        if getattr(node, 'part', None) and node.role in {'VALVE', 'SWITCH'}:
+            sides = {'IN': [], 'OUT': []}
+            for pair, ends in want.items():
+                if node.name in pair:
+                    other = next(n for n in pair if n != node.name)
+                    sides[ends[node.name]].append(head[other])
+            if all(sides.values()) and sum(sides['IN']) / len(sides['IN']) \
+                    < sum(sides['OUT']) / len(sides['OUT']):
+                for pair, ends in want.items():
+                    if node.name in pair:
+                        ends[node.name] = {'IN': 'OUT', 'OUT': 'IN'}[ends[node.name]]
+    rows = [(a, b, *(want[frozenset((a, b))][n] for n in (a, b))) for a, b, _i, _j in rows]
+    _state['slow'] = time.perf_counter() - began > SLOW
+    tree.touching = json.dumps(sorted(rows))
+
+
+def pull(scene, measure=False):
+    """Make the tree show the parts and connections of the scene."""
+    tree, net = scene.flow_net.tree, scene.flow_net
+    with quiet():
+        parts = model.parts_in(scene)
+        have, new = {}, []
+        for node in list(tree.nodes):
+            obj = getattr(node, 'part', None)
+            if not obj:
+                if getattr(node, 'filled', False):
+                    tree.nodes.remove(node)
+                continue
+            if obj not in parts or obj in have:
+                tree.nodes.remove(node)
+            elif node.role != obj.flow_part.role:
+                have[obj] = _swap(tree, node, obj)
+            else:
+                have[obj] = node
+        for obj in parts:
+            if obj not in have:
+                have[obj] = _add(tree, obj)
+                new.append(have[obj])
+        if measure or new:
+            survey(scene)
+        want = {}
+        for pair, sides in _touching(tree).items():
+            nodes = [tree.nodes.get(n) for n in pair]
+            if all(n and n.part for n in nodes):
+                a, b = (n.part for n in nodes)
+                cut = any(c.target == y for x, y in ((a, b), (b, a)) for c in x.flow_part.cuts)
+                if _touches(net, a, b) and not cut:
+                    want[pair] = sides
+        for obj, node in have.items():
+            if model.connect_mode(obj, net) == 'TOUCH':
+                continue
+            for item in obj.flow_part.links:
+                other = have.get(item.target)
+                if other and other != node and model.connect_mode(item.target, net) != 'TOUCH' \
+                        and set(model.domains(obj)) & set(model.domains(item.target)):
+                    pair = frozenset((node.name, other.name))
+                    near = want.get(pair, {})
+                    want[pair] = {
+                        n.name: near.get(n.name, 'AUTO') if end == 'AUTO' else end
+                        for n, end in ((node, item.end), (other, item.target_end))}
+        _rewire(tree, want)
+        if new:
+            place(tree, new, everything=len(new) == len(have))
+
+
+def _rewire(tree, want):
+    done = set()
+    for link, start, end in _wires(tree):
+        if not (start.node.part and end.node.part):
+            continue
+        pair = frozenset((start.node.name, end.node.name))
+        ends = want.get(pair)
+        right = ends is not None and pair not in done and all(
+            ends[s.node.name] in {'AUTO', _end(s)} or _end(s) == 'AUTO' for s in (start, end))
+        if right or link.is_muted:
+            done.add(pair)
+        else:
+            tree.links.remove(link)
+    for one, two in _flows(tree, want):
+        pair = frozenset((one, two))
+        if pair in done:
+            continue
+        ends, one, two = want[pair], tree.nodes[one], tree.nodes[two]
+        if ends[one.name] == 'IN' or ends[two.name] == 'OUT' or \
+                (one.role == 'DRAIN' and two.role != 'DRAIN') or \
+                (two.role in {'GENERATOR', 'SUPPLY'} and one.role not in {'GENERATOR', 'SUPPLY'}):
+            one, two = two, one
+        shared = set(model.domains(one.part)) & set(model.domains(two.part))
+        domain = 'FLUID' if 'FLUID' in shared else 'ELECTRIC'
+        power = domain == 'ELECTRIC'
+        if power and one.role == 'PUMP':
+            one, two = two, one
+        leave = one.outputs['Out'] if 'Out' in one.outputs else one.outputs[0]
+        entry = next(s for s in two.inputs
+                     if s.identifier == ('POWER' if power and two.role == 'PUMP' else 'IN'))
+        leave.hide = entry.hide = False
+        tree.links.new(entry, leave)
+
+
+def _swap(tree, node, obj):
+    """The part became another type, so its node does too."""
+    fresh = _add(tree, obj)
+    fresh.location, fresh.parent = node.location, node.parent
+    tree.nodes.remove(node)
+    return fresh
+
+
+def _add(tree, obj):
+    node = tree.nodes.new(NODES[obj.flow_part.role].bl_idname)
+    node.part = node.held = obj
+    node.filled = True
+    node.select = False
+    return node
+
+
+# ---- arrangement
+
+def _heads(tree, want):
+    """A rough pressure or voltage for every node, only to tell where the flow comes from."""
+    held = {n.name: n for n in tree.nodes if getattr(n, 'part', None)}
+    fixed = {}
+    for name, node in held.items():
+        fixed[name] = {'SUPPLY': 1000.0, 'DRAIN': -1000.0, 'GENERATOR': 1000.0, 'BATTERY': 100.0,
+                       'LOAD': -1000.0, 'PUMP': 0.0}.get(node.role)
+        if node.role == 'TANK':
+            fixed[name] = node.part.matrix_world.translation.z
+    head = {n: v or 0.0 for n, v in fixed.items()}
+    for _ in range(200):
+        gather = {}
+        for pair, ends in want.items():
+            for one, two in (tuple(pair), tuple(pair)[::-1]):
+                push_ = {'OUT': 500.0, 'IN': -500.0}.get(ends[two]) \
+                    if held[two].role == 'PUMP' else None
+                gather.setdefault(one, []).append(head[two] if push_ is None else push_)
+        for name, values in gather.items():
+            if fixed[name] is None:
+                head[name] = sum(values) / len(values)
+    return head
+
+
+def _flows(tree, want):
+    """[(from, to)] for every connection, the way the flow most likely goes."""
+    head, out = _heads(tree, want), []
+    for pair, ends in want.items():
+        one, two = sorted(pair, key=lambda n: (-head[n], n))
+        for name in pair:
+            other = next(n for n in pair if n != name)
+            if tree.nodes[name].role == 'PUMP' and ends[name] != 'AUTO':
+                one, two = (name, other) if ends[name] == 'OUT' else (other, name)
+                break
+        out.append((one, two))
+    return out
+
+
+def _ranks(tree, want):
+    """The column of each node: one more than the last node that feeds it."""
+    after = {n.name: [] for n in tree.nodes if getattr(n, 'part', None)}
+    entered = set()
+    for one, two in sorted(_flows(tree, want)):
+        if _domain(tree.nodes[one]) == _domain(tree.nodes[two]):    # each kind on its own
+            after[one].append(two)
+            entered.add(two)
+    head = _heads(tree, want)
+    done, order, onward = set(), [], []
+
+    def visit(name, trail):
+        done.add(name)
+        for other in after[name]:
+            if other not in trail:      # a wire that closes a loop does not count
+                onward.append((name, other))
+                if other not in done:
+                    visit(other, trail | {other})
+        order.append(name)
+
+    # Loops have no beginning, so they start at the highest tank.
+    for name in sorted(after, key=lambda n: (n in entered, tree.nodes[n].role != 'TANK', -head[n], n)):
+        if name not in done:
+            visit(name, {name})
+    rank, place_ = dict.fromkeys(after, 0), {n: k for k, n in enumerate(reversed(order))}
+    for one, two in sorted(onward, key=lambda e: place_[e[0]]):
+        if place_[one] < place_[two]:
+            rank[two] = max(rank[two], rank[one] + 1)
+    return rank
+
+
+def _domain(node):
+    return 'ELECTRIC' if node.role in model.ELECTRIC else 'FLUID'
+
+
+def place(tree, nodes, everything=False):
+    """Give nodes a spot: all of them in columns, or new ones next to their neighbours."""
+    if not everything:
+        old = [n for n in tree.nodes if n not in nodes]
+        for node in nodes:
+            by = [link.from_node if link.to_node == node else link.to_node
+                  for link in tree.links if node in (link.from_node, link.to_node)]
+            by = [n for n in by if n in old]
+            left = max((n.location.x for n in by or old), default=0)
+            low = min((n.location.y for n in by or old), default=0)
+            node.location = (left + WIDTH + ROW, low)
+            while any(abs(n.location.x - node.location.x) < WIDTH
+                      and abs(n.location.y - node.location.y) < _height(n) for n in old):
+                node.location.y -= 40
+            old.append(node)
+        return
+    want = {}
+    for _link, start, end in _wires(tree):
+        if start.node.part and end.node.part:
+            want[frozenset((start.node.name, end.node.name))] = {
+                start.node.name: 'OUT', end.node.name: 'IN'}
+    rank = _ranks(tree, want)
+    top = 0.0
+    for domain in ('FLUID', 'ELECTRIC'):
+        columns = {}
+        for node in nodes:
+            if getattr(node, 'part', None) and _domain(node) == domain:
+                columns.setdefault(rank[node.name], []).append(node)
+        spot, deepest = {}, top
+        for column in sorted(columns):
+            def beside(n):
+                near = [spot[m] for pair in want if n.name in pair for m in pair if m in spot]
+                return -sum(near) / len(near) if near else 0
+            y = top
+            for node in sorted(columns[column], key=lambda n: (beside(n), n.name)):
+                node.location = (column * (WIDTH + ROW), y)
+                spot[node.name] = y
+                y -= _height(node) + 40
+            deepest = min(deepest, y)
+        top = deepest - 60 if columns else top
+
+
+def _height(node):
+    return {'BATTERY': 260, 'TANK': 270, 'PUMP': 290, 'CABLE': 230}.get(node.role, 220)
+
+
+# ---- keeping both sides equal
+
+def ensure(scene):
+    """Give the scene a tree, filled with the parts it already has."""
+    net = scene.flow_net
+    if net.tree is None:
+        with quiet():
+            net.tree = bpy.data.node_groups.new(f"{scene.name} Sim", TREE)
+        pull(scene, measure=True)
+    return net.tree
+
+
+def schedule(survey=False):
+    """Bring the tree up to date once Blender is done with the current action."""
+    _state['survey'] |= survey
+    if not _state['timer'] and not bpy.app.background:
+        _state['timer'] = True
+        bpy.app.timers.register(_refresh, first_interval=0.05)
+
+
+def _refresh():
+    _state['timer'] = False
+    measure, _state['survey'] = _state['survey'], False
+    if bpy.context.mode != 'OBJECT':
+        _state['survey'] = measure
+        return None     # the change of mode brings us back
+    try:
+        refresh(bpy.context.scene, measure)
+    except ValueError:
+        pass            # a mesh without faces; Calculate explains it
+    return None
+
+
+def refresh(scene, measure=False):
+    tree = scene.flow_net.tree
+    if tree is None:
+        return
+    with quiet():
+        for link, start, end in _wires(tree):
+            if not _fits(start, end):
+                tree.links.remove(link)
+    pull(scene, measure)
+    allow_loops(tree)
+    _follow(scene)
+    redraw()
+
+
+def redraw():
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type in {'NODE_EDITOR', 'VIEW_3D'}:
+                area.tag_redraw()
+
+
+def _follow(scene):
+    """Select the node of the active mesh, or the mesh of the active node."""
+    tree, layer = scene.flow_net.tree, bpy.context.view_layer
+    obj, node = layer.objects.active, tree.nodes.active
+    if node and node.name != _state['node'] and getattr(node, 'part', None):
+        part = node.part
+        if part != obj and part.name in layer.objects and part.visible_get():
+            for other in bpy.context.selected_objects:
+                other.select_set(False)
+            part.select_set(True)
+            layer.objects.active = obj = part
+    elif obj and obj.name != _state['object']:
+        mine = part_nodes(tree).get(obj)
+        if mine and mine != node:
+            for other in tree.nodes:
+                other.select = other == mine
+            tree.nodes.active = node = mine
+    _state['node'] = node.name if node else None
+    _state['object'] = obj.name if obj else None
+
+
+@persistent
+def _on_change(scene, depsgraph):
+    if _state['busy'] or _state['timer'] or scene.flow_net.tree is None:
+        return
+    screen = bpy.context.screen
+    if screen and screen.is_animation_playing:
+        return
+    moved = not _state['slow'] and any(
+        (u.is_updated_transform or u.is_updated_geometry) and isinstance(u.id, bpy.types.Object)
+        and u.id.original.type == 'MESH' and u.id.original.flow_part.role != 'NONE'
+        for u in depsgraph.updates)
+    active = bpy.context.view_layer.objects.active
+    shown = {n.part for n in scene.flow_net.tree.nodes if getattr(n, 'part', None)}
+    if moved or shown != set(model.parts_in(scene)) \
+            or (active.name if active else None) != _state['object']:
+        schedule(survey=moved)
+
+
+@persistent
+def _on_load(*_):
+    _state.update(survey=False, timer=False, node=None, object=None, slow=False)
+
+
+def _on_draw():
+    """Runs when a node editor draws, which is also when a node was just selected."""
+    context = bpy.context
+    if context.space_data.tree_type != TREE:
+        return
+    tree = context.scene.flow_net.tree
+    if tree is None:
+        if not _state['timer']:
+            bpy.app.timers.register(_open, first_interval=0.01)
+        return
+    node = tree.nodes.active
+    if (node.name if node else None) != _state['node'] and not _state['timer']:
+        schedule()
+    if not tree.nodes:
+        _hint(context)
+
+
+def _open():
+    if bpy.context.scene.flow_net.tree is None:
+        ensure(bpy.context.scene)
+        redraw()
+    return None
+
+
+def _hint(context):
+    import blf
+    size = 14 * context.preferences.system.ui_scale
+    blf.size(0, size)
+    lines = ("This network is empty.",
+             "Press Shift+A here to add a part, or select a mesh and choose Add > Selected Meshes.",
+             "Add > Examples builds a ready-made network.")
+    for k, line in enumerate(lines):
+        width = blf.dimensions(0, line)[0]
+        blf.color(0, 0.85, 0.85, 0.85, 1.0 if k == 0 else 0.7)
+        blf.position(0, max((context.region.width - width) / 2, 10),
+                     context.region.height / 2 - k * size * 1.8, 0)
+        blf.draw(0, line)
+
+
+# ---- operators
+
+class InTree:
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        space = context.space_data
+        return context.mode == 'OBJECT' and space and space.type == 'NODE_EDITOR' \
+            and space.tree_type == TREE
+
+
+def _spot(context, event):
+    region = context.region
+    return Vector(region.view2d.region_to_view(event.mouse_region_x, event.mouse_region_y)) \
+        / context.preferences.system.ui_scale
+
+
+class FLOW_OT_node_add(InTree, bpy.types.Operator):
+    bl_idname = "flow_sim.node_add"
+    bl_label = "Add Part"
+    role: StringProperty(options={'SKIP_SAVE'})
+    location: FloatVectorProperty(size=2, options={'SKIP_SAVE', 'HIDDEN'})
+
+    @classmethod
+    def description(cls, _context, props):
+        return NODES[props.role].__doc__ if props.role in NODES else ""
+
+    def invoke(self, context, event):
+        self.location = _spot(context, event)
+        self.execute(context)
+        return bpy.ops.node.translate_attach_remove_on_cancel('INVOKE_DEFAULT')
+
+    def execute(self, context):
+        if self.role not in NODES:
+            return {'CANCELLED'}
+        tree = ensure(context.scene)
+        for node in tree.nodes:
+            node.select = False
+        node = tree.nodes.new(NODES[self.role].bl_idname)
+        node.location = self.location
+        node.select = True
+        tree.nodes.active = node
+        return {'FINISHED'}
+
+
+class FLOW_OT_node_selected(InTree, bpy.types.Operator):
+    bl_idname = "flow_sim.node_selected"
+    bl_label = "Selected Meshes"
+    bl_description = "Add every mesh that is selected in the 3D view as this type of part"
+    role: StringProperty()
+
+    def execute(self, context):
+        meshes = [o for o in context.selected_objects if o.type == 'MESH'
+                  and o.flow_part.role == 'NONE' and 'flow_kind' not in o]
+        if not meshes:
+            self.report({'ERROR'}, "Select meshes in the 3D view that are not parts yet")
+            return {'CANCELLED'}
+        ensure(context.scene)
+        with quiet():
+            for obj in meshes:
+                obj.flow_part.role = self.role
+        refresh(context.scene, True)
+        return {'FINISHED'}
+
+
+class FLOW_OT_node_mesh(bpy.types.Operator):
+    bl_idname = "flow_sim.node_mesh"
+    bl_label = "Give Mesh"
+    bl_options = {'REGISTER', 'UNDO'}
+    node: StringProperty()
+    source: EnumProperty(items=(('SELECTED', "Use Selected", ""), ('NEW', "New Shape", "")))
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT' and context.scene.flow_net.tree is not None
+
+    @classmethod
+    def description(cls, _context, props):
+        return "Use the active mesh of the 3D view for this part" if props.source == 'SELECTED' \
+            else "Make a simple mesh. Wire a pipe or cable first, and it runs between its neighbours"
+
+    def execute(self, context):
+        node = context.scene.flow_net.tree.nodes.get(self.node)
+        if node is None or not hasattr(node, 'part'):
+            return {'CANCELLED'}
+        if self.source == 'NEW':
+            obj = _new_mesh(context, node)
+        else:
+            obj = context.view_layer.objects.active
+            if obj is None or not obj.select_get() or not _usable(node, obj):
+                self.report({'ERROR'}, "Select a mesh in the 3D view that is not a part yet")
+                return {'CANCELLED'}
+        near = _neighbours(node)
+        node.part = obj
+        if self.source == 'NEW' and near:
+            # The new shape may cross other parts on its way. Only the wires count.
+            context.view_layer.update()
+            for a, b, _i, _j in model.touching(context.scene):
+                other = b if a == obj else a
+                if obj in (a, b) and other not in near:
+                    obj.flow_part.cuts.add().target = other
+        refresh(context.scene, True)
+        return {'FINISHED'}
+
+
+def _neighbours(node):
+    """Meshes of the nodes that are wired to this one."""
+    near = []
+    for _link, start, end in _wires(node.id_data):
+        for one, two in ((start.node, end.node), (end.node, start.node)):
+            if one == node and two.part and two.part not in near:
+                near.append(two.part)
+    return near
+
+
+def _new_mesh(context, node):
+    """A plain shape: tubes run between wired neighbours, the rest goes beside the others."""
+    label, cursor, near = node.bl_label, context.scene.cursor.location, _neighbours(node)
+    depsgraph = context.evaluated_depsgraph_get()
+    shapes = [geometry.Shape(o, depsgraph) for o in near]
+    if node.role in model.TUBES:
+        if len(shapes) > 1:
+            a, b = shapes[:2]
+            spots = [Vector(s.tree.find_nearest(Vector(t.centre))[0]) for s, t in ((a, b), (b, a))]
+            size = min(float((s.high - s.low).min()) for s in (a, b))
+        else:
+            start = Vector(shapes[0].centre) if shapes else cursor.copy()
+            if shapes:
+                start.x = float(shapes[0].high[0])
+            spots = [start, start + Vector((1, 0, 0))]
+            size = float((shapes[0].high - shapes[0].low).min()) if shapes else 1.0
+        way = spots[1] - spots[0]
+        if way.length < 1e-4:
+            way = Vector((1, 0, 0))
+            spots[1] = spots[0] + way
+        radius = min(0.06 * size, 0.2 * way.length)
+        into = way.normalized() * 0.3 * radius       # far enough in to touch
+        first = spots[0] - into if shapes else spots[0]
+        last = spots[1] + into if len(shapes) > 1 else spots[1]
+        return examples.tube(context, label, 'NONE', [first - cursor, last - cursor], radius)
+    size = 1.0 if node.role == 'TANK' else 0.4
+    others = [o for o in model.parts_in(context.scene)]
+    spot = cursor.copy()
+    if others:
+        spot.x = max((o.matrix_world @ Vector(c)).x for o in others for c in o.bound_box) + 0.8 * size + 0.4
+        if near:
+            spot.y = near[0].matrix_world.translation.y
+    spot.z += size / 2
+    if node.role == 'TANK':
+        return examples.drum(context, label, 'NONE', spot - cursor, size / 2, size)
+    return examples.box(context, label, 'NONE', spot - cursor, (size,) * 3)
+
+
+class FLOW_OT_arrange(InTree, bpy.types.Operator):
+    bl_idname = "flow_sim.arrange"
+    bl_label = "Arrange"
+    bl_description = "Check which meshes touch, then line up all nodes from left to right"
+
+    def execute(self, context):
+        try:
+            refresh(context.scene, True)
+        except ValueError as err:
+            self.report({'WARNING'}, str(err))
+        tree = ensure(context.scene)
+        place(tree, list(tree.nodes), everything=True)
+        show_all(context)
+        return {'FINISHED'}
+
+
+def show_all(context, made=()):
+    """Fit the tree in every Sim editor on screen, and new objects in the Sim tab's 3D view."""
+    names = [obj.name for obj in made]
+
+    def fit():
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                region = next(r for r in area.regions if r.type == 'WINDOW')
+                space = area.spaces.active
+                with bpy.context.temp_override(window=window, area=area, region=region):
+                    if area.type == 'NODE_EDITOR' and space.tree_type == TREE:
+                        bpy.ops.node.view_all()
+                    elif area.type == 'VIEW_3D' and names:
+                        _look_at(space.region_3d, region,
+                                 [bpy.data.objects[n] for n in names if n in bpy.data.objects])
+    if context.window and not bpy.app.background:
+        bpy.app.timers.register(fit, first_interval=0.1)
+
+
+def _look_at(view, region, objs):
+    """Turn a 3D view to these objects, seen from the front and a little above."""
+    if not objs or view.view_perspective == 'CAMERA':
+        return
+    spots = [o.matrix_world @ Vector(c) for o in objs for c in o.bound_box]
+    low, high = (Vector(f(p[k] for p in spots) for k in range(3)) for f in (min, max))
+    view.view_rotation = Euler((1.25, 0.0, 0.35)).to_quaternion()
+    view.view_location = (low + high) / 2
+    flat = [view.view_rotation.inverted() @ (p - view.view_location) for p in spots]
+    wide, tall = (max(abs(p[k]) for p in flat) for k in range(2))
+    shape = region.width / max(region.height, 1)
+    # The sidebar and toolbar lie over the view, so leave room for them.
+    view.view_distance = 3.2 * max(wide / shape * 1.35, tall * 1.1) * max(shape, 1) ** 0.5
+
+
+OPERATORS = (FLOW_OT_node_add, FLOW_OT_node_selected, FLOW_OT_node_mesh, FLOW_OT_arrange)
+_handle = None
+
+
+def start():
+    global _handle
+    bpy.app.handlers.depsgraph_update_post.append(_on_change)
+    bpy.app.handlers.load_post.append(_on_load)
+    if not bpy.app.background:
+        _handle = bpy.types.SpaceNodeEditor.draw_handler_add(_on_draw, (), 'WINDOW', 'POST_PIXEL')
+
+
+def stop():
+    global _handle
+    for handlers, func in ((bpy.app.handlers.depsgraph_update_post, _on_change),
+                           (bpy.app.handlers.load_post, _on_load)):
+        if func in handlers:
+            handlers.remove(func)
+    for func in (_refresh, _open):
+        if bpy.app.timers.is_registered(func):
+            bpy.app.timers.unregister(func)
+    _state['timer'] = False
+    if _handle:
+        bpy.types.SpaceNodeEditor.draw_handler_remove(_handle, 'WINDOW')
+        _handle = None

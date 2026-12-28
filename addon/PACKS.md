@@ -4,7 +4,7 @@ The core moves energy, fluids and chemicals between meshes. There are two ways t
 
 ## 1. Configuration files, no code
 
-Give a tank Sources in the Flow tab, then press Save. The file is plain JSON:
+Give a tank Sources in the Sim page of the sidebar, then press Save. The file is plain JSON:
 
 ```json
 {
@@ -70,9 +70,10 @@ and `start_volume`. `sim` has `conc`, `clock` (seconds since the start), `net` a
 
 ## Fluid styles
 
-A pack can add styles to the Fluid Style menu. Give the pack object a `styles` dict:
+A pack can add styles to the gallery. Give the pack object a `styles` dict:
 
     styles = {'Swamp': {'contents': 'LIQUID', 'movers': 'BUBBLES', 'tint': 1.0,
                         'tint_color': (0.1, 0.2, 0.05), 'waves': 0.6}}
 
 The settings and their defaults are in `DEFAULTS` in `look.py`. What you leave out keeps its default.
+`'picture': 'Slime'` borrows the picture of that ready-made style.

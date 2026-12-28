@@ -206,7 +206,11 @@ def _playback_nodes(name, points, frames, start, size, scale_attribute, stretch,
         turn = align.outputs[0]
     put = n.instances(current, ball, n.join_xyz(radius, radius, length),
                       n.compare('GREATER_THAN', radius, 1e-5), turn)
-    n.link(n.join(put, current), n.node("NodeGroupOutput").inputs[0])
+    # The data rides along on points of no size. Loose vertices would show as black squares.
+    data = n.node("GeometryNodeMeshToPoints")
+    n.link(current, data.inputs["Mesh"])
+    data.inputs["Radius"].default_value = 0.0
+    n.link(n.join(put, data.outputs[0]), n.node("NodeGroupOutput").inputs[0])
     return n.tree
 
 

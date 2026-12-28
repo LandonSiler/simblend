@@ -1,19 +1,30 @@
-# Flow Network 0.4.0
+# Flow Network 0.5.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on calculates electricity, fluids and dissolved
 chemicals moving between the parts in real units, then plays the result on the timeline.
 
-This replaces versions 0.1.0 and 0.2.0. Batteries saved with 0.2.0 need their largest amps and inner
+Scenes from earlier versions open, and their nodes are made for you. Batteries saved with 0.2.0 need their largest amps and inner
 resistance set again, because those now come from the technology.
 
 ## Install
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `flow_sim-0.4.0.zip`. It replaces an older version if you have one.
+3. Pick `flow_sim-0.5.0.zip`. It replaces an older version if you have one.
 
-The controls are in the 3D view sidebar (press N), in the Flow tab.
+New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
+You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
+
+## The Sim tab
+
+- **Top:** the 3D view. Its sidebar is open on **Look**, which sets how the fluid is drawn.
+- **Bottom:** the node editor. Each node is one part and belongs to one mesh, and each wire is a
+  connection. Its sidebar is open on **Sim**, with all settings of the network and the selected part.
+- The same two sidebar pages, Sim and Look, are in the 3D view of every other tab too.
+
+Selecting a node selects its mesh, and the other way around. After calculating, each node shows its
+values at the current frame, also during playback.
 
 ## Try the examples
 
@@ -25,10 +36,16 @@ Use a new, empty scene, because every part in a scene belongs to the same calcul
 
 ## Build your own
 
-1. Select a mesh and choose its Type under Selected Part. Fill in its values.
-2. Connect the parts (see below).
-3. Press Calculate, then Space. Calculate again after any change.
-4. Select a part to read its values at the current frame. Save Numbers as CSV writes all of them.
+1. In the node editor, press Shift+A and add a part, for example a Tank.
+2. Give it a mesh: select one in the 3D view and press Use Selected Mesh, or press New Shape for a
+   simple one. To turn several meshes into parts at once, select them and use Add > Selected Meshes As.
+3. Drag wires between the nodes. Blue wires carry fluid and yellow wires carry electricity.
+   Meshes that touch are wired for you. For a pipe or cable, draw the wires first and then press New
+   Shape, so that it runs between its two neighbours.
+4. Press Calculate, then Space. Calculate again after any change to a part.
+
+You can also work without nodes: select a mesh and choose its Type in the Sim page of the sidebar.
+Save Numbers as CSV writes all values.
 
 | Part | You set | You read |
 | --- | --- | --- |
@@ -110,8 +127,18 @@ Connect By has three choices, for the whole network or for one part:
 - **Chosen Links:** only the links you add, which also work across a gap.
 - **Both.**
 
-To link, select the parts, Shift-click the one to link them to, and press Link Selected to
-Active in Connections.
+In the node editor, drag a wire to connect two parts, also across a gap. Cut a wire with Ctrl and the
+right mouse button, and the parts stay apart even when their meshes touch. Draw it again to undo that.
+
+- For a pump, valve or switch, the wires decide which side is In and which is Out. For other parts the
+  direction of a wire has no meaning, because fluid and current go where the numbers send them.
+- A wire to the Power socket of a pump makes it run on electricity.
+- Arrange checks again which meshes touch and lines up the nodes. Do that after moving meshes.
+- A network that goes around in a loop is fine. Blender may put a small warning mark on one of its
+  wires, which you can ignore.
+
+Without nodes: select the parts, Shift-click the one to link them to, and press Link Selected to Active
+in Connections.
 
 ### Chemicals and reactions
 
@@ -120,11 +147,12 @@ In Chemistry, write reactions such as `HCl + NaOH -> NaCl + H2O`. Formulas give 
 mass, and you get a warning when an equation does not balance. A reaction is Instant or has
 a rate, for amounts in mol/L and time in seconds. The starter rates are only illustrations.
 
-### Fluid styles
+### Fluid looks
 
-The Fluid Style panel changes how the fluid looks, during playback and without calculating again.
-Pick one from the menu, then adjust it. The motion still follows the calculated levels, flow and
-direction.
+The Look page changes how the fluid is drawn. Everything there works at once, also during playback and
+without calculating again. The motion still follows the calculated levels, flow and direction.
+
+Click the picture to choose a style from the gallery, or use the arrows next to it to go through them.
 
 | Style | Look |
 | --- | --- |
@@ -139,12 +167,16 @@ direction.
 | Slime | Slow green with thick waves |
 | Mist | Soft drifting puffs |
 
-- **Inside Parts** and **Moving Pieces** can be mixed freely, for example liquid with arrows.
-- **Own Color** at 0 shows the calculated colors, such as pressure or the chemical mixture. Lava,
-  Slime and part of Mist use their own color, so set it to 0 to see the calculated ones.
-- The plus button saves the current look under a name, and it is then in the menu for all your files.
-  Saved styles are lost when you remove the add-on, but not when you update it.
-- Styles are for fluids. Electricity keeps its own look.
+- **Inside tanks and pipes** and **Moving along** can be mixed freely, for example liquid with arrows.
+  The sliders below them set speed, amount and size. Finer settings are in the folded sections.
+- **Surprise Me** makes up a new look. The plus button saves the current look under a name, and it then
+  appears in the gallery for all your files. The round arrow puts a changed style back. Saved styles are
+  lost when you remove the add-on, but not when you update it.
+- **Color** chooses what the calculated colors show: pressure, flow, watts lost, the mixture, or one
+  chemical. Own Color replaces them with your color, as Lava and Slime do. Choosing what the fluid shows
+  turns Own Color off again.
+- **Show** turns the numbers, the contents, the moving pieces and the see-through walls on or off.
+- Styles are for fluids. Electricity has one look, and you choose what its color shows.
 
 ### Sources and extensions
 

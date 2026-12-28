@@ -7,6 +7,7 @@ inside each part, closed bodies of the tanks and tubes for the pipes. Geometry n
 turn that into the chosen look, so a look can change without calculating again, and
 playback needs neither handlers nor the add-on.
 """
+import colorsys
 import math
 
 import bmesh
@@ -614,3 +615,37 @@ def assign(look, settings):
             setattr(look, key, settings.get(key, usual))
         except (TypeError, ValueError):
             setattr(look, key, usual)       # a damaged or newer style file
+
+
+def differs(look, settings):
+    """Whether the user changed something since picking a style."""
+    now = values(look)
+    for key, usual in DEFAULTS.items():
+        want = settings.get(key, usual)
+        if isinstance(usual, str):
+            if now[key] != want:
+                return True
+        elif not np.allclose(now[key], want, atol=1e-3):
+            return True
+    return False
+
+
+def surprise(rng):
+    """A made-up look: a ready-made one with its numbers shaken, sometimes in a new color."""
+    name = rng.choice(list(STYLES))
+    out = {**DEFAULTS, **STYLES[name]}
+    out['movers'] = rng.choice([out['movers'], *MOVERS])
+    if out['contents'] == 'NONE' and out['movers'] == 'NONE':
+        out['movers'] = 'STREAKS'
+    for key, usual in DEFAULTS.items():
+        if isinstance(usual, float) and key not in {'tint', 'piece_opacity', 'opacity'}:
+            out[key] *= rng.uniform(0.5, 1.8)
+    for key in ('waves', 'bubbles', 'foam', 'pulse'):
+        out[key] += max(0.0, rng.uniform(-0.6, 0.6))
+    for key, most in {'amount': float(MOST), 'size': 5.0, 'waves': 2.0, 'drift': 2.0, 'pulse': 3.0, 'swell': 0.4,
+                      'gloss': 1.0, 'bubbles': 1.0, 'foam': 1.0, 'softness': 1.0}.items():
+        out[key] = min(out[key], most)
+    if rng.random() < 0.6:
+        out['tint'] = rng.uniform(0.6, 1.0)
+        out['tint_color'] = colorsys.hsv_to_rgb(rng.random(), rng.uniform(0.6, 0.95), 0.9)
+    return f"Surprise ({name})", out

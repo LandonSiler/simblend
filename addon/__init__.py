@@ -2,13 +2,16 @@
 """Flow Network: electricity, fluids and chemicals moving between meshes."""
 import csv
 import math
+import random
 import time
 
 import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty,
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
+from mathutils import Vector
 
-from . import batteries, build, chemistry, display, examples, geometry, look, model, packs, styles
+from . import batteries, build, chemistry, display, examples, geometry, look, model, nodes, packs, styles, \
+    workspace
 
 ROLES = (
     ('NONE', "Not a Part", "This mesh takes no part in the network"),
@@ -51,8 +54,19 @@ MEASURED = {'TANK', 'BATTERY', 'PIPE', 'CABLE'}
 RESULTS = ("electric_field", "electric_carriers", "fluid_field", "fluid_carriers")
 
 
+def _changed(self, _context):
+    """Something that the node editor shows was changed elsewhere."""
+    nodes.schedule(survey=True)
+
+
+ENDS = (('AUTO', "By Place", "Decided by where the meshes meet"),
+        ('IN', "In", "The side that takes in"), ('OUT', "Out", "The side that gives out"))
+
+
 class FlowLink(bpy.types.PropertyGroup):
-    target: PointerProperty(name="Part", type=bpy.types.Object)
+    target: PointerProperty(name="Part", type=bpy.types.Object, update=_changed)
+    end: EnumProperty(name="This End", items=ENDS, default='AUTO')
+    target_end: EnumProperty(name="Other End", items=ENDS, default='AUTO')
 
 
 class FlowContent(bpy.types.PropertyGroup):
@@ -80,22 +94,17 @@ class FlowReaction(bpy.types.PropertyGroup):
                           description="React as soon as the chemicals meet")
 
 
-class FlowChemical(bpy.types.PropertyGroup):
-    name: StringProperty(name="Chemical")
-    color: FloatVectorProperty(name="Color", subtype='COLOR', size=3, min=0, max=1,
-                               default=(0.8, 0.3, 0.6))
-
-
 CONNECT = (('TOUCH', "Touching", "Meshes that touch or overlap connect"),
            ('LINKS', "Chosen Links", "Only the connections you add yourself"),
            ('BOTH', "Both", "Touching meshes and the links you add"))
 
 
 class FlowPart(bpy.types.PropertyGroup):
-    role: EnumProperty(name="Type", items=ROLES, default='NONE')
-    connect: EnumProperty(name="Connect By", default='SCENE', items=(
+    role: EnumProperty(name="Type", items=ROLES, default='NONE', update=_changed)
+    connect: EnumProperty(name="Connect By", default='SCENE', update=_changed, items=(
         ('SCENE', "Network Setting", "Use the setting of the whole network"),) + CONNECT)
     links: CollectionProperty(type=FlowLink)
+    cuts: CollectionProperty(type=FlowLink, description="Touching parts that must not connect")
     contents: CollectionProperty(type=FlowContent)
     running: BoolProperty(name="Running", default=True)
     volts: FloatProperty(name="Volts", default=120.0, min=0.1, soft_max=1000.0)
@@ -155,9 +164,9 @@ class FlowPart(bpy.types.PropertyGroup):
         ('IRON', "Cast Iron", ""), ('CONCRETE', "Concrete", "")))
     fittings: FloatProperty(name="Bends and Fittings (K)", default=1.0, min=0.0,
                             description="Extra loss. An elbow adds about 0.5 to 1")
-    axis: EnumProperty(name="Pushes Toward", default='+X',
+    axis: EnumProperty(name="Pushes Toward", default='+X', update=_changed,
                        items=[(k, k, "Local direction of the flow") for k in model.AXES])
-    powered: BoolProperty(name="Needs Electricity", default=False,
+    powered: BoolProperty(name="Needs Electricity", default=False, update=_changed,
                           description="Runs only when a cable or battery feeds it")
     behavior: StringProperty(name="Extension", description="What a pack adds to this tank")
     sources: CollectionProperty(type=FlowSource)
@@ -182,39 +191,76 @@ def _look(self, _context):
     show_look(self.id_data.flow_net)
 
 
+def _paint(self, _context):
+    net = self.id_data.flow_net
+    for field in (net.electric_field, net.fluid_field):
+        if field and 'flow_table' in field:
+            display.paint(field, net)
+
+
+def _paint_fluid(self, context):
+    if self.fluid_carriers and self.look.tint > 0.9:
+        self.look.tint = 0.0        # the style's own color would hide the choice
+    _paint(self, context)
+
+
+class FlowChemical(bpy.types.PropertyGroup):
+    name: StringProperty(name="Chemical")
+    color: FloatVectorProperty(name="Color", subtype='COLOR', size=3, min=0, max=1,
+                               default=(0.8, 0.3, 0.6), update=_paint)
+
+
 def _shells(self, context):
     if any(getattr(self, name) for name in RESULTS):
         for obj in model.parts_in(context.scene):
             build.show_shell(obj, self.see_through)
 
 
-def _amount(name, key, high, text="", low=0.0, **more):
+def _amount(name, key, high, text="", low=0.0, usual=None):
     return FloatProperty(name=name, description=text, default=look.DEFAULTS[key], min=low,
-                         max=high, update=_look, **more)
+                         max=high, soft_max=usual or high, precision=2, update=_look)
+
+
+def _gallery(_self, _context):
+    return styles.gallery()
+
+
+def _shown_style(self):
+    names = [item[0] for item in styles.gallery()]
+    return names.index(self.style if self.style in names else styles.picture(self.style))
+
+
+def _pick_style(self, index):
+    use_style(self.id_data.flow_net, styles.gallery()[index][0])
 
 
 class FlowLook(bpy.types.PropertyGroup):
     """How the fluid is drawn. Every setting works at once, without calculating again."""
     style: StringProperty(name="Style", default="Particles")
+    gallery: EnumProperty(name="Style", description="Click to pick a look from the pictures",
+                          items=_gallery, get=_shown_style, set=_pick_style)
     contents: EnumProperty(name="Inside Parts", default='DOTS', update=_look, items=(
-        ('NONE', "Nothing", ""), ('DOTS', "Dots", "Loose drops that drift"),
-        ('LIQUID', "Liquid", "A body of fluid with a moving surface"),
-        ('BLOCKS', "Blocks", "Stacked cubes")))
+        ('NONE', "Nothing", "", 'X', 0),
+        ('DOTS', "Dots", "Loose drops that drift", 'OUTLINER_OB_POINTCLOUD', 1),
+        ('LIQUID', "Liquid", "A body of fluid with a moving surface", 'MATFLUID', 2),
+        ('BLOCKS', "Blocks", "Stacked cubes", 'MESH_CUBE', 3)))
     movers: EnumProperty(name="Moving Pieces", default='STREAKS', update=_look, items=(
-        ('NONE', "Nothing", ""), ('STREAKS', "Streaks", "Longer where the flow is faster"),
-        ('ARROWS', "Arrows", "Point the way the fluid goes"), ('BLOCKS', "Blocks", ""),
-        ('BUBBLES', "Bubbles", "")))
-    speed: _amount("Animation Speed", 'speed', 10.0, "For looks only. Does not change any number")
+        ('NONE', "Nothing", "", 'X', 0),
+        ('STREAKS', "Streaks", "Longer where the flow is faster", 'OUTLINER_OB_CURVES', 1),
+        ('ARROWS', "Arrows", "Point the way the fluid goes", 'FORWARD', 2),
+        ('BLOCKS', "Blocks", "Tumbling cubes", 'MESH_CUBE', 3),
+        ('BUBBLES', "Bubbles", "Round drops", 'MESH_UVSPHERE', 4)))
+    speed: _amount("Animation Speed", 'speed', 10.0, "For looks only. Does not change any number", usual=3.0)
     amount: _amount("Pieces", 'amount', float(look.MOST), "How many moving pieces to show")
-    size: _amount("Piece Size", 'size', 10.0, low=0.05)
-    length: _amount("Streak Length", 'length', 40.0)
-    dot_size: _amount("Dot Size", 'dot_size', 10.0, low=0.05)
+    size: _amount("Piece Size", 'size', 10.0, low=0.05, usual=5.0)
+    length: _amount("Streak Length", 'length', 40.0, usual=20.0)
+    dot_size: _amount("Dot Size", 'dot_size', 10.0, low=0.05, usual=5.0)
     drift: _amount("Drift", 'drift', 2.0, "How far the dots wander")
     waves: _amount("Waves", 'waves', 2.0, "Higher in tanks with more flow through them")
     bubbles: _amount("Rising Bubbles", 'bubbles', 1.0)
     foam: _amount("Bright Surface", 'foam', 1.0)
     pulse: _amount("Pulses", 'pulse', 3.0, "Bright bands that travel along the pipes")
-    pulse_spacing: _amount("Pulse Spacing", 'pulse_spacing', 50.0, "In pipe widths", low=0.5)
+    pulse_spacing: _amount("Pulse Spacing", 'pulse_spacing', 50.0, "In pipe widths", low=0.5, usual=15.0)
     swell: _amount("Pulse Swell", 'swell', 0.5, "How much the fluid bulges at each pulse. "
                                                 "Large values can reach through the pipe wall")
     tint: _amount("Own Color", 'tint', 1.0, "0 shows the calculated colors, 1 only your color")
@@ -222,15 +268,16 @@ class FlowLook(bpy.types.PropertyGroup):
                                     default=look.DEFAULTS['tint_color'], update=_look)
     opacity: _amount("Opacity", 'opacity', 1.0)
     gloss: _amount("Gloss", 'gloss', 1.0)
-    glow: _amount("Glow", 'glow', 10.0)
+    glow: _amount("Glow", 'glow', 10.0, usual=2.0)
     piece_opacity: _amount("Piece Opacity", 'piece_opacity', 1.0)
-    piece_glow: _amount("Piece Glow", 'piece_glow', 10.0)
+    piece_glow: _amount("Piece Glow", 'piece_glow', 10.0, usual=3.0)
     softness: _amount("Soft Edges", 'softness', 1.0)
 
 
 class FlowNet(bpy.types.PropertyGroup):
     look: PointerProperty(type=FlowLook)
-    connect: EnumProperty(name="Connect By", items=CONNECT, default='BOTH')
+    tree: PointerProperty(type=bpy.types.NodeTree)
+    connect: EnumProperty(name="Connect By", items=CONNECT, default='BOTH', update=_changed)
     touch_distance: FloatProperty(name="Touch Distance", default=0.01, min=0.0001, precision=4,
                                   subtype='DISTANCE',
                                   description="Meshes closer than this count as touching")
@@ -247,7 +294,7 @@ class FlowNet(bpy.types.PropertyGroup):
     chem_steps: IntProperty(name="Chemistry Steps", default=10, min=1, max=1000,
                             description="Most chemistry steps inside each step. "
                                         "Fast flow over long times needs more")
-    color_chemical: StringProperty(name="Chemical", default="NaCl")
+    color_chemical: StringProperty(name="Chemical", default="NaCl", update=_paint)
     liquid: EnumProperty(name="Fluid", default='WATER', items=(
         ('WATER', "Water", "At 20 C"), ('SEAWATER', "Sea Water", ""),
         ('GLYCOL', "Glycol Mix", "Half glycol, half water"), ('OIL', "Light Oil", ""),
@@ -256,9 +303,9 @@ class FlowNet(bpy.types.PropertyGroup):
     viscosity: FloatProperty(name="Viscosity (Pa s)", default=0.001, min=1e-6, precision=5)
     reactions: CollectionProperty(type=FlowReaction)
     chemicals: CollectionProperty(type=FlowChemical)
-    electric_color: EnumProperty(name="Electricity", default='POTENTIAL', items=(
+    electric_color: EnumProperty(name="Electricity", default='POTENTIAL', update=_paint, items=(
         ('POTENTIAL', "Volts", ""), ('FLOW', "Amps", ""), ('LOSS', "Watts Lost", "")))
-    fluid_color: EnumProperty(name="Fluid", default='POTENTIAL', items=(
+    fluid_color: EnumProperty(name="Fluid", default='POTENTIAL', update=_paint_fluid, items=(
         ('POTENTIAL', "Pressure", ""), ('FLOW', "Flow", ""), ('LOSS', "Watts Lost", ""),
         ('MIXTURE', "Mixture", "Blend the colors of the chemicals"),
         ('CHEMICAL', "One Chemical", "Show how much there is of one chemical")))
@@ -368,6 +415,7 @@ def run(context):
 def finish(op, context):
     try:
         run(context)
+        nodes.refresh(context.scene, True)
     except ValueError as err:
         op.report({'ERROR'}, str(err))
         return {'CANCELLED'}
@@ -390,6 +438,17 @@ class ObjectMode:
     @classmethod
     def poll(cls, context):
         return context.mode == 'OBJECT'
+
+
+def part_object(context):
+    """The object that a panel or menu was drawn for, or the active one."""
+    found = getattr(context, "flow_object", None)
+    space = context.space_data
+    if found is None and space and space.type == 'NODE_EDITOR' and space.tree_type == nodes.TREE:
+        tree = context.scene.flow_net.tree
+        node = tree.nodes.active if tree else None
+        found = getattr(node, "part", None)
+    return found or context.object
 
 
 class FLOW_OT_run(ObjectMode, bpy.types.Operator):
@@ -448,6 +507,9 @@ class FLOW_OT_link(ObjectMode, bpy.types.Operator):
         for obj in others:
             if obj not in have:
                 active.flow_part.links.add().target = obj
+        for obj in others:
+            nodes.uncut(active, obj)
+        nodes.schedule()
         return {'FINISHED'}
 
 
@@ -465,13 +527,14 @@ class FLOW_OT_list(ObjectMode, bpy.types.Operator):
 
     def execute(self, context):
         owner, name = LISTS[self.kind]
-        if owner == "part" and context.object is None:
+        if owner == "part" and part_object(context) is None:
             return {'CANCELLED'}
-        rows = getattr(context.scene.flow_net if owner == "net" else context.object.flow_part, name)
+        rows = getattr(context.scene.flow_net if owner == "net" else part_object(context).flow_part, name)
         if self.index < 0:
             rows.add()
         elif self.index < len(rows):
             rows.remove(self.index)
+        nodes.schedule()
         return {'FINISHED'}
 
 
@@ -508,10 +571,10 @@ class FLOW_OT_set_behavior(ObjectMode, bpy.types.Operator):
         return found[2] if found else "Only holds fluid"
 
     def execute(self, context):
-        if context.object is None or context.object.flow_part.role != 'TANK':
+        if part_object(context) is None or part_object(context).flow_part.role != 'TANK':
             self.report({'ERROR'}, "Select a tank first")
             return {'CANCELLED'}
-        assign_behavior(context.object, self.behavior)
+        assign_behavior(part_object(context), self.behavior)
         return {'FINISHED'}
 
 
@@ -528,11 +591,11 @@ class ConfigFile(ObjectMode):
 
     @classmethod
     def poll(cls, context):
-        return super().poll(context) and context.object is not None \
-            and context.object.flow_part.role == 'TANK'
+        return super().poll(context) and part_object(context) is not None \
+            and part_object(context).flow_part.role == 'TANK'
 
     def invoke(self, context, _event):
-        self.filepath = self.filepath or f"{context.object.name}.json"
+        self.filepath = self.filepath or f"{part_object(context).name}.json"
         context.window_manager.fileselect_add(self)
         return {'RUNNING_MODAL'}
 
@@ -552,7 +615,7 @@ class FLOW_OT_load_config(ConfigFile, bpy.types.Operator):
             return {'CANCELLED'}
         net = context.scene.flow_net
         have = {r.equation for r in net.reactions}
-        for rows, target in ((sources, context.object.flow_part.sources),
+        for rows, target in ((sources, part_object(context).flow_part.sources),
                              ([r for r in reactions if r['equation'] not in have],
                               net.reactions)):
             for row in rows:
@@ -571,7 +634,7 @@ class FLOW_OT_save_config(ConfigFile, bpy.types.Operator):
     def execute(self, context):
         path = bpy.path.ensure_ext(bpy.path.abspath(self.filepath), ".json")
         try:
-            packs.save_configuration(path, context.object.name, context.object.flow_part.sources,
+            packs.save_configuration(path, part_object(context).name, part_object(context).flow_part.sources,
                                      context.scene.flow_net.reactions)
         except OSError as err:
             self.report({'ERROR'}, f"Could not save: {err}")
@@ -600,7 +663,10 @@ class FLOW_OT_example(ObjectMode, bpy.types.Operator):
         context.view_layer.objects.active = made[0]
         made[0].select_set(True)
         context.view_layer.update()
-        return finish(self, context)
+        nodes.ensure(context.scene)
+        done = finish(self, context)
+        nodes.show_all(context, made)
+        return done
 
 
 def use_style(net, name):
@@ -642,7 +708,8 @@ class FLOW_OT_save_style(bpy.types.Operator):
     def execute(self, context):
         name = self.name.strip()
         try:
-            styles.save(name, look.values(context.scene.flow_net.look))
+            now = context.scene.flow_net.look
+            styles.save(name, {**look.values(now), 'picture': styles.picture(now.style)})
         except (ValueError, OSError) as err:
             self.report({'ERROR'}, f"Could not save: {err}")
             return {'CANCELLED'}
@@ -664,25 +731,55 @@ class FLOW_OT_remove_style(bpy.types.Operator):
         return context.window_manager.invoke_confirm(self, event)
 
     def execute(self, context):
+        now = context.scene.flow_net.look
+        like = styles.picture(now.style)
         try:
-            styles.remove(context.scene.flow_net.look.style)
+            styles.remove(now.style)
         except OSError as err:
             self.report({'ERROR'}, f"Could not save: {err}")
             return {'CANCELLED'}
+        now.style = like
         return {'FINISHED'}
 
 
-class FLOW_MT_style(bpy.types.Menu):
-    bl_idname = "FLOW_MT_style"
-    bl_label = "Style"
+class FLOW_OT_next_style(bpy.types.Operator):
+    bl_idname = "flow_sim.next_style"
+    bl_label = "Next Style"
+    bl_description = "Go through the styles one by one"
+    bl_options = {'REGISTER', 'UNDO'}
+    step: IntProperty(default=1, options={'HIDDEN'})
 
-    def draw(self, _context):
-        col = self.layout.column()
-        for group in (look.STYLES, styles.from_packs(), styles.saved()):
-            for name in group:
-                col.operator("flow_sim.style", text=name).name = name
-            if group:
-                col.separator()
+    def execute(self, context):
+        now, names = context.scene.flow_net.look, list(styles.every())
+        at = names.index(now.style) if now.style in names else 0
+        use_style(context.scene.flow_net, names[(at + self.step) % len(names)])
+        return {'FINISHED'}
+
+
+class FLOW_OT_surprise(bpy.types.Operator):
+    bl_idname = "flow_sim.surprise"
+    bl_label = "Surprise Me"
+    bl_description = "Make up a new look. Click again for another, and save the ones you like"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        now = context.scene.flow_net.look
+        name, settings = look.surprise(random.Random())
+        look.assign(now, settings)
+        now.style = name
+        return {'FINISHED'}
+
+
+class FLOW_OT_reset_style(bpy.types.Operator):
+    bl_idname = "flow_sim.reset_style"
+    bl_label = "Undo Changes to Style"
+    bl_description = "Put every setting of this style back"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        net = context.scene.flow_net
+        use_style(net, net.look.style)
+        return {'FINISHED'}
 
 
 class FLOW_OT_measure(ObjectMode, bpy.types.Operator):
@@ -693,7 +790,7 @@ class FLOW_OT_measure(ObjectMode, bpy.types.Operator):
     def execute(self, context):
         unit = context.scene.unit_settings.scale_length or 1.0
         depsgraph = context.evaluated_depsgraph_get()
-        found = [o for o in {context.object, *context.selected_objects}
+        found = [o for o in {part_object(context), *context.selected_objects}
                  if o and o.type == 'MESH' and o.flow_part.role in MEASURED]
         if not found:
             self.report({'ERROR'}, "Select a tank, battery, pipe or cable")
@@ -758,31 +855,38 @@ def readout(context, obj):
 class FlowPanel:
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "Flow"
+    bl_category = "Sim"
 
 
 class FLOW_PT_network(FlowPanel, bpy.types.Panel):
-    bl_label = "Flow Network"
+    bl_label = "Network"
 
     def draw(self, context):
         layout, net = self.layout, context.scene.flow_net
+        if context.space_data.type == 'VIEW_3D' and context.workspace.name != workspace.NAME:
+            layout.operator("flow_sim.workspace", icon='NODETREE')
         layout.use_property_split = True
         layout.prop(net, "connect")
         col = layout.column(align=True)
         col.prop(net, "frame_start")
         col.prop(net, "frames")
-        col.prop(net, "time_scale")
-        col.prop(net, "substeps")
-        layout.prop(net, "chem_steps")
+        col.prop(net, "time_scale", text="Time Scale")
         layout.prop(net, "liquid")
         if net.liquid == 'CUSTOM':
-            layout.prop(net, "density")
-            layout.prop(net, "viscosity")
+            layout.prop(net, "density", text="kg/m3")
+            layout.prop(net, "viscosity", text="Pa s")
+        head, body = layout.panel("flow_accuracy", default_closed=True)
+        head.label(text="Accuracy")
+        if body:
+            body.prop(net, "substeps", text="Steps")
+            body.prop(net, "chem_steps", text="Chemistry")
         row = layout.row()
         row.scale_y = 1.4
         row.operator("flow_sim.run", icon='PLAY')
         if net.summary:
-            layout.label(text=net.summary)
+            col = layout.column(align=True)
+            for line in net.summary.replace(" connections, ", " connections\n").split("\n"):
+                col.label(text=line)
             for line in filter(None, net.warnings.split("\n")):
                 layout.label(text=line, icon='ERROR')
             row = layout.row(align=True)
@@ -794,7 +898,7 @@ class FLOW_PT_part(FlowPanel, bpy.types.Panel):
     bl_label = "Selected Part"
 
     def draw(self, context):
-        layout, obj = self.layout, context.object
+        layout, obj = self.layout, part_object(context)
         layout.use_property_split = True
         if obj is None or obj.type != 'MESH':
             layout.label(text="Select a mesh to make it a part", icon='INFO')
@@ -872,7 +976,7 @@ class FLOW_PT_links(FlowPanel, bpy.types.Panel):
     bl_options = {'DEFAULT_CLOSED'}
 
     def draw(self, context):
-        layout, net, obj = self.layout, context.scene.flow_net, context.object
+        layout, net, obj = self.layout, context.scene.flow_net, part_object(context)
         layout.use_property_split = True
         if obj and obj.type == 'MESH' and obj.flow_part.role != 'NONE':
             layout.prop(obj.flow_part, "connect", text="This Part")
@@ -912,81 +1016,138 @@ class FLOW_PT_chemistry(FlowPanel, bpy.types.Panel):
         op = layout.operator("flow_sim.edit_list", text="Add Reaction", icon='ADD')
         op.kind, op.index = 'REACTION', -1
         layout.operator("flow_sim.starters")
-        if len(net.chemicals) > 40:
-            layout.label(text="Colors come from the extension")
-        elif net.chemicals:
-            layout.label(text="Colors")
-            for item in net.chemicals:
-                layout.prop(item, "color", text=item.name)
 
 
-class FLOW_PT_look(FlowPanel, bpy.types.Panel):
+class LookPanel(FlowPanel):
+    bl_category = "Look"
+
+
+def _choices(layout, owner, key, columns=2):
+    """All options of a setting as buttons, with the current one pressed."""
+    grid = layout.grid_flow(row_major=True, columns=columns, even_columns=True, align=True)
+    for item in owner.bl_rna.properties[key].enum_items:
+        grid.prop_enum(owner, key, item.identifier)
+
+
+def _sliders(layout, owner, *keys):
+    col = layout.column(align=True)
+    for key in keys:
+        col.prop(owner, key, slider=True)
+
+
+class FLOW_PT_look(LookPanel, bpy.types.Panel):
     bl_label = "Fluid Style"
 
     def draw(self, context):
-        layout, now = self.layout, context.scene.flow_net.look
+        layout, net = self.layout, context.scene.flow_net
+        now = net.look
+        if not net.fluid_carriers:
+            box = layout.box()
+            box.label(text="Calculate once to see the fluid", icon='INFO')
+            box.operator("flow_sim.run", icon='PLAY')
         row = layout.row(align=True)
-        row.menu("FLOW_MT_style", text=now.style)
+        for step, icon in ((-1, 'TRIA_LEFT'), (0, None), (1, 'TRIA_RIGHT')):
+            if step:
+                side = row.column(align=True)
+                side.scale_y = 5.5
+                side.operator("flow_sim.next_style", text="", icon=icon).step = step
+            else:
+                row.template_icon_view(now, "gallery", show_labels=True, scale=5.5,
+                                       scale_popup=6.0)
+        known = styles.every().get(now.style)
+        changed = known is None or look.differs(now, known)
+        row = layout.row(align=True)
+        row.label(text=now.style + (" (changed)" if known and changed else ""))
+        if known and changed:
+            row.operator("flow_sim.reset_style", text="", icon='LOOP_BACK')
         row.operator("flow_sim.save_style", text="", icon='ADD')
         row.operator("flow_sim.remove_style", text="", icon='TRASH')
-        layout.use_property_split = True
-        for keys in _look_settings(now):
-            col = layout.column(align=True)
-            for key in keys:
-                col.prop(now, key)
+        layout.operator("flow_sim.surprise", icon='SHADERFX')
+
+        col = layout.column(align=True)
+        col.label(text="Inside tanks and pipes")
+        _choices(col, now, "contents")
+        col = layout.column(align=True)
+        col.label(text="Moving along")
+        _choices(col, now, "movers")
+        _sliders(layout, now, "speed", *(("amount", "size") if now.movers != 'NONE' else ()))
+
+        liquid, dots = now.contents == 'LIQUID', now.contents == 'DOTS'
+        for key, title, use, names in (
+                ("surface", "Surface", liquid, ("waves", "foam", "bubbles")),
+                ("pulses", "Pulses in Pipes", liquid, ("pulse", "pulse_spacing", "swell")),
+                ("drops", "Dots", dots, ("dot_size", "drift")),
+                ("pieces", "Moving Pieces", now.movers != 'NONE' or not liquid or now.bubbles > 0,
+                 (("length",) if now.movers == 'STREAKS' else ())
+                 + ("piece_opacity", "piece_glow", "softness")),
+                ("material", "Material", True,
+                 ("opacity", "glow", "gloss") if liquid else ("gloss",))):
+            if use:
+                head, body = layout.panel(f"flow_look_{key}", default_closed=True)
+                head.label(text=title)
+                if body:
+                    _sliders(body, now, *names)
 
 
-def _look_settings(now):
-    """The settings that do something in the current look, in groups."""
-    liquid, dots = now.contents == 'LIQUID', now.contents == 'DOTS'
-    yield ("contents", "movers", "speed")
-    if now.movers != 'NONE':
-        yield ("amount", "size") + (("length",) if now.movers == 'STREAKS' else ())
-    if dots:
-        yield ("dot_size", "drift")
-    if liquid:
-        yield ("waves", "foam", "bubbles")
-        yield ("pulse", "pulse_spacing", "swell")
-    yield ("tint", "tint_color") if now.tint else ("tint",)
-    if liquid:
-        yield ("opacity", "glow")
-    if now.movers != 'NONE' or now.contents in {'DOTS', 'BLOCKS'} or (liquid and now.bubbles):
-        yield ("piece_opacity", "piece_glow", "softness")
-    yield ("gloss",)
-
-
-class FLOW_PT_display(FlowPanel, bpy.types.Panel):
-    bl_label = "Display"
-    bl_options = {'DEFAULT_CLOSED'}
+class FLOW_PT_color(LookPanel, bpy.types.Panel):
+    bl_label = "Color"
 
     def draw(self, context):
         layout, net = self.layout, context.scene.flow_net
-        layout.use_property_split = True
-        for key in ("show_labels", "show_particles", "show_field", "see_through"):
-            layout.prop(net, key)
-        layout.label(text="Used the next time you calculate:")
-        layout.prop(net, "electric_color")
-        layout.prop(net, "fluid_color")
+        col = layout.column(align=True)
+        col.label(text="Fluid shows")
+        _choices(col, net, "fluid_color")
         if net.fluid_color == 'CHEMICAL':
-            layout.prop_search(net, "color_chemical", net, "chemicals")
-        layout.prop(net, "particles")
-        layout.prop(net, "particle_speed")
+            layout.prop_search(net, "color_chemical", net, "chemicals", text="")
+        if net.fluid_color in {'MIXTURE', 'CHEMICAL'}:
+            if not net.chemicals:
+                layout.label(text="Chemicals show up here after calculating", icon='INFO')
+            elif len(net.chemicals) <= 40:
+                grid = layout.column(align=True)
+                for item in net.chemicals:
+                    if net.fluid_color == 'MIXTURE' or item.name == net.color_chemical:
+                        row = grid.split(factor=0.6)
+                        row.label(text=item.name)
+                        row.prop(item, "color", text="")
+        row = layout.row(align=True)
+        row.prop(net.look, "tint", slider=True)
+        if net.look.tint:
+            row.prop(net.look, "tint_color", text="")
+        col = layout.column(align=True)
+        col.label(text="Electricity shows")
+        _choices(col, net, "electric_color", 3)
+
+
+class FLOW_PT_display(LookPanel, bpy.types.Panel):
+    bl_label = "Show"
+
+    def draw(self, context):
+        layout, net = self.layout, context.scene.flow_net
+        grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
+        for key, text, icon in (("show_labels", "Numbers", 'LINENUMBERS_ON'),
+                                ("see_through", "See-Through", 'XRAY'),
+                                ("show_field", "Contents", 'SNAP_VOLUME'),
+                                ("show_particles", "Moving Pieces", 'PARTICLES')):
+            grid.prop(net, key, text=text, icon=icon, toggle=True)
+        head, body = layout.panel("flow_look_next", default_closed=True)
+        head.label(text="For the Next Calculation")
+        if body:
+            body.prop(net, "particles")
+            body.prop(net, "particle_speed")
 
 
 class FLOW_PT_examples(FlowPanel, bpy.types.Panel):
     bl_label = "Examples"
 
     def draw(self, _context):
-        col = self.layout.column(align=True)
-        for kind in examples.BUILD:
-            col.operator("flow_sim.example", text=kind.title()).kind = kind
-        for kind, (label, _build) in packs.examples().items():
-            col.operator("flow_sim.example", text=label).kind = kind
+        draw_examples(self.layout.column(align=True))
 
 
 def draw_labels():
     """Write each part's values next to it in the 3D view."""
     import blf
+    import gpu
+    from gpu_extras.batch import batch_for_shader
     from bpy_extras.view3d_utils import location_3d_to_region_2d
     context = bpy.context
     net = context.scene.flow_net
@@ -998,22 +1159,155 @@ def draw_labels():
     blf.size(0, size)
     blf.enable(0, blf.SHADOW)
     blf.shadow(0, 5, 0, 0, 0, 0.9)
+    shader = gpu.shader.from_builtin('UNIFORM_COLOR')
+    gpu.state.blend_set('ALPHA')
+    taken, found = [], []
     for obj in model.parts_in(context.scene):
         if not obj.visible_get():
             continue
-        corners = [obj.matrix_world @ v for v in map(lambda c: type(obj.location)(c),
-                                                     obj.bound_box)]
-        middle = sum(corners, type(obj.location)()) / 8
+        corners = [obj.matrix_world @ Vector(v) for v in obj.bound_box]
+        middle = sum(corners, Vector()) / 8
         middle.z = max(c.z for c in corners)
         spot = location_3d_to_region_2d(context.region, context.region_data, middle)
+        if spot is not None:
+            depth = (context.region_data.view_matrix @ middle).z
+            found.append((not obj.select_get(), obj.flow_part.role in model.TUBES, -depth, obj.name,
+                          obj, spot))
+    # Selected parts come first, then the nearest. Text that would cover other text is
+    # shortened to the name, or left out.
+    for *_order, name, obj, spot in sorted(found, key=lambda f: f[:4]):
         lines = readout(context, obj)
-        if spot is None or not lines:
-            continue
-        for k, line in enumerate(reversed([obj.name] + lines[:4])):
-            blf.color(0, *((1, 1, 1, 1) if k == min(len(lines), 4) else (0.8, 0.9, 1, 1)))
-            blf.position(0, spot.x + 6, spot.y + 6 + k * size * 1.25, 0)
-            blf.draw(0, line)
+        for text in ([name] + lines[:4], [name] + lines[:1], [name]) if lines else ():
+            wide = max(blf.dimensions(0, line)[0] for line in text)
+            x, y, tall = spot.x + 6, spot.y + 6, len(text) * size * 1.25
+            if any(x < a + w and a < x + wide and y < b + h and b < y + tall
+                   for a, b, w, h in taken):
+                continue
+            taken.append((x, y, wide, tall))
+            shader.uniform_float("color", (0.05, 0.06, 0.08, 0.55))
+            corners = [(x - 4 + a * (wide + 8), y - 5 + b * (tall + 4))
+                       for a, b in ((0, 0), (1, 0), (0, 1), (1, 1))]
+            batch_for_shader(shader, 'TRI_STRIP', {"pos": corners}).draw(shader)
+            for k, line in enumerate(reversed(text)):
+                blf.color(0, *((1, 1, 1, 1) if k == len(text) - 1 else (0.8, 0.9, 1, 1)))
+                blf.position(0, x, y + k * size * 1.25, 0)
+                blf.draw(0, line)
+            break
+    gpu.state.blend_set('NONE')
     blf.disable(0, blf.SHADOW)
+
+
+NODE_FIELDS = {**FIELDS, 'BATTERY': ("technology", "volts", "fill"),
+               'GENERATOR': ("running", "volts", "max_amps"), 'CABLE': ("metal", "diameter"),
+               'TANK': ("fill",), 'PIPE': ("pipe_wall", "diameter"),
+               'PUMP': ("running", "psi", "max_gpm"), 'VALVE': ("opened",)}
+
+
+def draw_node(node, context, layout):
+    """The body of a node: its mesh, its main settings and its values right now."""
+    row = layout.row(align=True)
+    row.prop(node, "part", text="")
+    if node.part is None:
+        col = layout.column(align=True)
+        for source, text, icon in (('SELECTED', "Use Selected Mesh", 'RESTRICT_SELECT_OFF'),
+                                   ('NEW', "New Shape", 'ADD')):
+            op = col.operator("flow_sim.node_mesh", text=text, icon=icon)
+            op.node, op.source = node.name, source
+        return
+    part = node.part.flow_part
+    col = layout.column(align=True)
+    for key in NODE_FIELDS[node.role]:
+        col.prop(part, key, text=LABELS.get((node.role, key)))
+    if node.role == 'TANK' and (packs.behaviors() or part.behavior):
+        found = packs.behaviors().get(part.behavior)
+        layout.context_pointer_set("flow_object", node.part)
+        layout.menu("FLOW_MT_behavior", text=found[1] if found else part.behavior or "Plain Tank")
+    lines = readout(context, node.part)
+    if lines:
+        col = layout.box().column(align=True)
+        col.scale_y = 0.75
+        for line in lines[:4]:
+            col.label(text=line)
+    for line in context.scene.flow_net.warnings.split("\n"):
+        if line.startswith(node.part.name + " ") or line.startswith(node.part.name + ":"):
+            layout.label(text=line[len(node.part.name) + 1:].strip(), icon='ERROR')
+
+
+def _in_tree(context):
+    space = context.space_data
+    return space.type == 'NODE_EDITOR' and space.tree_type == nodes.TREE
+
+
+GROUPS = (("Electricity", ('GENERATOR', 'BATTERY', 'CABLE', 'SWITCH', 'LOAD')),
+          ("Fluid", ('SUPPLY', 'TANK', 'PIPE', 'PUMP', 'VALVE', 'DRAIN')))
+NAMES = {role: label for role, label, _text in ROLES}
+
+
+class FLOW_MT_selected(bpy.types.Menu):
+    bl_idname = "FLOW_MT_selected"
+    bl_label = "Selected Meshes As"
+
+    def draw(self, _context):
+        for _name, roles in GROUPS:
+            for role in roles:
+                self.layout.operator("flow_sim.node_selected", text=NAMES[role]).role = role
+            self.layout.separator()
+
+
+class FLOW_MT_examples(bpy.types.Menu):
+    bl_idname = "FLOW_MT_examples"
+    bl_label = "Examples"
+
+    def draw(self, _context):
+        draw_examples(self.layout)
+
+
+def draw_examples(layout):
+    for kind in examples.BUILD:
+        layout.operator("flow_sim.example", text=kind.title()).kind = kind
+    for kind, (label, _build) in packs.examples().items():
+        layout.operator("flow_sim.example", text=label).kind = kind
+
+
+def draw_add_menu(self, context):
+    if not _in_tree(context):
+        return
+    layout = self.layout
+    layout.operator_context = 'INVOKE_REGION_WIN'
+    for name, roles in GROUPS:
+        col = layout.column()
+        col.label(text=name)
+        for role in roles:
+            col.operator("flow_sim.node_add", text=NAMES[role]).role = role
+        layout.separator()
+    layout.menu("FLOW_MT_selected", icon='RESTRICT_SELECT_OFF')
+    layout.menu("FLOW_MT_examples")
+
+
+def draw_header(self, context):
+    if _in_tree(context):
+        row = self.layout.row(align=True)
+        row.operator("flow_sim.run", icon='PLAY')
+        row.operator("flow_sim.arrange", icon='SNAP_GRID')
+
+
+def _twin(panel):
+    """The same panel in the sidebar of the node editor."""
+    name = panel.__name__.replace("_PT_", "_PT_node_")
+    return type(name, (bpy.types.Panel,), {
+        'bl_space_type': 'NODE_EDITOR', 'bl_region_type': 'UI', 'bl_idname': name,
+        'bl_category': panel.bl_category, 'bl_label': panel.bl_label,
+        'bl_options': getattr(panel, 'bl_options', set()), 'draw': panel.draw,
+        'poll': classmethod(lambda cls, context: _in_tree(context))})
+
+
+class FlowPreferences(bpy.types.AddonPreferences):
+    bl_idname = __package__
+    add_tab: BoolProperty(name="Add the Sim Tab", default=True,
+                          description="Put the Sim workspace in new files and in files with parts")
+
+    def draw(self, _context):
+        self.layout.prop(self, "add_tab")
 
 
 CLASSES = (FlowLink, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook, FlowNet,
@@ -1021,24 +1315,41 @@ CLASSES = (FlowLink, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPa
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
            FLOW_OT_example, FLOW_OT_export, FLOW_OT_measure,
-           FLOW_OT_style, FLOW_OT_save_style, FLOW_OT_remove_style, FLOW_MT_style,
+           FLOW_OT_style, FLOW_OT_save_style, FLOW_OT_remove_style, FLOW_OT_next_style,
+           FLOW_OT_surprise, FLOW_OT_reset_style,
            FLOW_PT_network, FLOW_PT_part, FLOW_PT_links,
-           FLOW_PT_chemistry, FLOW_PT_look, FLOW_PT_display, FLOW_PT_examples)
+           FLOW_PT_chemistry, FLOW_PT_examples,
+           FLOW_PT_look, FLOW_PT_color, FLOW_PT_display,
+           FLOW_MT_selected, FLOW_MT_examples, FlowPreferences, workspace.FLOW_OT_workspace)
+CLASSES += tuple(_twin(c) for c in CLASSES if issubclass(c, FlowPanel))
+CLASSES += (nodes.FlowNodeTree, nodes.FlowSocketElectric, nodes.FlowSocketFluid) \
+    + nodes.make_nodes(ROLES) + nodes.OPERATORS
 _handle = None
 
 
 def register():
     global _handle
+    nodes.draw_node = draw_node
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Object.flow_part = PointerProperty(type=FlowPart)
     bpy.types.Scene.flow_net = PointerProperty(type=FlowNet)
     if not bpy.app.background:
         _handle = bpy.types.SpaceView3D.draw_handler_add(draw_labels, (), 'WINDOW', 'POST_PIXEL')
+    bpy.types.NODE_MT_add.append(draw_add_menu)
+    bpy.types.NODE_HT_header.append(draw_header)
+    nodes.start()
+    workspace.start()
+    styles.start()
 
 
 def unregister():
     global _handle
+    styles.stop()
+    workspace.stop()
+    nodes.stop()
+    bpy.types.NODE_HT_header.remove(draw_header)
+    bpy.types.NODE_MT_add.remove(draw_add_menu)
     if _handle:
         bpy.types.SpaceView3D.draw_handler_remove(_handle, 'WINDOW')
         _handle = None

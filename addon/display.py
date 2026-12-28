@@ -23,28 +23,72 @@ def ramp(domain, value):
     return c[k] * (1 - t) + c[k + 1] * t
 
 
-def mixture_color(sim, conc, chemicals):
+def _gather(obj, key, width=1, kind=np.float32, field="value"):
+    data = np.empty(len(obj.data.vertices) * width, kind)
+    obj.data.attributes[key].data.foreach_get(field, data)
+    return data.reshape(-1, width) if width > 1 else data
+
+
+def _grams(obj, name, owner):
+    """g/L of one chemical at every point, or of the whole part where points do not keep it."""
+    if f"chem_{name}" in obj.data.attributes:
+        return _gather(obj, f"chem_{name}").reshape(owner.shape)
+    mixture = table_of(obj)[1]
+    return mixture[np.arange(len(owner))[:, None], owner, list(obj['flow_chemicals']).index(name)]
+
+
+def _mixture(obj, owner, chemicals):
     """Blend the chemicals' colours by mass over plain water."""
-    if not sim.mix.names:
-        return np.broadcast_to(WATER, conc.shape[:-1] + (3,)), np.zeros(conc.shape[:-1])
-    colors = np.array([tuple(chemicals[n].color) for n in sim.mix.names])
-    grams = conc * sim.mix.mass
+    names = [n for n in obj.get('flow_chemicals', ()) if n in chemicals]
+    if "flow_mix" in obj.data.attributes:       # too many chemicals to keep each one
+        color = _gather(obj, "flow_mix", 4, field="color")[:, :3].reshape(owner.shape + (3,))
+        return color, np.zeros(owner.shape)
+    if not names:
+        return np.broadcast_to(WATER, owner.shape + (3,)), np.zeros(owner.shape)
+    return blend(np.stack([_grams(obj, n, owner) for n in names], -1),
+                 [chemicals[n].color for n in names])
+
+
+def blend(grams, colors):
     total = grams.sum(axis=-1)
-    own = grams @ colors / np.maximum(total, 1e-12)[..., None]
+    own = grams @ np.array([tuple(c) for c in colors]) / np.maximum(total, 1e-12)[..., None]
     strength = 1 - np.exp(-4 * total / max(float(total.max()), 1e-9))
     return WATER + (own - WATER) * strength[..., None], strength
 
 
-def one_color(sim, conc, net):
-    """Shade plain water toward one chemical's colour by how much there is."""
-    if net.color_chemical not in sim.mix.names:
-        sim.notes.append(f"No part holds {net.color_chemical or 'the chemical to color by'}, "
-                         "so the fluid shows as plain water")
-        return np.broadcast_to(WATER, conc.shape[:-1] + (3,)), np.zeros(conc.shape[:-1])
-    amount = conc[..., sim.mix.names.index(net.color_chemical)]
-    value = _norm(amount, floor=True)
-    tint = np.array(tuple(net.chemicals[net.color_chemical].color))
-    return WATER * 0.4 + (tint - WATER * 0.4) * value[..., None], value
+def paint(obj, net):
+    """Colour a network by what the user picked. Works on a finished result, so it is quick.
+
+    Returns a note when there is nothing to show.
+    """
+    fluid = obj['flow_unit_type'] == 'FLUID'
+    mode = net.fluid_color if fluid else net.electric_color
+    owner = _gather(obj, "flow_part", kind=np.int32).reshape(obj['flow_frames'], -1)
+    shown, note = _gather(obj, "flow_size").reshape(owner.shape) > 0, ""
+    if mode == 'MIXTURE':
+        color, value = _mixture(obj, owner, net.chemicals)
+    elif mode == 'CHEMICAL':
+        name = net.color_chemical
+        if name in obj.get('flow_chemicals', ()) and name in net.chemicals:
+            value = _norm(_grams(obj, name, owner), floor=True)
+            tint = np.array(tuple(net.chemicals[name].color))
+            color = WATER * 0.4 + (tint - WATER * 0.4) * value[..., None]
+        else:
+            note = f"No part holds {name or 'the chemical to color by'}, " \
+                   "so the fluid shows as plain water"
+            color, value = np.broadcast_to(WATER, owner.shape + (3,)), np.zeros(owner.shape)
+    else:
+        if mode == 'LOSS':
+            source = table_of(obj)[0][np.arange(len(owner))[:, None], owner, COLUMNS.index('loss')]
+        else:
+            source = _gather(obj, {'POTENTIAL': "flow_potential", 'FLOW': "flow_rate"}[mode])
+        value = _norm(source.reshape(owner.shape) * shown, floor=True)
+        color = ramp(obj['flow_unit_type'], value)
+    for key, field, data in (("flow_value", "value", value), ("flow_color", "color", _rgba(color))):
+        obj.data.attributes[key].data.foreach_set(
+            field, np.ascontiguousarray(data, np.float32).ravel())
+    obj.data.update()
+    return note
 
 
 def _norm(x, floor=False):
@@ -117,24 +161,18 @@ def bake(sim, domain, scene):
     cells, shown = np.concatenate(cells), np.concatenate(shown, axis=1)
     if fluid:
         pots = pots - sim.weight * u * pos[:, 2]
-    losses = table[:, :, 3][:, owner]
-    mode = net.fluid_color if fluid else net.electric_color
-    if mode == 'MIXTURE':
-        color, value = mixture_color(sim, rec['conc'][:, cells], net.chemicals)
-    elif mode == 'CHEMICAL':
-        color, value = one_color(sim, rec['conc'][:, cells], net)
-    else:
-        source = {'POTENTIAL': pots, 'FLOW': flows, 'LOSS': losses}[mode]
-        value = _norm(source * (shown > 0), floor=True)
-        color = ramp(domain, value)
     unit_pot, unit_flow = (PSI, GPM) if fluid else (1.0, 1.0)
     attrs = [
-        ("flow_value", 'FLOAT', value), ("flow_size", 'FLOAT', radius * shown),
-        ("flow_color", 'BYTE_COLOR', _rgba(color)),
+        ("flow_value", 'FLOAT', np.zeros_like(shown)), ("flow_size", 'FLOAT', radius * shown),
+        ("flow_color", 'BYTE_COLOR', _rgba(np.zeros(shown.shape + (3,)))),
         ("flow_potential", 'FLOAT', pots / unit_pot), ("flow_rate", 'FLOAT', flows / unit_flow),
         ("flow_part", 'INT', np.tile(owner, frames)),
     ]
     if fluid:
+        if sim.engine:
+            colors = [net.chemicals[n].color for n in sim.mix.names]
+            mixed = blend(rec['conc'][:, cells] * sim.mix.mass, colors)[0]
+            attrs.append(("flow_mix", 'BYTE_COLOR', _rgba(mixed)))
         for i, name in enumerate(sim.mix.names):
             if sim.engine and name not in {*sim.engine.main, net.color_chemical}:
                 continue        # fifty substances per point would make huge files
@@ -159,8 +197,11 @@ def bake(sim, domain, scene):
             props['flow_life'] = np.nan_to_num(rec['life'], nan=-1.0).ravel().tolist()
     field = build.playback_object(
         scene, f"{label} Network", np.broadcast_to(pos, (frames,) + pos.shape), attrs, 0,
-        net.frame_start, 0.55 if mode not in {'MIXTURE', 'CHEMICAL'} else 0.8, net.show_field and not fluid,
+        net.frame_start, 0.55, net.show_field and not fluid,
         {**props, 'flow_kind': 'FIELD'})
+    note = paint(field, net)
+    if note:
+        sim.notes.append(note)
     routes = Routes(sim, domain, parts)
     if fluid:
         return field, look.bake(sim, scene, parts, field, contents, routes)

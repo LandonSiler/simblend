@@ -40,8 +40,8 @@ class Part:
         self.segments = []      # tubes: (branch, node a, node b, start, end)
         self.main = None        # branch that carries what the part makes or uses
 
-    def spot(self, point):
-        self.spots.append(dict(point=np.array(point), node=None, branch=None, sign=1))
+    def spot(self, point, end='AUTO'):
+        self.spots.append(dict(point=np.array(point), node=None, branch=None, sign=1, end=end))
         return len(self.spots) - 1
 
 
@@ -73,31 +73,81 @@ def connect_mode(obj, net):
 
 
 def find_joints(objs, shapes, net):
-    """Pairs of parts that connect: (a, b, point on a, point on b)."""
-    links = set()
+    """Pairs of parts that connect: (a, b, point on a, point on b, end of a, end of b).
+
+    The ends are IN or OUT where a link says which side of a pump, valve or switch it
+    joins, and AUTO where the place of the contact decides.
+    """
+    links, cuts = {}, set()
     for obj in objs:
         if connect_mode(obj, net) in {'LINKS', 'BOTH'}:
             for item in obj.flow_part.links:
                 if item.target in objs and item.target != obj:
-                    links.add(frozenset((obj.name, item.target.name)))
+                    links[frozenset((obj.name, item.target.name))] = {
+                        obj.name: item.end, item.target.name: item.target_end}
+        cuts |= {frozenset((obj.name, c.target.name)) for c in obj.flow_part.cuts if c.target}
     touch = {o.name for o in objs if connect_mode(o, net) in {'TOUCH', 'BOTH'}}
     joints = []
     for i, a in enumerate(objs):
         for b in objs[i + 1:]:
             if not set(domains(a)) & set(domains(b)):
                 continue
-            linked = frozenset((a.name, b.name)) in links
-            if not linked and not (a.name in touch and b.name in touch):
+            pair = frozenset((a.name, b.name))
+            linked = pair in links
+            if not linked and (pair in cuts or not (a.name in touch and b.name in touch)):
                 continue
+            sides = [links[pair][o.name] if linked else 'AUTO' for o in (a, b)]
             sa, sb = shapes[a.name], shapes[b.name]
             spots = geometry.contacts(sa, sb, net.touch_distance)
             for p in spots:
-                joints.append((a, b, p, p))
+                joints.append((a, b, p, p, *sides))
             if linked and not spots:
                 mid = geometry.nearest_spot(sa, sb)
                 ends = [np.array(s.tree.find_nearest(mid.tolist())[0]) for s in (sa, sb)]
-                joints.append((a, b, *ends))
+                joints.append((a, b, *ends, *sides))
     return joints
+
+
+def sides_of(role, points, centre, turn, axis):
+    """0 or 1 for every contact of a two-sided part, by where it is."""
+    points = np.array(points).reshape(-1, 3)
+    if role == 'PUMP':
+        way = np.array((turn @ Vector(AXES[axis])).normalized())
+    elif len(points) > 1:
+        way = np.linalg.svd(points - points.mean(axis=0))[2][0]
+        way = way * np.sign(way[np.argmax(np.abs(way))])
+    else:
+        way = np.array((1.0, 0, 0))
+    middle = centre if role == 'PUMP' or len(points) < 2 else points.mean(axis=0)
+    return ((points - middle) @ way > 0).astype(int)
+
+
+def touching(scene):
+    """[(object, object, end, end)] for every pair of parts whose meshes touch."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    objs = [o for o in parts_in(scene) if o.data.polygons]
+    shapes = {o: geometry.Shape(o, depsgraph) for o in objs}
+    reach, pairs, points = scene.flow_net.touch_distance, [], {o: [] for o in objs}
+    for i, a in enumerate(objs):
+        for b in objs[i + 1:]:
+            if set(domains(a)) & set(domains(b)):
+                for spot in geometry.contacts(shapes[a], shapes[b], reach):
+                    pairs.append((a, b, len(points[a]), len(points[b])))
+                    points[a].append(spot)
+                    points[b].append(spot)
+    ends = {}
+    for obj in objs:
+        role = obj.flow_part.role
+        ends[obj] = ['AUTO'] * len(points[obj])
+        if role in TWO_SIDED and points[obj]:
+            ends[obj] = [('IN', 'OUT')[k] for k in sides_of(
+                role, points[obj], shapes[obj].centre, obj.matrix_world.to_3x3(),
+                obj.flow_part.axis)]
+        if role == 'PUMP':      # its power can come in anywhere
+            for a, b, i, j in pairs:
+                if obj in (a, b) and (b if obj == a else a).flow_part.role in ELECTRIC:
+                    ends[obj][i if obj == a else j] = 'AUTO'
+    return list({(a, b): (a, b, ends[a][i], ends[b][j]) for a, b, i, j in pairs}.values())
 
 
 class Simulation:
@@ -119,10 +169,10 @@ class Simulation:
         self.parts = {d: {o.name: Part(o, d, shapes[o.name]) for o in objs if d in domains(o)}
                       for d in ('ELECTRIC', 'FLUID')}
         self.joints = {'ELECTRIC': [], 'FLUID': []}
-        for a, b, pa, pb in find_joints(objs, shapes, net):
+        for a, b, pa, pb, ea, eb in find_joints(objs, shapes, net):
             for d in set(domains(a)) & set(domains(b)):
                 one, two = self.parts[d][a.name], self.parts[d][b.name]
-                self.joints[d].append((one, one.spot(pa), two, two.spot(pb)))
+                self.joints[d].append((one, one.spot(pa, ea), two, two.spot(pb, eb)))
         if not any(self.joints.values()):
             raise ValueError("No parts connect. Move them until they touch, or link them")
         for d in self.parts:
@@ -167,17 +217,10 @@ class Simulation:
             for spot in part.spots:
                 spot['stop'] = rank[spot['stop']]
         elif part.role in TWO_SIDED:
-            points = np.array([p['point'] for p in part.spots]).reshape(-1, 3)
-            if part.role == 'PUMP':
-                way = part.obj.matrix_world.to_3x3() @ Vector(AXES[s.axis])
-                way = np.array(way.normalized())
-            elif len(points) > 1:
-                way = np.linalg.svd(points - points.mean(axis=0))[2][0]
-            else:
-                way = np.array((1.0, 0, 0))
-            mid = shape.centre if part.role == 'PUMP' or len(points) < 2 else points.mean(axis=0)
-            for spot in part.spots:
-                spot['side'] = int((spot['point'] - mid) @ way > 0)
+            sides = sides_of(part.role, [p['point'] for p in part.spots], shape.centre,
+                             part.obj.matrix_world.to_3x3(), s.axis)
+            for spot, side in zip(part.spots, sides):
+                spot['side'] = int(side) if spot['end'] == 'AUTO' else int(spot['end'] == 'OUT')
             if part.domain == 'FLUID' or part.role == 'SWITCH':
                 if {p['side'] for p in part.spots} != {0, 1}:
                     self.notes.append(f"{part.obj.name} needs a connection on both sides"
