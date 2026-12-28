@@ -12,7 +12,7 @@ from .words import TOOLS, wrong
 
 MOST = 60000            # letters of one answer
 SCHEMAS = {t['name']: t['input_schema'] for t in TOOLS}
-CHANGES = {'build', 'change', 'remove', 'connect', 'disconnect', 'repair'}
+CHANGES = {'build', 'add_module', 'change', 'remove', 'connect', 'disconnect', 'repair'}
 _queue = queue.Queue()
 _held = []              # jobs that wait for a compiler or for the user
 heard = []              # functions that hear of each finished job of an outside app
@@ -130,6 +130,19 @@ def _do(job):
     elif name == 'build':
         made = core.build(v['spec'], scene, v.get('clear', False))
         job.end(_json({'built': list(made)}) + _wait(core, made.values()), short=f"Built {_count(len(made), 'part')}")
+    elif name == 'modules':
+        found = core.modules(v.get('find', ""))
+        job.end(_json(found) if found else "There is none like that", short=f"Looked at {_count(len(found), 'module')}")
+    elif name == 'add_module':
+        at = v.get('at')
+        if at is not None and len(at) not in {2, 3}:
+            job.end("at has to be [x, y]", True)
+            return True
+        made = core.add_module(v['name'], scene, None if at is None else (*at, 0)[:3])
+        job.end(_json({'added': list(made)}) + _wait(core, made.values()), short=f"Added {v['name'].partition(':')[2] or v['name']}")
+    elif name == 'save_module':
+        core.save_module(v['name'], v.get('line', ""), v.get('about', ""), v.get('notes', ""), names=v.get('parts'), scene=scene)
+        job.end("Saved in the user's modules", short=f"Saved the module {v['name']}")
     elif name == 'change':
         core.change(v['name'], scene, **v['to'])
         job.end("Done" + _wait(core, [scene.objects[v['name']]]), short=f"Changed {v['name']}")

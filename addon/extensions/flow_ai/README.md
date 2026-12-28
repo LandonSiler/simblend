@@ -5,7 +5,7 @@ Blender, or let an AI app outside of Blender do the work.
 
 ## Install
 
-1. Install Flow Network 0.18.0 or newer first. For programs on boards, install Flow Controller too.
+1. Install Flow Network 0.19.0 or newer first. For programs on boards, install Flow Controller too.
 2. In Blender, open Edit > Preferences > Add-ons, open the arrow menu at the top right, choose Install from Disk and pick `flow_ai-0.1.0.zip`.
 
 ## The chat in Blender
@@ -46,6 +46,10 @@ Turn on Allow AI Apps on This Computer, press **Copy Command for Claude Code** a
 
 Other apps that speak the Model Context Protocol work as well, with the same command. Only programs on this computer can connect, and only those that can
 read a password file in your own user folder (`.flow_network`). It is there only while the setting is on.
+
+## Modules
+
+The assistant can look through your modules, add one to the scene and, when you ask for it, save parts of the scene as a new one.
 
 ## Programs need your click
 

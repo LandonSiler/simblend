@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "flow_ai"
-version = "0.1.1"
+version = "0.2.0"
 name = "Flow Assistant"
 tagline = "An AI helper that builds and checks circuits and networks"
 maintainer = "Flow Network"
