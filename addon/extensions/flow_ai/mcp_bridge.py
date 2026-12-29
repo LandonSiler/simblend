@@ -27,7 +27,7 @@ _lock = threading.Lock()
 
 def tools():
     return [{'name': t['name'], 'description': t['description'], 'inputSchema': t['input_schema'],
-             'annotations': {'readOnlyHint': t['name'] in {'describe', 'read', 'validate', 'simulate', 'examine', 'chemistry', 'mix', 'modules'}, 'openWorldHint': False}}
+             'annotations': {'readOnlyHint': t['name'] in {'describe', 'read', 'validate', 'simulate', 'examine', 'chemistry', 'mix', 'modules', 'structure'}, 'openWorldHint': False}}
             for t in TOOLS]
 
 

@@ -95,6 +95,8 @@ TOOLS = [
     _tool("mix", "Tries a mixture in one liter of water without changing the scene: pH, heat, gases, solids and the reactions that ran, or that it is unknown.", ("contents",),
           contents={'type': "object", 'description': "{formula or name: grams}"}, seconds={**_seconds, 'description': "Left out, it waits as long as it needs"},
           celsius={'type': "number", 'description': "20 when left out"}),
+    _tool("structure", "Tells how hard the beams, columns, slabs and walls of the scene work: the share of their allowed strength, bending, stress, what is not held, and advice. Reads only. The user "
+          "sets pieces up in the Structure tab."),
     _tool("change", "Changes one part that is there. Give only what is to change, in the same form as in a description.", ("name", "to"),
           name=_text("Name of the part"),
           to={'type': "object", 'description': "Any of: settings, contents, location, rotation, watch, and for a board pins, program (null takes it away) and usb"}),

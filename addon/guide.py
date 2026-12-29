@@ -856,8 +856,8 @@ _bars = {}      # {area: whether its sidebar and toolbar were open in the networ
 
 def own():
     """The sub tabs beside the network. An oscilloscope counts only where it was opened as a tab."""
-    from . import bench_view, chem_view, extend_view, modules_view
-    return {EDITOR, bench_view.EDITOR, modules_view.EDITOR, extend_view.EDITOR, chem_view.EDITOR}
+    from . import bench_view, chem_view, extend_view, loads_view, modules_view
+    return {loads_view.EDITOR, EDITOR, bench_view.EDITOR, modules_view.EDITOR, extend_view.EDITOR, chem_view.EDITOR}
 
 
 def tabbed(area):
@@ -1029,9 +1029,10 @@ def add(context, role):
 
 def tabs():
     """(operator, icon, editor) of every sub tab, the most important ones first."""
-    from . import bench_view, chem_view, extend_view, modules_view
+    from . import bench_view, chem_view, extend_view, loads_view, modules_view
     return (("flow_sim.network", 'NODETREE', nodes.TREE), ("flow_sim.bench", 'MESH_GRID', bench_view.EDITOR), ("flow_sim.guide", 'HELP', EDITOR),
             ("flow_sim.chemistry", 'MOD_FLUIDSIM', chem_view.EDITOR),
+            ("flow_sim.structure", 'MOD_BUILD', loads_view.EDITOR),
             ("flow_sim.scope_tab", 'FORCE_HARMONIC', SCOPE), ("flow_sim.modules", 'ASSET_MANAGER', modules_view.EDITOR),
             ("flow_sim.extensions", 'PLUGIN', extend_view.EDITOR))
 
@@ -1058,7 +1059,7 @@ class FLOW_MT_tabs(bpy.types.Menu):
 
 def draw_tabs(self, context):
     """The sub tabs, at the left of the header."""
-    from . import bench_view, chem_view, extend_view, modules_view, updater
+    from . import bench_view, chem_view, extend_view, loads_view, modules_view, updater
     kind = context.space_data.tree_type
     if kind not in own() | {nodes.TREE} and not (kind == SCOPE and tabbed(context.area)):
         return
@@ -1080,6 +1081,8 @@ def draw_tabs(self, context):
         modules_view.draw_header(self.layout, context)
     if kind == chem_view.EDITOR:
         chem_view.draw_header(self.layout, context)
+    if kind == loads_view.EDITOR:
+        loads_view.draw_header(self.layout, context)
     if kind == extend_view.EDITOR:
         extend_view.draw_header(self.layout, context)
     if kind == EDITOR:

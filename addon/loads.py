@@ -1,0 +1,901 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Structures in the scene: which meshes carry, what they are made of, and the answer as colors and bending in the 3D view."""
+import math
+import time
+
+import bpy
+import numpy as np
+from bpy.app.handlers import persistent
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
+from mathutils import Matrix, Vector
+
+from . import building, masses, pace
+from .masses import FOOT, INCH, LB, PSF
+
+G = 9.80665
+WAIT = 0.12             # the mouse has rested for so many seconds before a structure is worked out again
+SHOWN = "flow_load_display"     # how an object was displayed before
+USES = (('NONE', "Not in the Structure", "Carries nothing"),
+        ('AUTO', "Beam or Slab", "Carries loads. A long mesh works as a beam or column, a flat one as a slab or wall"),
+        ('BEAM', "Always a Beam", "Carries loads along its longest side, whatever its shape"),
+        ('PLATE', "Always a Slab", "Carries loads as a flat plate, whatever its shape"),
+        ('WEIGHT', "Weight", "A thing that rests on the structure, such as a machine or furniture"),
+        ('SUPPORT', "Support", "Never gives way, such as rock or a foundation. The ground does not need one"),
+        ('PUSH', "Push", "A force on the nearest beam or slab, in the direction of its arrow. Any object works, also an empty"))
+FLOORS = (('NONE', "Nothing", "", 0), ('HOME', "Home, 40 psf", "Rooms in houses and apartments", 40), ('OFFICE', "Office, 50 psf", "", 50),
+          ('GARAGE', "Garage, 40 psf", "Cars", 40), ('CROWD', "Crowd, 100 psf", "Lobbies, stages, stairs of public buildings", 100),
+          ('STORE', "Light Storage, 125 psf", "", 125), ('BOOKS', "Library Stacks, 150 psf", "", 150), ('ROOF', "Roof, 20 psf", "Upkeep and some snow", 20))
+
+now = {'building': None, 'key': None, 'scene': None, 'loads': None, 'touched': True, 'fault': '', 'batches': None, 'took': 0.0, 'stamp': 0, 'checked': 0.0, 'busy': False, 'moved': 0.0}
+
+
+def _touch(_self, _context):
+    now['touched'] = True
+
+
+def _measured(key, factor):
+    """The same value in another unit."""
+    return dict(get=lambda self: getattr(self, key) / factor, set=lambda self, v: setattr(self, key, v * factor), min=0.0)
+
+
+def _fill_floor(self, _context):
+    psf = next(row[3] for row in FLOORS if row[0] == self.floor)
+    self.area = psf * PSF
+    now['touched'] = True
+
+
+class FlowLoad(bpy.types.PropertyGroup):
+    use: EnumProperty(name="Use", items=USES, default='NONE', update=_touch)
+    material: EnumProperty(name="Material", default='STEEL', update=_touch,
+                           items=[(k, m.name, m.note) for k, m in masses.MATERIALS.items()])
+    pinned: BoolProperty(name="Hinged Ends", default=False, update=_touch,
+                         description="Its joints can turn, as with a single bolt or nails. Otherwise they are stiff, as when welded or cast")
+    floor: EnumProperty(name="Used As", default='NONE', items=[(a, b, c or b) for a, b, c, _d in FLOORS], update=_fill_floor,
+                        description="Sets the load on it to what US building codes ask for (ASCE 7)")
+    area: FloatProperty(min=0.0, update=_touch)         # N/m2
+    line: FloatProperty(min=0.0, update=_touch)         # N/m
+    mass: FloatProperty(default=100.0, min=0.0, update=_touch)      # kg
+    force: FloatProperty(default=1000.0, min=0.0, update=_touch)    # N
+    area_psf: FloatProperty(name="Load on Top (lb/ft2)", description="Evenly on its whole top, besides its own weight", **_measured('area', PSF))
+    area_kpa: FloatProperty(name="Load on Top (kN/m2)", description="Evenly on its whole top, besides its own weight", **_measured('area', 1000))
+    line_plf: FloatProperty(name="Load along It (lb/ft)", description="Evenly on its whole length, besides its own weight", **_measured('line', LB / FOOT))
+    line_knm: FloatProperty(name="Load along It (kN/m)", description="Evenly on its whole length, besides its own weight", **_measured('line', 1000))
+    mass_lb: FloatProperty(name="Weight (lb)", description="For a tank, this is without the fluid", **_measured('mass', 0.45359237))
+    mass_kg: FloatProperty(name="Weight (kg)", description="For a tank, this is without the fluid", **_measured('mass', 1))
+    force_lb: FloatProperty(name="Force (lb)", **_measured('force', LB))
+    force_kn: FloatProperty(name="Force (kN)", **_measured('force', 1000))
+
+
+def _switch(self, _context):
+    now['touched'] = True
+    if not self.show:
+        undress()
+    redraw()
+
+
+class FlowLoads(bpy.types.PropertyGroup):
+    show: BoolProperty(name="Show Loads", default=True, update=_switch,
+                       description="Color the structure by how much of its strength it uses, and bend it")
+    metric: BoolProperty(name="Metric Units", default=False, update=lambda s, c: redraw())
+    own_weight: BoolProperty(name="Own Weight", default=True, update=_touch, description="The structure also carries itself")
+    fluids: BoolProperty(name="Weigh the Tanks", default=True, update=_touch,
+                         description="Tanks of the fluid simulation that stand on the structure weigh as much as is in them at the moment")
+    ground: BoolProperty(name="Stands on the Ground", default=True, update=_touch, description="What touches the ground is held by it")
+    level: FloatProperty(name="Ground Height", default=0.0, unit='LENGTH', update=_touch)
+    side: FloatProperty(name="Sideways Push (%)", default=0.0, min=0.0, max=200.0, update=_touch,
+                        description="Pushes everything sideways with this share of its weight, a simple stand-in for wind or an earthquake")
+    side_angle: FloatProperty(name="Direction", default=0.0, subtype='ANGLE', update=_touch, description="0 is along X")
+    detail: EnumProperty(name="Detail", default='1', update=_touch, items=(('0', "Coarse", "For many pieces"), ('1', "Normal", ""), ('2', "Fine", "For exact slabs")))
+    auto_bend: BoolProperty(name="Bend Clearly", default=True, update=lambda s, c: repaint(),
+                            description="Enlarge the bending so that it can be seen. Real structures bend by less than the eye notices")
+    bend: FloatProperty(name="Times Enlarged", default=100.0, min=0.0, soft_max=1000.0, update=lambda s, c: repaint())
+    wires: BoolProperty(name="Show Original Shape", default=True, update=lambda s, c: repaint())
+
+
+# ---- from the scene to a structure
+
+def members(scene):
+    return [o for o in scene.objects if o.flow_load.use != 'NONE' and (o.type == 'MESH' or o.flow_load.use == 'PUSH')]
+
+
+def tanks(scene):
+    return [o for o in scene.objects if o.type == 'MESH' and o.flow_part.role == 'TANK' and o.flow_load.use == 'NONE'] \
+        if scene.flow_loads.fluids else []
+
+
+def _mesh(obj, depsgraph, unit):
+    """Corners in the world in meters, and triangles."""
+    seen = obj.evaluated_get(depsgraph)
+    mesh = seen.to_mesh()
+    try:
+        co = np.empty(len(mesh.vertices) * 3, np.float32)
+        mesh.vertices.foreach_get("co", co)
+        mesh.calc_loop_triangles()
+        tris = np.empty(len(mesh.loop_triangles) * 3, np.int32)
+        mesh.loop_triangles.foreach_get("vertices", tris)
+    finally:
+        seen.to_mesh_clear()
+    m = np.array(seen.matrix_world)
+    points = (co.reshape(-1, 3).astype(float) @ m[:3, :3].T + m[:3, 3]) * unit
+    tris = tris.reshape(-1, 3)
+    if np.linalg.det(m[:3, :3]) < 0:
+        tris = tris[:, ::-1]
+    turn = m[:3, :3].T / np.maximum(np.linalg.norm(m[:3, :3], axis=0), 1e-12)[:, None]
+    if abs(np.linalg.det(turn)) < 0.98:                 # sheared by a parent
+        turn = np.linalg.qr(turn.T)[0].T
+    return points, tris, turn
+
+
+def tank_mass(scene, obj, capacity):
+    """kg of fluid in a tank now, from the fluid simulation if it runs."""
+    from . import display, model
+    net = scene.flow_net
+    density = net.density if net.liquid == 'CUSTOM' else model.LIQUIDS[net.liquid][0]
+    field = getattr(net, 'fluid_field', None)
+    row = display.row_of(field, obj.name, scene.frame_current) if field else None
+    return density * (row['store'] if row else capacity * obj.flow_part.fill / 100)
+
+
+def _read(scene):
+    """(what the structure depends on, pieces, pushes)."""
+    s = scene.flow_loads
+    unit = scene.unit_settings.scale_length or 1.0
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    pieces, pushes, key = [], [], [s.own_weight, s.ground, s.level, s.side, s.side_angle, s.detail, unit]
+    for o in members(scene):
+        if not o.visible_get() and o.hide_get():
+            continue
+        l = o.flow_load
+        if l.use == 'PUSH':
+            m = np.array(o.matrix_world)
+            way = m[:3, 2] / max(np.linalg.norm(m[:3, 2]), 1e-12)
+            pushes.append((m[:3, 3] * unit, way * l.force))
+            continue
+        points, tris, turn = _mesh(o, depsgraph, unit)
+        if len(points) < 4:
+            continue
+        key.append((o.name, l.use, l.material, l.pinned, l.area, l.line, points.tobytes()))
+        pieces.append((o.name, points, tris, turn, dict(kind=l.use, material=l.material, pinned=l.pinned, area_load=l.area, line_load=l.line, mass=l.mass)))
+    if pieces:
+        from . import geometry
+        for o in tanks(scene):
+            points, tris, turn = _mesh(o, depsgraph, unit)
+            if len(points) >= 4:
+                try:
+                    room = geometry.shape_of(o, depsgraph).room()[0] * unit ** 3
+                except (ValueError, IndexError):
+                    room = 0.0
+                key.append((o.name, points.tobytes()))
+                pieces.append((o.name, points, tris, turn, dict(kind='WEIGHT', mass=room)))
+    return key, pieces, pushes
+
+
+def _weights(scene, pieces):
+    out = {}
+    for name, _p, _t, _r, more in pieces:
+        if more['kind'] == 'WEIGHT':
+            obj = scene.objects[name]
+            own = obj.flow_load
+            out[name] = tank_mass(scene, obj, more['mass']) + (own.mass if own.is_property_set('mass') else 0.0) if own.use == 'NONE' else own.mass
+    return out
+
+
+def work(scene, force=False):
+    """Bring the answer up to date. Returns the Building, or None if there is no structure."""
+    began = time.perf_counter()
+    now.update(touched=False, checked=began)
+    s = scene.flow_loads
+    key, pieces, pushes = _read(scene)
+    if not any(more['kind'] in {'AUTO', 'BEAM', 'PLATE'} for *_r, more in pieces):
+        if now['building'] is not None:
+            now.update(building=None, key=None, loads=None, stamp=now['stamp'] + 1)
+        now.update(fault='')
+        undress()
+        return None
+    try:
+        weights = _weights(scene, pieces)
+        loads = [(k, round(v, 2)) for k, v in weights.items()], [(tuple(a), tuple(f)) for a, f in pushes]
+        fresh = force or key != now['key'] or now['scene'] != scene.name or now['building'] is None
+        old = now['loads']
+        if not fresh and old and loads[1] == old[1] and [k for k, _v in loads[0]] == [k for k, _v in old[0]] \
+                and sum(abs(v - w) for (_k, v), (_n, w) in zip(loads[0], old[0])) <= 0.002 * sum(v for _k, v in loads[0]):       # not worth the time
+            return now['building']
+        b = now['building']
+        if fresh:
+            side = s.side / 100 * math.cos(s.side_angle), s.side / 100 * math.sin(s.side_angle)
+            b = building.Building([building.Piece(n, p, t, r, **more) for n, p, t, r, more in pieces], s.level, s.ground,
+                                  detail=int(s.detail), own_weight=s.own_weight, side=side)
+        b.solve(weights, pushes)
+        now.update(building=b, key=key, loads=loads, scene=scene.name, fault='')
+    except (np.linalg.LinAlgError, ValueError, ZeroDivisionError, IndexError) as err:
+        now.update(building=None, key=key, loads=None, fault=f"Can't be worked out: {err}")
+    now.update(stamp=now['stamp'] + 1, batches=None, took=time.perf_counter() - began)
+    if s.show and not bpy.app.background:
+        dress(scene)
+    redraw()
+    return now['building']
+
+
+# ---- words and units
+
+def say(kind, value, metric):
+    """A number with a unit that suits its size."""
+    if metric:
+        tables = {'force': ((1e6, "MN"), (1e3, "kN"), (1, "N")), 'moment': ((1e3, "kN m"), (1, "N m")), 'stress': ((1e6, "MPa"), (1e3, "kPa")),
+                  'length': ((1, "m"), (1e-3, "mm")), 'mass': ((1e3, "t"), (1, "kg")), 'area': ((1e-4, "cm2"),), 'inertia': ((1e-8, "cm4"),), 'spread': ((1e3, "kN/m2"),)}
+    else:
+        tables = {'force': ((1e3 * LB, "kip"), (LB, "lb")), 'moment': ((1e3 * LB * FOOT, "kip ft"), (LB * FOOT, "lb ft")), 'stress': ((masses.KSI, "ksi"), (masses.PSI, "psi")),
+                  'length': ((FOOT, "ft"), (INCH, "in")), 'mass': ((907.18474, "tons"), (0.45359237, "lb")), 'area': ((INCH ** 2, "in2"),), 'inertia': ((INCH ** 4, "in4"),),
+                  'spread': ((PSF, "lb/ft2"),)}
+    rows = tables[kind]
+    for size, unit in rows:
+        if abs(value) >= size * (1 if metric or size not in {1e3 * LB, 1e3 * LB * FOOT, 907.18474} else 10):
+            break
+    v = value / size
+    digits = 0 if abs(v) >= 100 else 1 if abs(v) >= 10 else 2 if abs(v) >= 0.1 else 3
+    text = f"{v:,.{digits}f}"
+    return f"{'0' if float(text.replace(',', '')) == 0 else text} {unit}"
+
+
+def verdict(p, b):
+    """(short, a sentence) on how a piece does."""
+    spare = p.stuff.spare
+    if p.name in b.loose:
+        return "Not held", "Nothing keeps it in place. Let it touch a column, a wall or the ground"
+    if p.use < 0.5:
+        return "Strong", "It has plenty of strength left"
+    if p.use <= 0.9:
+        return "Good", "It holds with the margin that designers keep"
+    if p.use <= 1.0:
+        return "Full", "It just holds with the margin that designers keep"
+    if p.use < spare:
+        return "Too much", f"It takes more than designers allow. It would give way at about {spare / p.use:.1f} times this load"
+    return "Fails", "It would crack, bend for good or buckle"
+
+
+def advice(p, b):
+    """One sentence on what would help most, or nothing."""
+    if p.use <= 0.9 and p.name not in b.loose:
+        return ""
+    if p.name in b.loose:
+        return "Move it until it touches, or turn off Hinged Ends"
+    if p.kind == 'PLATE':
+        return "Make it thicker: twice as thick is four times as strong. Or put a beam under it"
+    if p.slide_use > 0.95 * p.use:
+        return "It would shear off near its ends. Give it a larger cross-section"
+    k = int(p.uses.argmax())
+    N, area = p.force[0, k], p.shape.area
+    if N < 0 and -N / area / p.reach > 0.6 * p.use and p.reach < 0.7 * p.stuff.push:
+        return "It is slender and would buckle sideways. Make it thicker, or hold it halfway"
+    return "Make it deeper: twice the depth is four times as strong. Or shorten its span with another column"
+
+
+# ---- colors and bending in the 3D view
+
+RAMP = (0.0, (0.62, 0.90, 0.98)), (0.35, (0.16, 0.70, 0.95)), (0.7, (0.42, 0.44, 0.98)), (0.9, (0.78, 0.38, 0.92)), (1.0, (1.0, 0.36, 0.58)), (1.6, (1.0, 0.45, 0.10))
+
+
+def shade(use):
+    """Colors for shares of the allowed strength: from ice over blue and violet to a hot pink at the limit."""
+    use = np.asarray(use, float)
+    at = [k for k, _c in RAMP]
+    return np.stack([np.interp(use, at, [c[i] for _k, c in RAMP]) for i in range(3)], -1)
+
+
+def _fine(points, tris, most):
+    """Split long edges in halves until none is longer than most, the same in both triangles beside it."""
+    points = points.copy()
+    for _ in range(9):
+        e = np.stack((tris, np.roll(tris, -1, 1)), -1)
+        long = np.linalg.norm(points[e[..., 0]] - points[e[..., 1]], axis=2)
+        cut = long > most
+        hit = cut.any(1)
+        if not hit.any() or len(tris) > 60000:
+            break
+        t, k = tris[hit], np.where(cut[hit], long[hit], -1).argmax(1)
+        r = np.arange(len(t))
+        a, b, c = t[r, k], t[r, (k + 1) % 3], t[r, (k + 2) % 3]
+        pairs = np.sort(np.stack((a, b), 1), 1)
+        some, back = np.unique(pairs, axis=0, return_inverse=True)
+        mid = len(points) + back.ravel()
+        points = np.concatenate((points, (points[some[:, 0]] + points[some[:, 1]]) / 2))
+        tris = np.concatenate((tris[~hit], np.stack((a, mid, c), 1), np.stack((mid, b, c), 1)))
+    return points, tris
+
+
+def larger(s, b):
+    """How many times the bending is enlarged."""
+    if not s.auto_bend:
+        return s.bend
+    size = max(float(np.linalg.norm(np.ptp(np.concatenate([p.points for p in b.solid]), 0))), 1e-6)
+    k = 0.035 * size / max(b.sway, 1e-12)
+    return min(k, 2000.0) if k > 1 else 1.0
+
+
+def skin(b, scene):
+    """Triangles, normals' light and colors of the bent structure: arrays for the graphics card, in the units of the scene."""
+    s, unit = scene.flow_loads, scene.unit_settings.scale_length or 1.0
+    times, spots, colors = larger(s, b), [], []
+    sun = np.array([0.35, -0.5, 0.79])
+    for p in b.solid:
+        if not hasattr(p, 'mesh_fine'):
+            p.mesh_fine = _fine(p.points, p.tris, p.long / 14 if p.kind == 'BEAM' else p.span * 1.05)
+        points, tris = p.mesh_fine
+        moves, use = b.moved(p, points)
+        at = points + (moves * times if p.name not in b.loose else 0)
+        corners = at[tris]
+        n = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+        light = 0.74 + 0.26 * np.clip(n @ sun, -0.6, 1)
+        tone = shade(use) if p.name not in b.loose else np.tile((0.75, 0.78, 0.82), (len(points), 1))
+        color = tone[tris] * light[:, None, None] + 0.10 * (1 - light[:, None, None])
+        spots.append(corners.reshape(-1, 3) / unit)
+        colors.append(np.clip(color, 0, 1).reshape(-1, 3))
+    spots, colors = np.concatenate(spots), np.concatenate(colors)
+    return spots.astype(np.float32), np.concatenate((colors, np.full((len(colors), 1), 0.94)), 1).astype(np.float32)
+
+
+def arrows(b, scene):
+    """Lines for the loads (pink, down) and for how the ground pushes back (cyan, up)."""
+    unit = scene.unit_settings.scale_length or 1.0
+    size = float(np.linalg.norm(np.ptp(np.concatenate([p.points for p in b.solid]), 0)))
+    ends, tones = [], []
+
+    def arrow(tip, way, long, tone):
+        way = way / max(np.linalg.norm(way), 1e-12)
+        side = np.cross(way, (0.3, 0.5, 0.8))
+        side /= np.linalg.norm(side)
+        tail, head = tip - way * long, 0.22 * long
+        back, other = tip - way * head, np.cross(way, side)
+        for a, c in ((tail, tip), *((tip, back + s * head * 0.5) for s in (side, -side, other, -other))):
+            ends.extend((a, c))
+            tones.extend((tone, tone))
+    nodes = b.frame.nodes
+    back = {n: b.frame.react[n, :3] for n in b.frame.held}
+    top = max([np.linalg.norm(v) for v in back.values()] or [1.0])
+    if len(back) <= 80:
+        for n, v in back.items():
+            f = np.linalg.norm(v)
+            if f > 0.02 * top:
+                long = size * (0.05 + 0.09 * f / top)
+                arrow(nodes[n], v, long, (0.05, 0.72, 0.95, 1.0))
+    heavy = {}
+    for w, _share, spots in b.resting:
+        heavy[w.name] = w
+    for w in heavy.values():
+        arrow(w.middle * (1, 1, 0) + np.array([0, 0, w.corners()[:, 2].min()]), np.array([b.side[0], b.side[1], -1.0]), size * 0.12, (1.0, 0.36, 0.62, 1.0))
+    for force, spots in b.pushes:
+        if np.linalg.norm(force) > 0:
+            arrow(sum(nodes[n] * k for n, k in spots), force, size * 0.13, (1.0, 0.36, 0.62, 1.0))
+    return np.array(ends, np.float32).reshape(-1, 3) / unit, np.array(tones, np.float32).reshape(-1, 4)
+
+
+def _batch(kind, spots, colors):
+    import gpu
+    look = gpu.types.GPUVertFormat()
+    look.attr_add(id="pos", comp_type='F32', len=3, fetch_mode='FLOAT')
+    look.attr_add(id="color", comp_type='F32', len=4, fetch_mode='FLOAT')
+    held = gpu.types.GPUVertBuf(format=look, len=len(spots))
+    held.attr_fill("pos", np.ascontiguousarray(spots, np.float32))
+    held.attr_fill("color", np.ascontiguousarray(colors, np.float32))
+    return gpu.types.GPUBatch(type=kind, buf=held)
+
+
+def shown(scene):
+    return scene.flow_loads.show and now['building'] is not None and now['building'].ok and now['scene'] == scene.name
+
+
+@pace.timed("Loads in 3D")
+def draw_3d():
+    import gpu
+    scene = bpy.context.scene
+    space = bpy.context.space_data
+    if not shown(scene) or not space.overlay.show_overlays:
+        return
+    b = now['building']
+    if now['batches'] is None:
+        spots, colors = skin(b, scene)
+        ends, tones = arrows(b, scene)
+        now['batches'] = _batch('TRIS', spots, colors), _batch('LINES', ends, tones) if len(ends) else None
+    body, lines = now['batches']
+    gpu.state.blend_set('ALPHA')
+    gpu.state.depth_test_set('LESS_EQUAL')
+    gpu.state.depth_mask_set(True)
+    shader = gpu.shader.from_builtin('SMOOTH_COLOR')
+    shader.bind()
+    body.draw(shader)
+    if lines:
+        gpu.state.depth_test_set('NONE')
+        shader = gpu.shader.from_builtin('POLYLINE_FLAT_COLOR')
+        shader.bind()
+        shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+        shader.uniform_float("lineWidth", 2.6 * bpy.context.preferences.system.ui_scale)
+        lines.draw(shader)
+    gpu.state.depth_mask_set(False)
+    gpu.state.depth_test_set('NONE')
+    gpu.state.blend_set('NONE')
+
+
+@pace.timed("Loads scale")
+def draw_scale():
+    """The scale of colors, in a corner of the 3D view."""
+    from . import guide, holo
+    from .canvas import Canvas
+    context = bpy.context
+    scene = context.scene
+    if not shown(scene) or not context.space_data.overlay.show_overlays or context.region.width < 480:
+        return
+    b, ui = now['building'], context.preferences.system.ui_scale
+    pen = Canvas(ui)
+    left = max([r.width for r in context.area.regions if r.type == 'TOOLS'] or [0]) + 20 * ui
+    wide, tall, low = 268 * ui, 76 * ui, 22 * ui
+    worst = max(b.solid, key=lambda p: p.use)
+    bad = bool(b.loose) or b.use > 1
+    tone = tuple(shade(1.0 if bad else 0.4))
+    holo.panel(pen, left, low, left + wide, low + tall, tone, ui, 0.3, 10, deep=False)
+    title = f"{len(b.loose)} not held" if b.loose else f"Uses {b.use:.0%} of the allowed strength"
+    pen.text(left + 14 * ui, low + tall - 22 * ui, pen.fit(title, 12 * ui, wide - 28 * ui, 0, True), 12 * ui, (*guide.INK, 1), True)
+    line = f"{b.loose[0]} touches nothing that holds it" if b.loose else f"{worst.name} is the hardest at work. Bending x{larger(scene.flow_loads, b):,.0f}"
+    pen.text(left + 14 * ui, low + tall - 38 * ui, pen.fit(line, 9.5 * ui, wide - 28 * ui), 9.5 * ui, (*guide.SOFT, 1))
+    a, n = left + 14 * ui, 40
+    each = (wide - 28 * ui) / n
+    for k in range(n):
+        pen.box(a + k * each, low + 20 * ui, a + (k + 1) * each + 0.5, low + 27 * ui, (*shade(1.25 * (k + 0.5) / n), 1))
+    for share, text in ((0, "0"), (0.5, "50%"), (1.0, "Allowed")):
+        x = a + share / 1.25 * n * each
+        pen.line([(x, low + 17 * ui), (x, low + 29 * ui)], (*guide.INK, 0.6))
+        pen.text(x - (0 if not share else pen.wide(text, 8 * ui) / 2), low + 7 * ui, text, 8 * ui, (*guide.INK, 0.9))
+    pen.draw(1.3)
+
+
+def dress(scene):
+    """The meshes themselves show as wires, because the colored ones take their place."""
+    b = now['building']
+    names = {p.name for p in b.solid} if b and b.ok else set()
+    want = 'WIRE' if scene.flow_loads.wires else 'BOUNDS'
+    for o in scene.objects:
+        if o.name in names:
+            if SHOWN not in o:
+                o[SHOWN] = o.display_type
+            if o.display_type != want:
+                o.display_type = want
+        elif SHOWN in o:
+            o.display_type = o[SHOWN]
+            del o[SHOWN]
+
+
+def undress():
+    for o in bpy.data.objects:
+        if SHOWN in o:
+            o.display_type = o[SHOWN]
+            del o[SHOWN]
+
+
+def repaint():
+    now['batches'] = None
+    scene = bpy.context.scene
+    if shown(scene) and not bpy.app.background:
+        dress(scene)
+    redraw()
+
+
+def redraw():
+    from . import loads_view
+    for w in bpy.context.window_manager.windows if bpy.context.window_manager else ():
+        for area in w.screen.areas:
+            if area.type == 'VIEW_3D':
+                area.tag_redraw()
+    loads_view.redraw()
+
+
+# ---- following the scene
+
+@pace.timed("Loads timer")
+def tick():
+    try:
+        scene = bpy.context.scene
+        if scene is None or bpy.context.mode != 'OBJECT' or now['busy']:
+            return 0.3
+        at = time.perf_counter()
+        live = now['building'] is not None and bool(now['loads'] and now['loads'][0]) and at - now['checked'] > 0.5
+        if not (now['touched'] or live and scene.flow_loads.fluids and tanks(scene)):
+            return 0.15
+        if now['touched'] and not members(scene) and now['building'] is None:
+            now['touched'] = False
+            return 0.3
+        if min(pace.rests(), at - now['moved']) < WAIT and now['took'] > 0.03:      # something is being dragged
+            return 0.06
+        now['busy'] = True
+        work(scene)
+    except ReferenceError:
+        now['touched'] = True
+    finally:
+        now['busy'] = False
+    return min(max(0.1, 2 * now['took']), 1.0)
+
+
+@persistent
+def _on_change(scene, depsgraph):
+    if now['busy']:
+        return
+    for u in depsgraph.updates:
+        thing = u.id
+        if isinstance(thing, bpy.types.Object):
+            if (u.is_updated_transform or u.is_updated_geometry) and (thing.flow_load.use != 'NONE' or thing.flow_part.role == 'TANK' and now['building']):
+                now.update(touched=True, moved=time.perf_counter())
+                return
+        elif isinstance(thing, bpy.types.Scene) and now['building'] and {p.name for p in now['building'].solid} - set(scene.objects.keys()):
+            now['touched'] = True
+            return
+
+
+@persistent
+def _on_load(*_):
+    now.update(building=None, key=None, loads=None, scene=None, touched=True, fault='', batches=None)
+
+
+@persistent
+def _on_undo(*_):
+    now['touched'] = True
+
+
+@persistent
+def _before_save(*_):
+    undress()               # so that the file looks right without SimBlend too
+
+
+@persistent
+def _after_save(*_):
+    scene = bpy.context.scene
+    if scene and shown(scene) and not bpy.app.background:
+        dress(scene)
+
+
+def _hooks():
+    on = bpy.app.handlers
+    return ((on.depsgraph_update_post, _on_change), (on.load_post, _on_load), (on.undo_post, _on_undo), (on.redo_post, _on_undo),
+            (on.save_pre, _before_save), (on.save_post, _after_save))
+
+
+def result(scene):
+    """The answer as plain numbers in SI units, for the API and for assistants."""
+    b = work(scene)
+    if b is None or not b.ok:
+        return {'found': False, 'text': now['fault'] or "No mesh is part of a structure yet"}
+    pieces = {}
+    for p in b.solid:
+        row = {'kind': p.word, 'material': p.stuff.name, 'use': round(p.use, 4), 'verdict': verdict(p, b)[0], 'advice': advice(p, b), 'kg': round(p.weight, 3), 'bends_mm': round(p.sag * 1000, 4)}
+        if p.kind == 'BEAM':
+            row.update(length_m=round(p.long, 4), moment_nm=round(float(np.hypot(p.force[4], p.force[5]).max()), 3), shear_n=round(float(np.hypot(p.force[1], p.force[2]).max()), 3),
+                       axial_n=round(float(p.force[0][np.abs(p.force[0]).argmax()]), 3), stress_mpa=round(float(max(p.stress_high.max(), -p.stress_low.min())) / 1e6, 4))
+        else:
+            row.update(thick_m=round(p.thick, 4), moment_nm_per_m=round(float(np.abs(p.bent[..., :2]).max()), 3), stress_mpa=round(float(p.stress.max()) / 1e6, 4))
+        pieces[p.name] = row
+    return {'found': True, 'use': round(b.use, 4), 'not_held': b.loose, 'in_the_air': [n for _k, n in b.notes], 'load_n': round(-b.carried, 2), 'ground_n': round(b.stood, 2),
+            'moves_mm': round(b.sway * 1000, 4), 'buckles_at': None if b.factor is None else round(float(b.factor), 3), 'pieces': pieces}
+
+
+# ---- adding pieces
+
+def _ring(*points):
+    return [(y * INCH, z * INCH) for y, z in points]
+
+
+def _box(w, h):
+    return _ring((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))
+
+
+def _wide(d, b, tf, tw):
+    a, h, w = b / 2, d / 2, tw / 2
+    return _ring((-a, -h), (a, -h), (a, -h + tf), (w, -h + tf), (w, h - tf), (a, h - tf), (a, h), (-a, h), (-a, h - tf), (-w, h - tf), (-w, -h + tf), (-a, -h + tf))
+
+
+# (name, outline, hole, length in ft, stands, material, icon)
+PROFILES = {
+    'W12': ("Steel Beam W12x26", _wide(12.2, 6.49, 0.38, 0.23), None, 16, False, 'STEEL'),
+    'W8': ("Steel Column W8x31", _wide(8.0, 8.0, 0.435, 0.285), None, 10, True, 'STEEL'),
+    'TUBE': ("Steel Tube 4x4x1/4", _box(4, 4), _box(3.5, 3.5), 8, True, 'STEEL'),
+    'JOIST': ("Lumber 2x10", _box(1.5, 9.25), None, 12, False, 'FIR'),
+    'POST': ("Lumber Post 4x4", _box(3.5, 3.5), None, 8, True, 'FIR'),
+    'GLULAM': ("Glued Beam 5x12", _box(5.125, 12), None, 20, False, 'GLULAM'),
+    'PILLAR': ("Concrete Column 12x12", _box(12, 12), None, 10, True, 'CONCRETE'),
+}
+FLATS = {'SLAB': ("Concrete Slab", (16 * FOOT, 12 * FOOT, 6 * INCH), 'CONCRETE'), 'WALL': ("Brick Wall", (12 * FOOT, 8 * INCH, 9 * FOOT), 'BRICK'),
+         'DECK': ("Wood Deck", (12 * FOOT, 8 * FOOT, 1.5 * INCH), 'FIR'), 'PLATE': ("Steel Plate", (4 * FOOT, 4 * FOOT, 0.375 * INCH), 'MILD')}
+
+
+def profile_mesh(name, outline, hole, long, stands):
+    """A bar of that outline. It lies along X or stands along Z, with its middle at the origin."""
+    n, rings = len(outline), [outline] + ([hole] if hole else [])
+    points, faces = [], []
+    for ring in rings:
+        for x in (-long / 2, long / 2):
+            points += [(-z, y, x) if stands else (x, y, z) for y, z in ring]
+    for k, ring in enumerate(rings):
+        a, b = 2 * n * k, 2 * n * k + n
+        for i in range(n):
+            j = (i + 1) % n
+            face = (a + i, a + j, b + j, b + i)
+            faces.append(face[::-1] if k == 0 else face)
+    if hole:
+        for i in range(n):
+            j = (i + 1) % n
+            faces += [(i, j, 2 * n + j, 2 * n + i), (n + j, n + i, 3 * n + i, 3 * n + j)]
+    else:
+        faces += [tuple(range(n)), tuple(range(2 * n - 1, n - 1, -1))]
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(points, [], faces)
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(mesh)
+    bm.free()
+    return mesh
+
+
+def _put(context, name, mesh, at, use, material=None, **more):
+    obj = bpy.data.objects.new(name, mesh)
+    context.scene.collection.objects.link(obj)
+    unit = context.scene.unit_settings.scale_length or 1.0
+    if mesh:
+        mesh.transform(Matrix.Scale(1 / unit, 4))
+    obj.location = Vector(at) / unit
+    obj.flow_load.use = use
+    if material:
+        obj.flow_load.material = material
+        obj.color = (*masses.MATERIALS[material].color, 1)
+    for key, value in more.items():
+        setattr(obj.flow_load, key, value)
+    return obj
+
+
+def bar(context, key, at, long=None, name=None, turn=0.0, **more):
+    title, outline, hole, feet, stands, material = PROFILES[key]
+    obj = _put(context, name or title, profile_mesh(title, outline, hole, long or feet * FOOT, stands), at, 'AUTO', material, **more)
+    obj.rotation_euler.z = turn
+    return obj
+
+
+def flat(context, size, material, at, name, use='AUTO', **more):
+    s = np.array(size) / 2
+    points = [tuple(s * (x, y, z)) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(points, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
+    return _put(context, name, mesh, at, use, material, **more)
+
+
+def make(context, key):
+    """One new piece at the 3D cursor, standing on the ground if it can."""
+    unit = context.scene.unit_settings.scale_length or 1.0
+    at = Vector(context.scene.cursor.location) * unit
+    if key in PROFILES:
+        row = PROFILES[key]
+        long = row[3] * FOOT
+        tall = long if row[4] else 2 * max(z for _y, z in row[1])
+        return bar(context, key, at + Vector((0, 0, tall / 2)))
+    if key in FLATS:
+        title, size, material = FLATS[key]
+        return flat(context, size, material, at + Vector((0, 0, size[2] / 2)), title)
+    if key == 'WEIGHT':
+        return flat(context, (0.6, 0.6, 0.6), None, at + Vector((0, 0, 0.3)), "Weight", 'WEIGHT')
+    obj = _put(context, "Push", None, at, 'PUSH')
+    obj.empty_display_type, obj.empty_display_size = 'SINGLE_ARROW', 0.5 / unit
+    obj.rotation_euler.x = math.pi         # the arrow of an empty points along its Z
+    return obj
+
+
+def example(context, key):
+    """Ready-made structures to learn from. Returns the piece to look at first."""
+    base = Vector(context.scene.cursor.location) * (context.scene.unit_settings.scale_length or 1.0)
+    base.z = context.scene.flow_loads.level
+    if key == 'STAND':          # a tank on a wooden stand
+        post, joist = 3.5 * INCH, 9.25 * INCH
+        x, y, tall = 1.0, 0.45, 0.8
+        for a in (-1, 1):
+            for b in (-1, 1):
+                bar(context, 'POST', base + Vector((a * x, b * y, tall / 2)), tall, "Stand Post")
+            bar(context, 'JOIST', base + Vector((0, a * y, tall + joist / 2)), 2 * x + post, "Stand Beam")
+        deck = flat(context, (2 * x + post, 2 * y + post, 1.5 * INCH), 'FIR', base + Vector((0, 0, tall + joist + 0.75 * INCH)), "Stand Deck")
+        from . import examples
+        old = context.scene.cursor.location.copy()
+        context.scene.cursor.location = (0, 0, 0)
+        try:
+            top = base + Vector((0, 0, tall + joist + 1.5 * INCH + 0.3))
+            tank = examples.box(context, "Fish Tank", 'TANK', tuple(top), (1.6, 0.8, 0.6), fill=85)
+        finally:
+            context.scene.cursor.location = old
+        tank.flow_load.mass = 45.0
+        return deck
+    x, y, tall = 8 * FOOT, 6 * FOOT, 10 * FOOT      # a steel frame with a floor on it
+    deep, thick = 12.2 * INCH, 6 * INCH
+    first = None
+    for a in (-1, 1):
+        for b in (-1, 1):
+            bar(context, 'W8', base + Vector((a * x, b * y, tall / 2)), tall, "Column")
+        first = bar(context, 'W12', base + Vector((0, a * y, tall + deep / 2)), 2 * x + 8 * INCH, "Main Beam")
+        bar(context, 'W12', base + Vector((a * x, 0, tall + deep / 2)), 2 * y - 6.49 * INCH, "Cross Beam", math.pi / 2)
+    flat(context, (2 * x + 8 * INCH, 2 * y + 8 * INCH, thick), 'CONCRETE', base + Vector((0, 0, tall + deep + thick / 2)), "Floor", floor='OFFICE')
+    flat(context, (1.0, 1.0, 1.2), None, base + Vector((0.9, 0.4, tall + deep + thick + 0.6)), "Machine", 'WEIGHT', mass=1500.0)
+    return first
+
+
+def _select(context, objs, active=None):
+    for o in context.selected_objects:
+        o.select_set(False)
+    for o in objs:
+        o.select_set(True)
+    context.view_layer.objects.active = active or (objs[-1] if objs else None)
+
+
+class _InObjectMode:
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT'
+
+
+class FLOW_OT_load_add(_InObjectMode, bpy.types.Operator):
+    bl_idname = "flow_sim.load_add"
+    bl_label = "Add to the Structure"
+    bl_description = "Put a beam, column, slab, wall or weight at the 3D cursor"
+    kind: StringProperty(default='W12', options={'HIDDEN'})
+
+    def execute(self, context):
+        obj = make(context, self.kind)
+        _select(context, [obj])
+        now['touched'] = True
+        return {'FINISHED'}
+
+
+class FLOW_OT_load_example(_InObjectMode, bpy.types.Operator):
+    bl_idname = "flow_sim.load_example"
+    bl_label = "Example Structure"
+    bl_description = "Build a structure to try things on, at the 3D cursor"
+    kind: EnumProperty(items=(('FRAME', "Steel Frame with a Floor", "Four columns, beams and a concrete floor with a machine on it"),
+                              ('STAND', "Wooden Stand with a Fish Tank", "The weight of the water follows the fluid simulation")))
+
+    def execute(self, context):
+        before = set(context.scene.objects)
+        obj = example(context, self.kind)
+        _select(context, [o for o in context.scene.objects if o not in before], obj)
+        now['touched'] = True
+        return {'FINISHED'}
+
+
+class FLOW_OT_load_use(_InObjectMode, bpy.types.Operator):
+    bl_idname = "flow_sim.load_use"
+    bl_label = "Use Selected Meshes"
+    bl_description = "Make the selected meshes part of the structure. What touches is joined"
+    kind: EnumProperty(items=USES, default='AUTO')
+
+    def execute(self, context):
+        found = [o for o in context.selected_objects if o.type == 'MESH' or self.kind in {'PUSH', 'NONE'}]
+        if not found:
+            self.report({'ERROR'}, "Select one or more meshes first")
+            return {'CANCELLED'}
+        for o in found:
+            o.flow_load.use = self.kind
+        return {'FINISHED'}
+
+
+class FLOW_OT_load_copy(_InObjectMode, bpy.types.Operator):
+    bl_idname = "flow_sim.load_copy"
+    bl_label = "Copy to Other Selected"
+    bl_description = "Give the other selected objects the same use, material and loads"
+
+    def execute(self, context):
+        a = context.object.flow_load
+        for o in context.selected_objects:
+            if o != context.object:
+                for key in ('use', 'material', 'pinned', 'area', 'line', 'mass', 'force'):
+                    setattr(o.flow_load, key, getattr(a, key))
+        return {'FINISHED'}
+
+
+class FLOW_MT_load_add(bpy.types.Menu):
+    bl_idname = "FLOW_MT_load_add"
+    bl_label = "Structure"
+
+    def draw(self, _context):
+        col = self.layout
+        for key, row in PROFILES.items():
+            col.operator("flow_sim.load_add", text=row[0], icon='MESH_CUBE').kind = key
+        col.separator()
+        for key, row in FLATS.items():
+            col.operator("flow_sim.load_add", text=row[0], icon='MESH_PLANE').kind = key
+        col.separator()
+        col.operator("flow_sim.load_add", text="Weight", icon='IMPORT').kind = 'WEIGHT'
+        col.operator("flow_sim.load_add", text="Push", icon='EMPTY_SINGLE_ARROW').kind = 'PUSH'
+        col.separator()
+        for key, name in (('FRAME', "Example: Steel Frame with a Floor"), ('STAND', "Example: Wooden Stand with a Fish Tank")):
+            col.operator("flow_sim.load_example", text=name, icon='PRESET').kind = key
+
+
+def draw_settings(layout, context):
+    """What the selected object does in the structure, and the settings of all."""
+    s, obj = context.scene.flow_loads, context.object
+    layout.use_property_split = True
+    if obj is not None and (obj.type == 'MESH' or obj.type == 'EMPTY'):
+        l = obj.flow_load
+        col = layout.column()
+        col.prop(l, "use", text=obj.name)
+        if l.use in {'AUTO', 'BEAM', 'PLATE'}:
+            col.prop(l, "material")
+            col.label(text=masses.MATERIALS[l.material].note)
+            col.prop(l, "pinned")
+            b = now['building']
+            p = next((p for p in b.solid if p.name == obj.name), None) if b else None
+            if p is None or p.kind == 'PLATE':
+                col.prop(l, "floor")
+                col.prop(l, "area_kpa" if s.metric else "area_psf")
+            if p is None or p.kind == 'BEAM':
+                col.prop(l, "line_knm" if s.metric else "line_plf")
+            if p is not None and b.ok:
+                col.label(text=f"{p.word}: uses {p.use:.0%}. {verdict(p, b)[1]}", icon='CHECKMARK' if p.use <= 1 and p.name not in b.loose else 'ERROR')
+        elif l.use == 'WEIGHT' or l.use == 'NONE' and obj.type == 'MESH' and obj.flow_part.role == 'TANK' and now['building']:
+            col.prop(l, "mass_kg" if s.metric else "mass_lb", text=("Empty Tank" if l.use == 'NONE' else "Weight") + (" (kg)" if s.metric else " (lb)"))
+        elif l.use == 'PUSH':
+            col.prop(l, "force_kn" if s.metric else "force_lb")
+        if l.use != 'NONE' and len(context.selected_objects) > 1:
+            col.operator("flow_sim.load_copy")
+        layout.separator()
+    if now['fault']:
+        layout.label(text=now['fault'], icon='ERROR')
+    row = layout.row(align=True)
+    row.scale_y = 1.3
+    row.prop(s, "show", toggle=True, icon='HIDE_OFF' if s.show else 'HIDE_ON')
+    row.menu("FLOW_MT_load_add", text="Add", icon='ADD')
+    col = layout.column()
+    col.prop(s, "own_weight")
+    col.prop(s, "fluids")
+    col.prop(s, "ground")
+    if s.ground:
+        col.prop(s, "level")
+    col.prop(s, "side")
+    if s.side:
+        col.prop(s, "side_angle")
+    col.prop(s, "auto_bend")
+    if not s.auto_bend:
+        col.prop(s, "bend")
+    col.prop(s, "wires")
+    col.prop(s, "metric")
+    col.row().prop(s, "detail", expand=True)
+
+
+CLASSES = (FlowLoad, FlowLoads, FLOW_OT_load_add, FLOW_OT_load_example, FLOW_OT_load_use, FLOW_OT_load_copy, FLOW_MT_load_add)
+_handles = []
+
+
+def _menu(self, context):
+    if context.mode == 'OBJECT':
+        self.layout.menu("FLOW_MT_load_add", icon='MOD_BUILD')
+
+
+def start():
+    bpy.types.Object.flow_load = PointerProperty(type=FlowLoad)
+    bpy.types.Scene.flow_loads = PointerProperty(type=FlowLoads)
+    for handlers, func in _hooks():
+        handlers.append(func)
+    bpy.types.VIEW3D_MT_add.append(_menu)
+    if not bpy.app.background:
+        _handles.append(bpy.types.SpaceView3D.draw_handler_add(draw_3d, (), 'WINDOW', 'POST_VIEW'))
+        _handles.append(bpy.types.SpaceView3D.draw_handler_add(draw_scale, (), 'WINDOW', 'POST_PIXEL'))
+        bpy.app.timers.register(tick, first_interval=0.5, persistent=True)
+
+
+def stop():
+    if bpy.app.timers.is_registered(tick):
+        bpy.app.timers.unregister(tick)
+    for handle in _handles:
+        bpy.types.SpaceView3D.draw_handler_remove(handle, 'WINDOW')
+    _handles.clear()
+    bpy.types.VIEW3D_MT_add.remove(_menu)
+    for handlers, func in _hooks():
+        if func in handlers:
+            handlers.remove(func)
+    undress()
+    now.update(building=None, key=None, loads=None, batches=None)
+    del bpy.types.Object.flow_load
+    del bpy.types.Scene.flow_loads

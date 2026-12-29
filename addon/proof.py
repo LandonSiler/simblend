@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The accuracy check: builds small circuits, pipes and mixtures and compares what comes out with independent answers.
 
-None of the expected values comes from SimBlend. They are from handbooks, from laws that can be worked out by hand, or from three free programs
+None of the expected values comes from SimBlend. They are from handbooks, from laws that can be worked out by hand, or from four free programs
 whose input files are in the proof folder, so anyone can run them again. It runs in a hidden Blender, so an open scene is never touched.
 Press Check the Numbers in the Sim tab, under Accuracy Check.
 """
@@ -36,6 +36,12 @@ SOURCES = {     # key: (name, link, how to look it up)
     'emerson': ("Emerson and others 1975, quoted by the US EPA", "https://www.waterboards.ca.gov/waterrights/water_issues/programs/bay_delta/docs/cmnt081712/srcsd/usepa99update.pdf",
                 "Share = 1 / (1 + 10^(0.09018 + 2729.92 / T - pH))"),
     'ebeling': ("Ebeling and others 2006, stoichiometry of nitrifiers", "", "4.18 g of oxygen and 7.05 g of alkalinity for each g of nitrogen"),
+    'opensees': ("OpenSees, University of California, Berkeley", "https://opensees.berkeley.edu", "Run proof/frames.py after: pip install openseespy"),
+    'purdue': ("Prof. Varma, Purdue University, CE 470, Chapter 4", "https://engineering.purdue.edu/~ahvarma/CE%20470/S17-CE470-AISC/Chapter-4/CE470-Ch-4-Compression-Design-K=1.pdf", "Examples 4.2 and 4.6, by the AISC steel code"),
+    'tedds': ("Trimble Tekla Tedds, verification of a wood column", "https://help.trimble.com/doc/tekla-tedds/2026/ver_verification_example_axial_compression_of_wood_column_asd", "Its column stability factor CP, by the NDS"),
+    'mst': ("Missouri S&T, timber problem 7.11", "https://web.mst.edu/jthomas/classes/5260/problem/07/011/index.html", "Its column stability factor CP, by the NDS"),
+    'timoshenko': ("Timoshenko and Woinowsky-Krieger, Theory of Plates and Shells", "", "Tables 8 and 35"),
+    'aisc': ("AISC Steel Construction Manual, table 1-1", "", "W12x26. The table counts the round corners between web and flange, which the mesh does not have"),
     'timmons': ("Timmons and Ebeling, Recirculating Aquaculture", "", "Ammonia = feed x protein share x 0.092"),
 }
 
@@ -81,6 +87,11 @@ class Bench:
     def column(self, sim, name, what, domain='ELECTRIC'):
         k = list(sim.parts[domain]).index(name)
         return np.array(sim.record[domain]['table'])[:, k, self.model.COLUMNS.index(what)]
+
+    def charge(self, sim, name):
+        """Coulombs of the whole run. The first frame already takes one of the small steps."""
+        amps = self.column(sim, name, 'flow')
+        return amps[1:].mean() * ((len(amps) - 1) * sim.step_seconds + sim.dt)
 
     @staticmethod
     def times(sim, count):
@@ -170,12 +181,12 @@ def circuits(b):
     s = b.run([_source(6), ('E', 'CELL', 2, dict(anode='PLATINUM', cathode='PLATINUM', plate_cm2=20, gap_cm=2, tank='T')), ('T', 'TANK', 5, dict(tank, sealed=True, contents={'Na2SO4': 50}))],
               [('G', 'E.IN')], 1800, 720)
     part, engine = s.parts['FLUID']['T'], s.engine
-    charge = b.column(s, 'E', 'flow').sum() * s.step_seconds
+    charge = b.charge(s, 'E')
     b.row(area, "Hydrogen from water that a current splits, half an hour", (part.still.get('gas H2', 0) + s.conc[part.nodes[0]][engine.at['H2']] * part.volume * 1000) * 1000,
           charge / 2 / 96485.33 * 1000, "mmol", 'law', 1.0, "Faraday: n = I t / (2 F)")
     s = b.run([_source(1), ('E', 'CELL', 2, dict(anode='COPPER', cathode='COPPER', plate_cm2=20, gap_cm=2, tank='T')), ('T', 'TANK', 5, dict(tank, contents={'CuSO4': 80, 'H2SO4': 20}))],
               [('G', 'E.IN')], 1800, 720)
-    charge = b.column(s, 'E', 'flow').sum() * s.step_seconds
+    charge = b.charge(s, 'E')
     b.row(area, "Copper that a current plates", s.parts['FLUID']['T'].still['Cu'] * 63.546, charge / 2 / 96485.33 * 63.546, "g", 'law', 1.0, "Faraday: m = I t M / (2 F)")
     s = b.run([('V', 'LOAD', 0, dict(volts=1, watts=0.01)), ('E', 'CELL', 2, dict(anode='ZINC', cathode='COPPER', plate_cm2=50, gap_cm=1, tank='T', second_tank='U')),
                ('T', 'TANK', 5, dict(tank, fill=80, contents={'ZnSO4': 161.4})), ('U', 'TANK', 7, dict(tank, fill=80, contents={'CuSO4': 159.6}))], [('V', 'E.IN')], 0.4)
@@ -324,10 +335,83 @@ def aquaponics(b):
     b.row(area, "Ammonia nitrogen from a kg of feed with 32% protein", feed['elements_g_per_kg']['N'] * out, 1000 * 0.32 * 0.092, "g", 'timmons', 8.0)
 
 
+def _block(b, name, middle, size, **more):
+    s = np.array(size) / 2
+    points = np.array([(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]) * s + middle
+    faces = (0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)
+    return b.building.Piece(name, points, [t for q in faces for t in ((q[0], q[1], q[2]), (q[0], q[2], q[3]))], np.eye(3), **more)
+
+
+def structures(b):
+    area = "Loads"
+    b.building, statics, masses = (importlib.import_module(f"{b.package}.{n}") for n in ('building', 'statics', 'masses'))
+    block, Building = lambda *a, **m: _block(b, *a, **m), b.building.Building
+    E, G_ = 29000 * masses.KSI, 29000 * masses.KSI / 2.6
+    # One bar
+    build = Building([block("Post", (0, 0, 1.5), (0.1, 0.1, 3))], own_weight=False).solve(pushes=[((0, 0, 3), (1000, 0, 0))])
+    post, inertia = build.solid[0], 0.1 ** 4 / 12
+    b.row(area, "Steel post of 0.1 x 0.1 x 3 m, 1 kN sideways on its top: moves by", post.shift * 1000, (1000 * 27 / (3 * E * inertia) + 1000 * 3 / (G_ * 0.01 * 5 / 6)) * 1000, "mm", 'law', 0.1, "P L^3 / (3 E I) + P L / (G A 5/6)")
+    b.row(area, "Stress at its foot", post.stress_high.max() / 1e6, 3000 * 0.05 / inertia / 1e6, "MPa", 'law', 0.1, "M c / I")
+    build = Building([block("Post", (0, 0, 1.5), (0.1, 0.1, 3))], own_weight=False).solve(pushes=[((0, 0, 3), (0, 0, -1000))])
+    b.row(area, "Load that buckles that post, free at its top", build.factor, math.pi ** 2 * E * inertia / 36 / 1000, "kN", 'law', 0.5, "Euler: pi^2 E I / (2 L)^2")
+    build = Building([block("Post", (0, 0, 1.5), (0.1, 0.1, 3), material='FIR')]).solve()
+    b.row(area, "What the ground carries below a wooden post of that size", build.stood, 0.03 * 510 * 9.80665, "N", 'law', 0.1, "volume x density x g")
+    # A beam on two rocks, hinged
+    rocks = [block("Rock", (x, 0, -0.1), (0.02, 0.4, 0.2), kind='SUPPORT') for x in (0, 4)]
+    beam = block("Beam", (2, 0, 0.1), (4.0, 0.1, 0.2), pinned=True, line_load=5000)
+    build = Building([beam, *rocks], on_ground=False, own_weight=False, gap=0.001).solve()
+    span = float(np.ptp([build.frame.nodes[n][0] for n in build.frame.held]))
+    b.row(area, "Beam of 0.1 x 0.2 x 4 m on two hinges, 5 kN on each meter: bending in its middle", build.solid[0].force[4].max() / 1000, 5 * span ** 2 / 8 - 5 * ((4 - span) / 2) ** 2 / 2, "kN m", 'law', 0.5, "q L^2 / 8, less what the ends that stick out take away")
+    # Two structures in OpenSees
+    leg = lambda n, x, y, s, h: block(n, (x, y, h / 2), (s, s, h))
+    build = Building([leg("A", 0, 0, 0.12, 3), leg("B", 4, 0, 0.12, 3), block("T", (2, 0, 3.1), (4.12, 0.1, 0.2))], own_weight=False)
+    build.solve(pushes=[((2, 0, 3.1), (0, 0, -20000)), ((-0.06, 0, 3.1), (5000, 0, 0))])
+    a, c, top = build.solid
+    name = "Steel frame of two columns and a beam, 20 kN down and 5 kN sideways: "
+    b.row(area, name + "beam goes down by", -build.moved(top, [(2, 0, 3.1)])[0][0, 2] * 1000, 1.3792740, "mm", 'opensees', 0.5, "frame()")
+    b.row(area, name + "sways by", build.moved(top, [(-0.06, 0, 3.1)])[0][0, 0] * 1000, 1.9448922, "mm", 'opensees', 0.5, "frame()")
+    for foot, k, want, what, unit in ((a, 2, 8110.265, "left foot pushes up", "N"), (c, 2, 11889.735, "right foot pushes up", "N"), (a, 4, -1829.814, "bending of the left foot", "N m"), (c, 4, -6111.245, "bending of the right foot", "N m")):
+        b.row(area, name + what, build.frame.react[foot.nodes[0]][k], want, unit, 'opensees', 0.5, "frame()")
+    legs = [leg(f"L{k}", x, y, 0.06, 0.8) for k, (x, y) in enumerate(((0.1, 0.1), (1.5, 0.1), (1.5, 1.1), (0.1, 1.1)))]
+    build = Building([*legs, block("Plate", (0.8, 0.6, 0.81), (1.6, 1.2, 0.02), area_load=10000)], own_weight=False).solve()
+    name = "Steel plate of 20 mm on four legs, 10 kN/m2: "
+    b.row(area, name + "goes down in its middle by", -build.moved(build.solid[-1], [(0.8, 0.6, 0.81)])[0][0, 2] * 1000, 1.3943047, "mm", 'opensees', 5.0, "table()")
+    b.row(area, name + "bending at the foot of a leg", build.frame.react[build.solid[0].nodes[0]][4], 380.777, "N m", 'opensees', 2.0, "table()")
+    # Plates from the tables
+    for edge, name, move, bend in ((0, "resting on all edges", 0.00406, 0.0479), (1, "with clamped edges", 0.00126, 0.0231)):
+        f, n = statics.Frame(), 16
+        for i in range(n + 1):
+            for j in range(n + 1):
+                f.node((2 * i / n, 2 * j / n, 0))
+                if i in (0, n) or j in (0, n):
+                    f.hold(i * (n + 1) + j, range(6) if edge else (0, 1, 2, 5, *((3,) if i in (0, n) else ()), *((4,) if j in (0, n) else ())))
+        for i in range(n):
+            for j in range(n):
+                f.shell([(i + x) * (n + 1) + j + y for x, y in ((0, 0), (1, 0), (1, 1), (0, 1))], 0.01, E, 0.3, load=(0, 0, -1000))
+        f.solve()
+        stiff = E * 1e-6 / 12 / 0.91
+        b.row(area, f"Square plate {name}: middle goes down", -f.u[8 * 17 + 8, 2] * stiff / 1000 / 16, move, "q a^4 / D", 'timoshenko', 1.0)
+        b.row(area, f"Square plate {name}: bending in the middle", f.moment_shell(8 * 16 + 8, -1, -1)[0][0] / 4000, bend, "q a^2", 'timoshenko', 1.5)
+    # Shapes and the rules of the codes
+    loads = importlib.import_module(f"{b.package}.loads")
+    ring = np.array(loads._wide(12.2, 6.49, 0.38, 0.23))
+    s, i = masses.Shape(np.stack((ring, np.roll(ring, -1, 0)), 1)), masses.INCH
+    for what, got, want, unit in (("area", s.area / i ** 2, 7.65, "in2"), ("I of the strong axis", s.iy / i ** 4, 204, "in4"), ("I of the weak axis", s.iz / i ** 4, 17.3, "in4"),
+                                  ("section modulus", s.modulus()[0] / i ** 3, 33.4, "in3"), ("weak radius of gyration", s.radius[1] / i, 1.51, "in")):
+        b.row(area, f"Steel beam W12x26: {what}", got, want, unit, 'aisc', 2.0)
+    steel, wood = masses.MATERIALS, lambda push, least: masses._wood("", 1.6e6, least, 500, 575, push, 900, 180, (0, 0, 0), "")
+    for kind, slim, want, what in (('MILD', 96.77, 21.99, "W14x74 of A36 steel, KL/r 96.8"), ('STEEL', 87.43, 28.59, "WT12x81 of A992 steel, KL/r 87.4")):
+        b.row(area, f"Critical stress of a column, {what}", masses.allowed_push(steel[kind], slim, 1) * 1.67 / masses.KSI, want, "ksi", 'purdue', 0.5, "AISC 360, E3")
+    for size, long, push, least, want, source in ((3.5, 120, 1450, 0.51e6, 0.232, 'tedds'), (5.5, 120, 525, 0.44e6, 0.801, 'tedds'), (3.5, 36, 1725, 0.62e6, 0.9116, 'mst'), (3.5, 72, 1725, 0.62e6, 0.5576, 'mst'),
+                                                  (3.5, 108, 1725, 0.62e6, 0.2872, 'mst'), (3.5, 144, 1725, 0.62e6, 0.1678, 'mst')):
+        m = wood(push, least)
+        b.row(area, f"Wood post of {size} in and {long / 12:g} ft, share of its strength that buckling leaves", masses.allowed_push(m, long, size / math.sqrt(12)) / m.push, want, "", source, 0.5, "NDS 3.7.1")
+
+
 def everything(package, tell=print):
     """All rows, area by area."""
     b = Bench(package)
-    for part in (circuits, pipes, heat, mixtures, conducting, aquaponics):
+    for part in (circuits, pipes, heat, mixtures, conducting, aquaponics, structures):
         before = time.perf_counter()
         part(b)
         tell(f"{part.__name__}: {time.perf_counter() - before:.1f} s")

@@ -48,6 +48,7 @@ The Sim page of the sidebar has **Save as JSON** and **Load JSON**, for the same
 | `repair(number)` | Carries out a fix that `examine` offered |
 | `chemistry(find="")` | The chemicals and reactions of the library with these words or this formula, each with what it does and an example |
 | `mix(contents, seconds=None, celsius=20)` | Tries `{chemical: grams}` in one liter of water, apart from the scene: pH, heat, gases, solids, and `known`, which is false when there is no known reaction |
+| `structure()` | How hard the beams, columns, slabs and walls of the scene work. `use` is the share of the allowed strength for each piece, 1 is the limit. Also bending, stress, what is not held, and `buckles_at`, how many times the present load would make it buckle. SI units. A mesh joins the structure with `obj.flow_load.use = 'AUTO'`, and `obj.flow_load.material` is one of STEEL, MILD, ALUMINIUM, FIR, GLULAM, CONCRETE and BRICK |
 | `modules(find="")` | Saved and ready-made modules, or those with these words in them, as `key`, `name`, `line`, `about`, `notes`, `ports`, `own`, `kinds` and `contains` |
 | `add_module(name, at=None)` | Adds one, by its name or key. `at` is the place of its middle, or None for a free one. Returns `{name: object}` |
 | `save_module(name, line="", about="", notes="", author="", names=None)` | Keeps the named parts, or all, as a module. Returns its key |

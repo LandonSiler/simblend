@@ -1,4 +1,4 @@
-# SimBlend 0.26.0
+# SimBlend 0.27.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.26.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.27.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -54,7 +54,7 @@ You can turn that off in the add-on's preferences. In other files, press Open Si
   the electricity are drawn.
 - **Bottom:** the node editor. Each node is one part and belongs to one mesh, and each wire is a
   connection. Its sidebar is open on **Sim**, with all settings of the network and the selected part.
-- The tabs at the top left of the node editor are **Network**, **Breadboard**, **Parts Guide**, **Oscilloscope** and **Modules**. In a narrow editor
+- The tabs at the top left of the node editor are **Network**, **Breadboard**, **Parts Guide**, **Chemistry**, **Structure**, **Oscilloscope**, **Modules** and **Extensions**. In a narrow editor
   those that don't fit are under **More**. You can split the editor to see two of them at once.
 - The same two sidebar pages, Sim and Look, are in the 3D view of every other tab too.
 
@@ -782,6 +782,28 @@ The core only moves things and lets chemicals react. You add what makes or uses 
 **Save as JSON** and **Load JSON** in the Sim page write and build a whole network and breadboard as text. If something in a file is wrong, nothing
 changes and you see what it is. Scripts and add-ons can also build, change, simulate, check and repair. `API.md` explains it.
 
+## Structures and loads
+
+The **Structure** tab shows how much of their strength beams, columns, slabs and walls use.
+
+1. Select meshes and press **Use Selected**, or press **Add** for ready-made ones. **Steel Frame** and **Stand with a Fish Tank** are examples.
+2. Pieces that touch are joined. What touches the ground is held by it.
+3. Choose a material under **Structure** in the Sim page of the sidebar, or under **Settings** in the header.
+
+A long mesh works as a beam or column, a flat one as a slab or wall. The cross-section is measured from the mesh, so an I-beam or a tube
+counts as what it is. The colors in the 3D view go from ice blue over violet to pink at 100% of the allowed strength, and orange beyond it. The bending is
+drawn much larger than it is. **Bending** in the page tells how a load tries to fold the beam, and **Shear** how it tries to slice it.
+
+- **Load on Top** and **Used As** put an even load on a slab, such as 40 lb/ft2 for a home.
+- **Weight** makes a mesh something that rests on the structure. Weights can stand on each other.
+- **Push** is a force in the direction of an arrow.
+- **Weigh the Tanks:** tanks of the fluid simulation weigh as much as is in them at the moment.
+- **Sideways Push** is a simple stand-in for wind or an earthquake.
+- **Hinged Ends** lets the joints of a piece turn, as with a single bolt.
+
+100% is what designers in the US allow, not where it breaks: steel holds about 1.7 times that, and lumber about 2.1 times. **This is for learning
+and for trying ideas. Have an engineer check anything that people will stand on or under.**
+
 ## How it calculates
 
 - Electricity uses Ohm's law and conservation of current. The return path is assumed, so one cable per
@@ -802,6 +824,8 @@ changes and you see what it is. Scripts and add-ons can also build, change, simu
   digits. With that precision, a test chain of 1,500 parts was up to 0.5 V off. The Aquaponics pack
   needs about 80 milliseconds per frame, because of its chemistry.
 
+- Structures use linear finite elements, as building software does: beams with bending, stretching, twisting and shear, and slabs of small
+  rectangles (MITC4). The limits follow AISC 360 (steel), the NDS (wood), ACI 318 (concrete) and TMS 402 (brick), without their special cases.
 - In water, ions trade H+ and hold on to each other as pairs, with constants of the USGS. What they conduct follows
   from Debye, Hueckel and Onsager, with the size of the ions.
 
@@ -811,18 +835,19 @@ In the Sim tab, open **Accuracy Check** and press **Check the Numbers**. A hidde
 pipes and mixtures and compares them with independent answers. That takes under a minute, and your scene is not
 touched. **Open Report** then shows every number, what was expected, how far off it is and where to look it up.
 
-The expected values come from handbooks, from laws that you can work out by hand, or from three free programs. Their input
+The expected values come from handbooks, from laws that you can work out by hand, or from four free programs. Their input
 files are in the `proof` folder of the add-on, so you can run them too:
 
 | File | Program |
 |---|---|
 | `circuits.cir` | [ngspice](https://ngspice.sourceforge.io): `ngspice -b circuits.cir` |
 | `loops.inp` | [EPANET](https://www.epa.gov/water-research/epanet) of the US EPA |
+| `frames.py` | [OpenSees](https://opensees.berkeley.edu) of UC Berkeley: `pip install openseespy`, then `python frames.py` |
 | `solutions.pqi` | [PHREEQC](https://www.usgs.gov/software/phreeqc-version-3) of the USGS, with `phreeqc.dat` |
 
 Known to be off: solutions above about 1% of salts whose ions have two charges conduct up to 35% too little
 (the report marks these as known limits), and trisodium phosphate 20 to 50% too much. The ripple of a
-rectifier comes out up to 10% too high.
+rectifier comes out up to 10% too high. A slab on slim legs bends about 3% too little at normal detail.
 
 ## What is simplified
 
@@ -846,6 +871,10 @@ rectifier comes out up to 10% too high.
 - A full tank spills, and what spills leaves the calculation.
 - Chemicals react in tanks and pipes, but sources and extension packs only act in tanks.
 - While an extension pack runs the chemistry, your own reactions do not run in that scene.
+- Structures are calm and elastic: nothing swings, cracks, yields or falls, and the ground never sinks. Pieces are straight, and joints never break.
+  Long beams that could tip over sideways, bolts, nails, welds, wind and earthquake rules are not checked. Reinforced concrete is taken to
+  have 1% of steel on the pulled side, and stirrups.
+- Structures show in the 3D view, not in renders.
 - Particle speed is for looks. The numbers do not depend on it.
 
 ## Where the specs come from

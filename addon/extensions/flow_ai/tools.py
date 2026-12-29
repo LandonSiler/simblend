@@ -137,6 +137,8 @@ def _do(job):
         found = core.chemistry(v['find'])
         found = {k: rows[:40] for k, rows in found.items()}
         job.end(_json(found) if any(found.values()) else "The library has nothing like that", short=f"Looked up {v['find'][:30]}")
+    elif name == 'structure':
+        job.end(_json(core.structure(scene)), short="Looked at the structure")
     elif name == 'mix':
         job.end(_json(core.mix(v['contents'], v.get('seconds'), v.get('celsius', 20.0))), short="Tried a mixture: " + ", ".join(v['contents'])[:50])
     elif name == 'add_module':

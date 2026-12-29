@@ -1336,6 +1336,14 @@ def repair(number, undo=True):
     _done(idea.label, undo)
 
 
+# ---- structures
+
+def structure(scene=None):
+    """How hard the beams, columns, slabs and walls of the scene work, in SI units. use: the share of the allowed strength, 1 is the limit."""
+    from . import loads
+    return loads.result(scene or bpy.context.scene)
+
+
 # ---- chemistry
 
 def chemistry(find=""):

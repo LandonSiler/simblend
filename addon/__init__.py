@@ -13,7 +13,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_view, chemistry, components, display, examples, extend, extend_view, field, fix, geometry, grow, leads, live, look, matter, mend, \
+from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_view, chemistry, components, display, examples, extend, extend_view, field, fix, geometry, grow, leads, live, loads, loads_view, look, matter, mend, \
     model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, stepdown, styles, tags, guide, \
     workspace
 from .pace import timed
@@ -1676,6 +1676,14 @@ def _sliders(layout, owner, *keys):
         col.prop(owner, key, slider=True)
 
 
+class FLOW_PT_structure(FlowPanel, bpy.types.Panel):
+    bl_label = "Structure"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        loads.draw_settings(self.layout, context)
+
+
 class FLOW_PT_look(LookPanel, bpy.types.Panel):
     bl_label = "Style"
 
@@ -2216,7 +2224,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
 
 
 CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
-           *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, *modules_view.CLASSES, *extend_view.CLASSES, *chem_view.CLASSES, FlowNet,
+           *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, *modules_view.CLASSES, *extend_view.CLASSES, *chem_view.CLASSES, *loads.CLASSES, *loads_view.CLASSES, FlowNet,
            FLOW_OT_run, FLOW_OT_restart, FLOW_OT_proof, FLOW_OT_proof_open,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
@@ -2225,7 +2233,7 @@ CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSE
            FLOW_OT_surprise, FLOW_OT_reset_style,
            FLOW_OT_select_part, FLOW_OT_check, stepdown.FLOW_OT_step_down, fix.FLOW_OT_fix, slow.FLOW_OT_slow,
            FLOW_PT_network, FLOW_PT_check, FLOW_PT_part, FLOW_PT_links,
-           FLOW_PT_chemistry, FLOW_PT_examples,
+           FLOW_PT_chemistry, FLOW_PT_structure, FLOW_PT_examples,
            FLOW_PT_look, FLOW_PT_color, FLOW_PT_tags, FLOW_PT_display,
            FLOW_MT_selected, FLOW_MT_examples, FLOW_MT_models, FLOW_MT_add_model,
            extend.FlowExtensionSettings, *updater.CLASSES, FlowPreferences, workspace.FLOW_OT_workspace)
@@ -2270,6 +2278,8 @@ def register():
     modules_view.start()
     extend_view.start()
     chem_view.start()
+    loads.start()
+    loads_view.start()
     bench_view.start()
     extend.start()
     updater.start()
@@ -2280,6 +2290,8 @@ def unregister():
     updater.stop()
     extend.stop()
     bench_view.stop()
+    loads_view.stop()
+    loads.stop()
     chem_view.stop()
     extend_view.stop()
     modules_view.stop()

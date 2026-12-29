@@ -1,5 +1,12 @@
 # What is new
 
+## 0.27.0
+- New tab Structure: meshes that touch become beams, columns, slabs and walls, and you see how much of their strength they use and how they bend.
+- Seven materials, from steel and lumber to reinforced concrete and brick, with the limits that US building codes set.
+- Tanks weigh as much as is in them, also while the fluid simulation fills or drains them.
+- Ready-made beams and columns, loads for homes, offices and more, sideways pushes, and two example structures.
+- The Accuracy Check now covers loads too, against OpenSees, the steel and wood codes, and textbook formulas.
+
 ## 0.26.0
 - Every simulation was compared with handbooks and with three independent programs: ngspice, EPANET and PHREEQC. What was off is fixed.
 - New in the Sim page: Accuracy Check compares over 200 results with their sources on your PC and opens a report with links.

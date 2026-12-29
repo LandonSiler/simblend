@@ -1,6 +1,6 @@
 id = "flow_ai"
 name = "SimBlend Assistant"
-version = "0.3.2"
+version = "0.3.3"
 api = 1
 start = false
 icon = "CHAT"
