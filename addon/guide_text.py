@@ -10,14 +10,14 @@ Page = namedtuple('Page', "line what uses niche caveats settings related")
 CHAPTERS = (
     ('SOURCE', "Power Sources", "電源", (1.0, 0.66, 0.16), ('GENERATOR', 'BATTERY', 'SOLAR')),
     ('WIRING', "Wiring & Switches", "配線", (0.98, 0.42, 0.36), ('CABLE', 'SWITCH', 'FUSE', 'RELAY', 'TRANSISTOR')),
-    ('LOAD', "Loads", "負荷", (0.93, 0.36, 0.66), ('LOAD', 'MOTOR', 'LED', 'BUZZER')),
+    ('LOAD', "Loads", "負荷", (0.93, 0.36, 0.66), ('LOAD', 'MOTOR', 'LED', 'BUZZER', 'CELL')),
     ('SHAPE', "Passive Components", "素子", (0.56, 0.44, 0.95), ('RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE')),
     ('CONVERT', "Power Conversion", "変換", (0.28, 0.56, 1.0), ('CONVERTER', 'PWM', 'INVERTER', 'RECTIFIER')),
     ('SENSE', "Sensors & Inputs", "計測", (0.12, 0.74, 0.62), ('SENSOR', 'POTENTIOMETER')),
     ('BOARD', "Boards", "基板", (0.3, 0.62, 0.2), ('MCU', 'BREADBOARD', 'UNO', 'NANO', 'MEGA', 'ESP32', 'ESP32C', 'NODEMCU', 'D1MINI',
                                                           'C3MINI')),
     ('BENCH', "Breadboard Parts", "工作台", (0.92, 0.52, 0.2), ('JUMPER', 'PUSHBUTTON', 'NPN', 'MOSFET', 'BULB', 'TMP36', 'LDR', 'SHARP',
-                                                              'PIR', 'SOIL', 'LEVEL', 'FLOW', 'PRESSURE', 'TERMINAL', 'BENCHSUPPLY', 'BLOCK9V', 'FOURAA', 'LIPO')),
+                                                              'PIR', 'SOIL', 'LEVEL', 'FLOW', 'PRESSURE', 'PH', 'PROBE', 'SALT', 'TERMINAL', 'BENCHSUPPLY', 'BLOCK9V', 'FOURAA', 'LIPO')),
     ('FLUID', "Fluid", "流体", (0.1, 0.7, 0.92), ('SUPPLY', 'TANK', 'PIPE', 'PUMP', 'VALVE', 'DRAIN')),
 )
 
@@ -146,6 +146,17 @@ PAGES = {
         {'led_color': "Forward voltage is about 2 V for red, 3.2 V for blue and white", 'led_amps': "Rated forward current. Small LEDs take 0.02 A",
          'led_count': "LEDs in series. Their forward voltages add up"},
         ('RESISTOR', 'PWM', 'DIODE')),
+    'CELL': Page(
+        "Turns current into chemistry, and back",
+        "Two electrodes in a tank. Above a certain voltage, current pulls the liquid apart at them. Two different metals do the opposite: they give a voltage, as in a battery.",
+        ("Split water into hydrogen and oxygen", "Plate copper or silver", "Build a zinc and copper battery"),
+        "The liquid has to conduct, so add salt, acid or lye. Pure water lets almost nothing through.",
+        ("The In side is the anode while you feed it, the Out side the cathode",
+         "The anode takes electrons away: metal dissolves, or oxygen or chlorine forms. The cathode gives electrons: metal is plated, or hydrogen forms",
+         "Current is what counts: 1 A for an hour makes 0.45 L of hydrogen", "Vent the gas. Hydrogen and oxygen together explode with a spark"),
+        {'watch': "The tank that it stands in. Empty takes the one around it, or the closest", 'watch_other': "A second tank for the Out side, joined by a salt bridge",
+         'anode': "Material on the In side", 'cathode': "Material on the Out side", 'plate_cm2': "Larger plates carry more current", 'gap_cm': "Closer plates lose fewer volts in the liquid"},
+        ('BATTERY', 'TANK', 'GENERATOR')),
     'BUZZER': Page(
         "An audible alarm",
         "An active buzzer with a built-in oscillator. It sounds whenever it has DC.",
@@ -395,6 +406,27 @@ PAGES.update({
          "Overpressure far beyond its range destroys it", "Seal the thread with PTFE tape"),
         {'watch': "The pipe or tank that it monitors. Empty takes the closest one", 'span_psi': "Full-scale pressure, at its highest output"},
         ('PUMP', 'PIPE', 'LEVEL')),
+    'PH': Page(
+        "Measures how acidic a liquid is",
+        "A glass bulb that gives a small voltage when there is more H+ on one side than on the other, and an amplifier. Here it monitors a tank of the Network.",
+        ("Run a dosing pump until the pH is right", "Watch a neutralization"),
+        "The only common way to read pH with a board. Test strips are cheaper for a quick look.",
+        ("Each step in pH means ten times more or less H+", "Calibrate it with two buffers, such as pH 4 and pH 7", "Store the glass bulb wet"),
+        {'watch': "The tank that it monitors. Empty takes the closest one"}, ('SALT', 'PROBE', 'TANK')),
+    'PROBE': Page(
+        "Measures the temperature of a liquid",
+        "A temperature sensor sealed in a steel tube. Here it monitors a tank of the Network.",
+        ("Switch a heater at a set temperature", "See how much heat a reaction gives off"),
+        "Use it for liquids. The TMP36 is for air.",
+        ("Output is 10 mV per degree C, so 25 C gives 0.25 V", "It needs at least 4 V, so connect it to 5 V"),
+        {'watch': "The tank that it monitors. Empty takes the closest one"}, ('TMP36', 'PH', 'TANK')),
+    'SALT': Page(
+        "Measures how well a liquid conducts",
+        "Two small plates in the liquid. The more ions are dissolved, the more current passes. Here it monitors a tank of the Network.",
+        ("Keep fertilizer at the right strength", "Notice when salt gets into fresh water"),
+        "It tells how much is dissolved, but not what. Sugar does not conduct at all.",
+        ("Tap water has about 0.5 mS/cm and sea water about 50, beyond its range", "Warm water conducts about 2% better for each degree C"),
+        {'watch': "The tank that it monitors. Empty takes the closest one"}, ('PH', 'PROBE', 'TANK')),
     'PUSHBUTTON': Page(
         "A momentary switch, normally open",
         "Four leads form two contacts. The leads that face each other across the center channel are always connected. Pressing it closes the circuit between the two pairs.",
@@ -635,6 +667,9 @@ SYMBOLS = {
     'LED': [('LINE', [(0, 0.4), (0.28, 0.4)]), ('LINE', [(0.7, 0.4), (1, 0.4)]), ('FILL', [(0.28, 0.16), (0.28, 0.64), (0.7, 0.4)]),
             ('LINE', [(0.7, 0.16), (0.7, 0.64)]), ('LINE', [(0.5, 0.68), (0.64, 0.88)]), ('LINE', [(0.7, 0.68), (0.84, 0.88)]),
             ('FILL', [(0.7, 0.97), (0.57, 0.88), (0.68, 0.81)]), ('FILL', [(0.9, 0.97), (0.77, 0.88), (0.88, 0.81)])],
+    'CELL': [('LINE', [(0, 0.85), (0.3, 0.85), (0.3, 0.25)]), ('LINE', [(1, 0.85), (0.7, 0.85), (0.7, 0.25)]),
+             ('LINE', [(0.12, 0.65), (0.12, 0.08), (0.88, 0.08), (0.88, 0.65)]), ('LINE', [(0.12, 0.5), (0.24, 0.5)]), ('LINE', [(0.36, 0.5), (0.64, 0.5)]),
+             ('LINE', [(0.76, 0.5), (0.88, 0.5)])],
     'BUZZER': [('LOOP', [(0.2, 0.35), (0.38, 0.35), (0.6, 0.12), (0.6, 0.88), (0.38, 0.65), (0.2, 0.65)]),
                ('LINE', _arc(0.6, 0.5, 0.2, -45, 45, 7)), ('LINE', _arc(0.6, 0.5, 0.35, -45, 45, 9))],
     'RESISTOR': [('LINE', [(0, 0.5), (0.18, 0.5), (0.235, 0.7), (0.34, 0.3), (0.445, 0.7), (0.55, 0.3), (0.655, 0.7), (0.76, 0.3),
@@ -693,5 +728,5 @@ SYMBOLS['TERMINAL'] = [('LOOP', [(0.05, 0.3), (0.45, 0.3), (0.45, 0.7), (0.05, 0
                        ('LINE', [(0.45, 0.5), (0.8, 0.5)]), ('FILL', [(0.76, 0.38), (0.97, 0.5), (0.76, 0.62)])]
 SYMBOLS.update({'JUMPER': SYMBOLS['CABLE'], 'NPN': SYMBOLS['TRANSISTOR'], 'BULB': SYMBOLS['LOAD'], 'BENCHSUPPLY': SYMBOLS['GENERATOR'],
                 **{key: SYMBOLS['BATTERY'] for key in ('BLOCK9V', 'FOURAA', 'LIPO')},
-                **{key: SYMBOLS['SENSOR'] for key in ('TMP36', 'SHARP', 'PIR', 'SOIL', 'LEVEL', 'FLOW', 'PRESSURE')},
+                **{key: SYMBOLS['SENSOR'] for key in ('TMP36', 'SHARP', 'PIR', 'SOIL', 'LEVEL', 'FLOW', 'PRESSURE', 'PH', 'PROBE', 'SALT')},
                 **{key: SYMBOLS['MCU'] for key in ('UNO', 'NANO', 'MEGA', 'ESP32', 'ESP32C', 'NODEMCU', 'D1MINI', 'C3MINI')}})

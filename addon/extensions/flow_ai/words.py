@@ -2,7 +2,7 @@
 """What an AI is told about SimBlend, and the tools it gets. The same for the chat in Blender and for outside apps."""
 
 GUIDE = """\
-SimBlend is a Blender add-on that simulates electricity and fluids. A scene has two halves in one simulation: the network, \
+SimBlend is a Blender add-on that simulates electricity, fluids and chemistry. A scene has two halves in one simulation: the network, \
 3D parts such as batteries, cables, pumps, pipes and tanks, and the breadboard, with small parts and Arduino or ESP boards. \
 A relay on the breadboard can switch a pump in the network, and a sensor on the breadboard can read a tank in it.
 
@@ -34,6 +34,11 @@ The languages in describe("index") under "programs" are the ones that can be use
 in the Extensions tab, and pin rules still work.
 - A program only runs once the user has allowed that exact code. After you put one on a board or change it, call request_run.
 - Don't guess names of settings, legs or limits: describe gives them for each kind of part.
+
+Chemistry: tanks and supplies take "contents", in grams per liter, such as {"CH3COOH": 50, "NaHCO3": 60}. The library knows everyday and natural reactions with their \
+heat, pH, gases and solids: the chemistry tool lists them, and mix tries a mixture without touching the scene. When mix says that it is unknown, tell the user that, and never make up \
+a reaction. Electrodes are type CELL with "tank" and settings anode and cathode. A RESISTOR with "heats": "Tank" warms a tank. The breadboard sensors PH, PROBE (temperature) and SALT \
+(conductivity) read a tank through "watch". Slow life, such as bacteria, needs a time_scale of up to 86400. simulate tells ph, celsius and what is in each tank.
 
 Way of working: look at modules first when the user asks for something common, since a ready-made one may do. Read what is there, describe the parts you need, build, then simulate and examine, and mend what they find before you say \
 that it works. build adds to the scene. Use "clear" only when the user wants to start over. All changes can be undone with Ctrl+Z.\
@@ -85,6 +90,11 @@ TOOLS = [
     _tool("save_module", "Saves parts of the scene as a module, so that the user can add them again in any project. Only when the user wants that.", ("name",),
           name=_text("A short name"), line=_text("One line on what it does"), about=_text("How it works and what it is good for"), notes=_text("Anything else worth knowing"),
           parts={'type': "array", 'items': {'type': "string"}, 'minItems': 1, 'description': "Names of the parts. Left out, all of the scene"}),
+    _tool("chemistry", "Lists the chemicals and reactions that the library knows, with when they run, why, and an example mixture.", ("find",),
+          find=_text("Words or a formula, such as 'copper', 'NH3' or 'nitrogen cycle'")),
+    _tool("mix", "Tries a mixture in one liter of water without changing the scene: pH, heat, gases, solids and the reactions that ran, or that it is unknown.", ("contents",),
+          contents={'type': "object", 'description': "{formula or name: grams}"}, seconds={**_seconds, 'description': "Left out, it waits as long as it needs"},
+          celsius={'type': "number", 'description': "20 when left out"}),
     _tool("change", "Changes one part that is there. Give only what is to change, in the same form as in a description.", ("name", "to"),
           name=_text("Name of the part"),
           to={'type': "object", 'description': "Any of: settings, contents, location, rotation, watch, and for a board pins, program (null takes it away) and usb"}),

@@ -41,7 +41,7 @@ GENTLE = 0.6        # of the way from the rated volts to the full ones, which su
 
 
 def _about(key, row):
-    text = f"About {row[1]:g} Wh per litre. "
+    text = f"About {row[1]:g} Wh per liter. "
     if not CHARGING[key].again:
         return text + f"It can't be recharged. Gives up to {row[3]:g} C (1 C empties it in an hour)"
     return text + f"Charges at up to {row[2]:g} C and discharges at up to {row[3]:g} C (1 C empties it in an hour)"

@@ -257,7 +257,7 @@ class Network:
         head = np.array([0.0 if f is None else f for f in self.fixed])
         known = np.array([f is not None for f in self.fixed], bool)
         if m == 0:
-            self.ok = True
+            self.ok, self.seep = True, np.zeros(0)
             return head, np.zeros(0)
         known = _pinned(self.i, self.j, known)
         free = np.nonzero(~known)[0]
@@ -315,6 +315,7 @@ class Network:
             damp = 1.0 if step < 15 else 0.6 if step < 60 else 0.3
             q = q + damp * (target - q)
         self.q = q
+        self.seep = q - np.clip(q, self.least, self.most)     # through something closed, which is only there for the equations
         return head, q
 
 
@@ -341,7 +342,7 @@ def mix_step(volume_old, volume_new, conc, links, inflow, dt, keep=None):
         np.unique(keep, axis=1, return_inverse=True)
     for k in range(kinds.shape[1]):
         go = 1 - kinds[:, k]
-        mat = np.bincount(dst * n + src, -q * go[src], n * n).reshape(n, n)
+        mat = np.bincount(dst * n + src, -q * go[src], n * n).reshape(n, n).astype(float)
         mat[np.arange(n), np.arange(n)] += volume_new / dt + (out + lost) * go + 1e-15
         pick = which.ravel() == k
         result[:, pick] = np.linalg.solve(mat, rhs[:, pick])

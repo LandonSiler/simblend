@@ -13,7 +13,7 @@ from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _panel, _smooth
 
 EDITOR = 'FlowModuleTree'
 CHAPTERS = (('ALL', "All Modules", CYAN), ('OWN', "My Modules", WARM), ('ELECTRIC', "Electrical", (0.95, 0.68, 0.1)),
-            ('BOARDS', "With a Board", (0.5, 0.42, 0.95)), ('FLUID', "Fluid", (0.12, 0.58, 0.95)))
+            ('BOARDS', "With a Board", (0.5, 0.42, 0.95)), ('FLUID', "Fluid", (0.12, 0.58, 0.95)), ('CHEMISTRY', "Chemistry", (0.1, 0.68, 0.5)))
 COLOR = {row[0]: row[2] for row in CHAPTERS}
 RAIL = 196
 FORM = "%FORM"          # the picture of what is about to be saved
@@ -70,7 +70,7 @@ def chapters(key, module):
 
 def color_of(key, module):
     kinds = modules.kinds(module)
-    return COLOR['FLUID' if 'FLUID' in kinds else 'BOARDS' if 'BOARDS' in kinds else 'ELECTRIC']
+    return COLOR['CHEMISTRY' if 'CHEMISTRY' in kinds else 'FLUID' if 'FLUID' in kinds else 'BOARDS' if 'BOARDS' in kinds else 'ELECTRIC']
 
 
 def shown():

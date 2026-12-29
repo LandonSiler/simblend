@@ -1,0 +1,40 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Golden Rain",
+ "line": "Two clear liquids make a bright yellow solid",
+ "about": "Lead and iodide hold on to each other so tightly that they leave the water as yellow crystals, which sink slowly.",
+ "notes": "Lead salts are toxic, so this one is best seen here.",
+ "ports": [],
+ "circuit": {
+  "format": "simblend",
+  "version": 1,
+  "settings": {
+   "time_scale": 30.0,
+   "fluid_color": "NATURAL"
+  },
+  "parts": [
+   {
+    "name": "Glass",
+    "type": "TANK",
+    "settings": {
+     "fill": 70.0
+    },
+    "contents": {
+     "Pb(NO3)2": 3.3,
+     "KI": 3.3
+    },
+    "location": [
+     0.0,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.5,
+     0.5,
+     0.6
+    ]
+   }
+  ]
+ }
+}

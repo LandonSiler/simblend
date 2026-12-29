@@ -1,0 +1,109 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Copper Plating",
+ "line": "Copper moves from one electrode onto the other",
+ "about": "The anode gives copper to the water, and the cathode takes as much back out. That is how parts are plated and how copper is made pure. The bath stays as blue as it was.",
+ "notes": "Set the anode to Carbon and the bath slowly loses its blue.",
+ "ports": [
+  {
+   "name": "DC Supply",
+   "end": "",
+   "about": "1 to 2 V, more makes the copper rough"
+  }
+ ],
+ "circuit": {
+  "format": "simblend",
+  "version": 1,
+  "settings": {
+   "time_scale": 60.0,
+   "fluid_color": "NATURAL"
+  },
+  "parts": [
+   {
+    "name": "Bath",
+    "type": "TANK",
+    "settings": {
+     "fill": 70.0
+    },
+    "contents": {
+     "CuSO4": 80.0,
+     "H2SO4": 20.0
+    },
+    "location": [
+     0.0,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.5,
+     0.5,
+     0.6
+    ]
+   },
+   {
+    "name": "Electrodes",
+    "type": "CELL",
+    "settings": {
+     "anode": "COPPER",
+     "cathode": "STEEL"
+    },
+    "tank": "Bath",
+    "location": [
+     0.0,
+     0.0,
+     0.78
+    ],
+    "size": [
+     0.36,
+     0.2,
+     0.4
+    ]
+   },
+   {
+    "name": "DC Supply",
+    "type": "GENERATOR",
+    "settings": {
+     "volts": 1.5
+    },
+    "location": [
+     -1.2,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.4,
+     0.32,
+     0.36
+    ]
+   },
+   {
+    "name": "DC Supply to Electrodes",
+    "type": "CABLE",
+    "points": [
+     [
+      -1.00687,
+      2.1408e-10,
+      0.520267
+     ],
+     [
+      -0.173131,
+      2.49484e-10,
+      0.782158
+     ]
+    ],
+    "radius": 0.023692
+   }
+  ],
+  "connections": [
+   [
+    "DC Supply to Electrodes",
+    "Electrodes.IN"
+   ],
+   [
+    "DC Supply",
+    "DC Supply to Electrodes"
+   ]
+  ]
+ }
+}

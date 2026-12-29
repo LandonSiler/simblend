@@ -23,7 +23,7 @@ CHECK = 48                  # frames between two states that are kept
 SHARE = 0.25                # of the time that work ahead may take during playback
 ARRAYS = ('head', 'q', 'table', 'level', 'conc', 'life', 'state', 'energy', 'pins')
 # Settings that say how a part starts. A change starts that part again.
-STARTS = {'TANK': ("fill", "contents", "behavior"), 'BATTERY': ("fill",), 'CAPACITOR': ("start_volts",)}
+STARTS = {'TANK': ("fill", "contents", "behavior", "celsius", "sealed", "gas_psi"), 'BATTERY': ("fill",), 'CAPACITOR': ("start_volts",)}
 OURS = {'measured', 'tie_a', 'tie_b', 'panel_most', 'panel_watts'}         # written by the add-on itself
 HOLDING = ("TRANSFORM_OT_", "NODE_OT_", "FLOW_SIM_OT_", "VIEW3D_OT_")
 
@@ -117,7 +117,7 @@ class Setup:
                         scene.unit_settings.scale_length, *(
                             _plain(getattr(net, key)) for key in (
                                 "connect", "touch_distance", "contact_ohms", "frame_start", "time_scale",
-                                "live_accuracy", "liquid", "density", "viscosity", "reactions", "detail",
+                                "live_accuracy", "liquid", "density", "viscosity", "reactions", "chem_library", "detail",
                                 "particles", "show_ground") if f"flow_net.{key}" not in moving), sun.signature(scene))
 
     def pose(self, frame):
@@ -413,7 +413,7 @@ class Run:
                   net.particles, net.detail, net.show_ground, tuple(sim.mix.names))
         self.points, self.routes = {}, {}
         for d, key in KEYS.items():
-            if not sim.parts[d] or not sim.joints[d]:
+            if not sim.shows(d):
                 continue
             sim.record[d]['q'].append(self.records[d]['q'][-1])     # its length counts branches
             self.points[d] = display.Points(sim, d)
@@ -485,7 +485,7 @@ class Run:
         share, moved = routes.follow(rec['q'], top[d, 'push'])
         return look.table(self.points[d].parts, display.levels(self.sim, self.points[d].parts, rec),
                           rec['table'], share, self.rides[d][i][None], moved, top[d, 'through'],
-                          look.tracks(self.sim.scene, self.points[d].parts, [self.start + self.base + i]))
+                          look.tracks(self.sim.scene, self.points[d].parts, [self.start + self.base + i]), look.fizz(self.sim, d, rec))
 
     def _top(self, d, net):
         """The strongest value of the shown colour so far."""

@@ -1,0 +1,41 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "New Aquarium Filter",
+ "line": "Ammonia turns into nitrite, then into nitrate",
+ "about": "One kind of bacteria lives on ammonia and leaves nitrite, another turns that into nitrate. First ammonia falls, then nitrite, and the water is safe for fish. Each second here is half a day.",
+ "notes": "In a real tank the bacteria first have to grow, which takes 4 to 6 weeks. Here they are all there from the start.",
+ "ports": [],
+ "circuit": {
+  "format": "simblend",
+  "version": 1,
+  "settings": {
+   "time_scale": 43200.0,
+   "fluid_color": "NATURAL"
+  },
+  "parts": [
+   {
+    "name": "Aquarium",
+    "type": "TANK",
+    "settings": {
+     "fill": 70.0
+    },
+    "contents": {
+     "NH4Cl": 0.012,
+     "NaHCO3": 0.2,
+     "Nitrifiers": 0.02
+    },
+    "location": [
+     0.0,
+     0.0,
+     0.5
+    ],
+    "size": [
+     1.2,
+     0.6,
+     0.6
+    ]
+   }
+  ]
+ }
+}

@@ -30,7 +30,7 @@ def needs(role, s):
         return {IN: s.motor_type}
     if role == 'CAPACITOR':
         return {IN: 'DC', OUT: 'DC'} if s.capacitor_type in POLAR else {}
-    return {'LED': {IN: 'DC', OUT: 'DC'}, 'SENSOR': {IN: 'DC', OUT: 'DC'}, 'BUZZER': {IN: 'DC'},
+    return {'LED': {IN: 'DC', OUT: 'DC'}, 'SENSOR': {IN: 'DC', OUT: 'DC'}, 'BUZZER': {IN: 'DC'}, 'CELL': {IN: 'DC', OUT: 'DC'},
             'TRANSISTOR': {IN: 'DC', OUT: 'DC'}, 'CONVERTER': {IN: 'DC', OUT: 'DC'},
             'PWM': {IN: 'DC', OUT: 'DC'}, 'INVERTER': {IN: 'DC', OUT: 'AC'}, 'DIODE': {OUT: 'DC'},
             'RECTIFIER': {OUT: 'DC'}}.get(role, {})

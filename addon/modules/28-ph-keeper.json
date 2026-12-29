@@ -1,0 +1,455 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "pH Keeper",
+ "line": "A board adds base until the water is neutral",
+ "about": "A pH sensor in the tank gives the board a voltage. Below pH 6.5 the board closes a relay, and a dosing pump adds soda solution. The dye in the water shows the pH: red is acidic, green is neutral.",
+ "notes": "The output of the sensor goes up as the pH goes down: 1.5 V at pH 7, 0.18 V more for each step below it. So the rule turns the pump on above 1.59 V, which is pH 6.5.",
+ "ports": [
+  {
+   "name": "Water Tank",
+   "end": "",
+   "about": "The water that is kept at its pH"
+  },
+  {
+   "name": "Base Tank",
+   "end": "",
+   "about": "Refill it when it is empty"
+  }
+ ],
+ "circuit": {
+  "format": "simblend",
+  "version": 1,
+  "settings": {
+   "time_scale": 5.0,
+   "fluid_color": "NATURAL"
+  },
+  "parts": [
+   {
+    "name": "Base Tank",
+    "type": "TANK",
+    "settings": {
+     "fill": 80.0
+    },
+    "contents": {
+     "Na2CO3": 20.0
+    },
+    "location": [
+     0.0,
+     2.8,
+     0.4
+    ],
+    "size": [
+     0.5,
+     0.5,
+     0.6
+    ]
+   },
+   {
+    "name": "Dosing Pump",
+    "type": "PUMP",
+    "settings": {
+     "psi": 6.0,
+     "max_gpm": 2.0,
+     "powered": true,
+     "volts": 12.0
+    },
+    "location": [
+     1.0,
+     2.8,
+     0.2
+    ],
+    "size": [
+     0.36,
+     0.3,
+     0.32
+    ]
+   },
+   {
+    "name": "Water Tank",
+    "type": "TANK",
+    "settings": {
+     "fill": 70.0
+    },
+    "contents": {
+     "HCl": 0.3,
+     "Universal": 0.01
+    },
+    "location": [
+     2.5,
+     2.8,
+     0.7
+    ],
+    "size": [
+     1.1,
+     1.1,
+     0.9
+    ]
+   },
+   {
+    "name": "Pump Battery",
+    "type": "BATTERY",
+    "settings": {
+     "volts": 12.0,
+     "fill": 90.0
+    },
+    "location": [
+     0.0,
+     1.8,
+     0.18
+    ],
+    "size": [
+     0.36,
+     0.28,
+     0.28
+    ]
+   },
+   {
+    "name": "Pump Relay",
+    "type": "RELAY",
+    "settings": {
+     "coil_volts": 5.0,
+     "coil_watts": 0.1,
+     "rating": 30.0
+    },
+    "location": [
+     0.75,
+     1.8,
+     0.18
+    ],
+    "size": [
+     0.26,
+     0.2,
+     0.2
+    ]
+   },
+   {
+    "name": "Suction Pipe",
+    "type": "PIPE",
+    "points": [
+     [
+      0.24,
+      2.8,
+      0.2
+     ],
+     [
+      0.835,
+      2.8,
+      0.2
+     ]
+    ],
+    "radius": 0.0197433
+   },
+   {
+    "name": "Dosing Pipe",
+    "type": "PIPE",
+    "points": [
+     [
+      2.00083,
+      2.79466,
+      0.99379
+     ],
+     [
+      1.6962,
+      2.79993,
+      0.999634
+     ],
+     [
+      1.63569,
+      2.80062,
+      0.9882
+     ],
+     [
+      1.61235,
+      2.80084,
+      0.967829
+     ],
+     [
+      1.6012,
+      2.79846,
+      0.935398
+     ],
+     [
+      1.6001,
+      2.79648,
+      0.897754
+     ],
+     [
+      1.59898,
+      2.80392,
+      0.516946
+     ],
+     [
+      1.60162,
+      2.79625,
+      0.396379
+     ],
+     [
+      1.6028,
+      2.80399,
+      0.304034
+     ],
+     [
+      1.59384,
+      2.80069,
+      0.241686
+     ],
+     [
+      1.5774,
+      2.79915,
+      0.217447
+     ],
+     [
+      1.54726,
+      2.80011,
+      0.201582
+     ],
+     [
+      1.50752,
+      2.80226,
+      0.199305
+     ],
+     [
+      1.28369,
+      2.79597,
+      0.200039
+     ],
+     [
+      1.16348,
+      2.80132,
+      0.194483
+     ]
+    ],
+    "radius": 0.0198093
+   },
+   {
+    "name": "Battery Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 4.0
+    },
+    "points": [
+     [
+      0.17,
+      1.8,
+      0.18
+     ],
+     [
+      0.63,
+      1.8,
+      0.18
+     ]
+    ],
+    "radius": 0.0217176
+   },
+   {
+    "name": "Pump Cable",
+    "type": "CABLE",
+    "settings": {
+     "diameter": 4.0
+    },
+    "points": [
+     [
+      0.995177,
+      2.66127,
+      0.173751
+     ],
+     [
+      1.00588,
+      2.32788,
+      0.181194
+     ],
+     [
+      0.997298,
+      2.26646,
+      0.179369
+     ],
+     [
+      1.0005,
+      1.96381,
+      0.178005
+     ],
+     [
+      0.993858,
+      1.93296,
+      0.178929
+     ],
+     [
+      0.964631,
+      1.8763,
+      0.17974
+     ],
+     [
+      0.944145,
+      1.85242,
+      0.180668
+     ],
+     [
+      0.865621,
+      1.80244,
+      0.174869
+     ]
+    ],
+    "radius": 0.0216572
+   }
+  ],
+  "breadboard": [
+   {
+    "name": "Breadboard",
+    "kind": "BOARD",
+    "at": [
+     0,
+     0
+    ]
+   },
+   {
+    "name": "Uno",
+    "kind": "CONTROLLER",
+    "at": [
+     -32,
+     -1
+    ],
+    "board": "UNO",
+    "pins": {
+     "7": {
+      "mode": "RULE",
+      "source": "A0",
+      "when": "ABOVE",
+      "volts": 1.59
+     }
+    }
+   },
+   {
+    "name": "pH Sensor",
+    "kind": "PH",
+    "at": [
+     1,
+     12
+    ],
+    "watch": "Water Tank"
+   },
+   {
+    "kind": "WIRE",
+    "color": "GREEN",
+    "at": [
+     -13,
+     19
+    ],
+    "to": [
+     0,
+     11
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "RED",
+    "at": [
+     -16,
+     0
+    ],
+    "to": [
+     1,
+     1
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "RED",
+    "at": [
+     2,
+     1
+    ],
+    "to": [
+     1,
+     10
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     -21,
+     19
+    ],
+    "to": [
+     1,
+     16
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "BLACK",
+    "at": [
+     5,
+     16
+    ],
+    "to": [
+     3,
+     11
+    ]
+   },
+   {
+    "kind": "WIRE",
+    "color": "WHITE",
+    "at": [
+     2,
+     10
+    ],
+    "to": [
+     -11,
+     0
+    ]
+   }
+  ],
+  "connections": [
+   [
+    "Dosing Pump.POWER",
+    "Pump Cable"
+   ],
+   [
+    "Pump Battery",
+    "Battery Cable"
+   ],
+   [
+    "Battery Cable",
+    "Pump Relay.IN"
+   ],
+   [
+    "Pump Relay.OUT",
+    "Pump Cable"
+   ],
+   [
+    "Base Tank",
+    "Suction Pipe"
+   ],
+   [
+    "Suction Pipe",
+    "Dosing Pump.IN"
+   ],
+   [
+    "Dosing Pump.OUT",
+    "Dosing Pipe"
+   ],
+   [
+    "Water Tank",
+    "Dosing Pipe"
+   ],
+   [
+    "Uno.7",
+    "Pump Relay.COIL"
+   ],
+   [
+    "Uno.5V",
+    "pH Sensor.+"
+   ],
+   [
+    "Uno.GND",
+    "pH Sensor.-"
+   ],
+   [
+    "pH Sensor.Out",
+    "Uno.A0"
+   ]
+  ]
+ }
+}

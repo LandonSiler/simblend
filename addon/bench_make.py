@@ -246,12 +246,16 @@ def _three(m, kind, _obj):
         ring = [(math.cos(a), math.sin(a)) for a in np.linspace(math.radians(-35), math.radians(215), 12)]
         m.loft(np.array(ring), [(TOP + 1.2, 1.2), (TOP + 3.3, 1.2)], (1, 0, 0), paint='Dark')
         m.box((0.4, -0.85, TOP + 2.0), (1.6, -0.6, TOP + 2.8), 'White')
-    elif kind in {'LEVEL', 'FLOW', 'PRESSURE'}:     # a small board, with what sits in the water next to it
+    elif kind in {'LEVEL', 'FLOW', 'PRESSURE', 'PH', 'PROBE', 'SALT'}:     # a small board, with what sits in the water next to it
         m.box((-1.4, -0.25, TOP + 1.2), (3.4, 0.35, TOP + 6.0), 'Green')
         m.box((-0.6, -0.8, TOP + 4.2), (2.6, -0.2, TOP + 5.6), 'White')
         if kind == 'LEVEL':
             m.rod(TOP + 6.4, TOP + 9.6, 0.8, 'Steel', 'Z', (1, 0, 0), 12)
             m.rod(TOP + 5.9, TOP + 6.4, 0.5, 'Dark', 'Z', (1, 0, 0), 12)
+        elif kind in {'PH', 'PROBE', 'SALT'}:       # a probe that stands up here, and hangs in the tank for real
+            m.rod(TOP + 5.9, TOP + 7.2, 0.75, 'Dark', 'Z', (1, 0, 0), 12)
+            m.rod(TOP + 7.2, TOP + 12.0, 0.55, {'PH': 'Glass', 'PROBE': 'Steel', 'SALT': 'Dark'}[kind], 'Z', (1, 0, 0), 12)
+            m.rod(TOP + 12.0, TOP + 13.0, 0.7 if kind == 'PH' else 0.5, {'PH': 'White', 'PROBE': 'Steel', 'SALT': 'Copper'}[kind], 'Z', (1, 0, 0), 12)
         elif kind == 'FLOW':
             m.rod(-2.2, 4.2, 0.75, 'Dark', 'X', (0, 0, TOP + 7.6), 12)
             m.rod(-0.8, 0.8, 1.7, 'Dark', 'Y', (1, 0, TOP + 7.6), 14)

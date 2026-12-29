@@ -1,11 +1,11 @@
-# SimBlend Assistant 0.3.1
+# SimBlend Assistant 0.3.2
 
 An AI helper for SimBlend. It builds circuits and fluid networks, runs them, checks them and repairs what is wrong. Use the chat inside
 Blender, or let an AI app outside of Blender do the work.
 
 ## Install
 
-It comes with SimBlend 0.22.0. Open the **Extensions** tab and turn it on. A click on its card opens its settings. If you have the older separate add-on,
+It comes with SimBlend 0.23.0. Open the **Extensions** tab and turn it on. A click on its card opens its settings. If you have the older separate add-on,
 press **Move Over** there. An extension that you installed in Claude Desktop before keeps working.
 
 ## The chat in Blender

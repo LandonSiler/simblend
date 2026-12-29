@@ -133,6 +133,12 @@ def _do(job):
     elif name == 'modules':
         found = core.modules(v.get('find', ""))
         job.end(_json(found) if found else "There is none like that", short=f"Looked at {_count(len(found), 'module')}")
+    elif name == 'chemistry':
+        found = core.chemistry(v['find'])
+        found = {k: rows[:40] for k, rows in found.items()}
+        job.end(_json(found) if any(found.values()) else "The library has nothing like that", short=f"Looked up {v['find'][:30]}")
+    elif name == 'mix':
+        job.end(_json(core.mix(v['contents'], v.get('seconds'), v.get('celsius', 20.0))), short="Tried a mixture: " + ", ".join(v['contents'])[:50])
     elif name == 'add_module':
         at = v.get('at')
         if at is not None and len(at) not in {2, 3}:

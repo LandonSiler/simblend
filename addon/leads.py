@@ -9,9 +9,9 @@ import numpy as np
 from bpy.app.handlers import persistent
 from mathutils import Vector
 
-from . import bench, model
+from . import bench, components, model
 
-SUITS = {'LEVEL': ('TANK',), 'FLOW': ('PIPE', 'PUMP', 'VALVE'), 'PRESSURE': ('TANK', 'PIPE', 'PUMP')}     # what a sensor picks by itself
+SUITS = {'LEVEL': ('TANK',), 'PH': ('TANK',), 'PROBE': ('TANK',), 'SALT': ('TANK',), 'FLOW': ('PIPE', 'PUMP', 'VALVE'), 'PRESSURE': ('TANK', 'PIPE', 'PUMP')}     # what a sensor picks by itself
 SIDES = (('AUTO', "Best Fit", "The coil or gate of a part that has one, otherwise its In side"),
          ('IN', "In", "The input side"), ('OUT', "Out", "The output side"),
          ('COIL', "Coil or Gate", "The coil of a relay, or the base or gate of a transistor"))
@@ -109,7 +109,7 @@ def join(sim, owners):
 def reads(kind, obj):
     """Whether a kind of sensor can look at an object."""
     role = obj.flow_part.role
-    return obj.type == 'MESH' and role in model.FLUID and (kind == 'PRESSURE' or (role == 'TANK') == (kind == 'LEVEL'))
+    return obj.type == 'MESH' and role in model.FLUID and (kind == 'PRESSURE' or (role == 'TANK') == (kind not in {'FLOW'}))
 
 
 def watched(sim, obj):
@@ -122,6 +122,23 @@ def watched(sim, obj):
     return min(rows, key=lambda p: float(np.linalg.norm(p.shape.centre - here)), default=None)
 
 
+def _tastes(sim, part, kind):
+    """What a probe in a tank finds. Water without any chemistry is pure and as warm as the room."""
+    most, engine, value = components.CHEMICAL[kind], getattr(sim, 'engine', None), {'PH': 7.0, 'PROBE': 20.0, 'SALT': 0.0}[kind]
+    if engine and sim.conc is not None:
+        if getattr(engine, 'core', False):
+            cell = part.nodes[0]
+            value = engine.conductivity(cell) if kind == 'SALT' else float(sim.conc[cell, engine.at['~pH' if kind == 'PH' else '~C']])
+        elif kind == 'PH':
+            value = engine.report([part])[0][0]
+            value = 7.0 if value != value else value
+        elif kind == 'PROBE':
+            value = float(sim.scene.flow_aqua_water_temp)
+    elif kind == 'PROBE':
+        value = float(part.obj.flow_part.celsius)
+    return min(max(value / most, 0.0), 1.0), value
+
+
 def look(sim, head=None, q=None):
     """Note what every sensor in the fluid sees: {name: (share of its range, value)}. Without head, before anything flows."""
     for obj in sim.watchers:
@@ -132,6 +149,9 @@ def look(sim, head=None, q=None):
         if s.sensor_type == 'LEVEL':
             value = 100 * part.volume / part.capacity
             sim.sees[obj.name] = value / 100, value
+            continue
+        if s.sensor_type in components.CHEMICAL:
+            sim.sees[obj.name] = _tastes(sim, part, s.sensor_type)
             continue
         if head is None:
             sim.sees.setdefault(obj.name, (0.0, 0.0))

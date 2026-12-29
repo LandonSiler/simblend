@@ -204,7 +204,7 @@ def _result(number, text, bad=False):
 
 def _doing(block):
     return {'describe': "Looking up parts", 'read': "Reading the scene", 'validate': "Checking a plan", 'build': "Building", 'change': "Changing a part",
-            'remove': "Deleting", 'connect': "Connecting", 'disconnect': "Disconnecting", 'simulate': "Simulating", 'examine': "Checking the circuit",
+            'remove': "Deleting", 'connect': "Connecting", 'disconnect': "Disconnecting", 'simulate': "Simulating", 'examine': "Checking the circuit", 'chemistry': "Looking up chemistry", 'mix': "Trying a mixture",
             'repair': "Mending", 'request_run': "Waiting for you"}.get(block['name'], "Working")
 
 

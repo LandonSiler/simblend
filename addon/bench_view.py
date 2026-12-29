@@ -19,7 +19,7 @@ from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix
 EDITOR = 'FlowBenchTree'
 LOOSE = {'SUPPLY', 'BLOCK9V', 'FOURAA', 'LIPO', 'MOTOR', 'BOARD'}      # these lie beside the breadboard
 CARDS = {'NPN': "NPN", 'MOSFET': "FET", 'TEMPERATURE': "TEMP", 'LIGHT': "LIGHT", 'DISTANCE': "DIST", 'MOTION': "MOVE",
-         'MOISTURE': "SOIL", 'LEVEL': "LEVEL", 'FLOW': "FLOW", 'PRESSURE': "PSI"}     # they stand on edge, so from above they get a card
+         'MOISTURE': "SOIL", 'LEVEL': "LEVEL", 'FLOW': "FLOW", 'PRESSURE': "PSI", 'PH': "pH", 'PROBE': "TEMP", 'SALT': "EC"}     # they stand on edge, so from above they get a card
 GLOWS = {'RED': (1.0, 0.2, 0.12), 'YELLOW': (1.0, 0.78, 0.1), 'GREEN': (0.15, 0.9, 0.3), 'BLUE': (0.2, 0.5, 1.0),
          'WHITE': (0.75, 0.9, 1.0)}
 CAPS = (('D', "digital output"), ('P', "PWM"), ('A', "analog input"), ('U', "pull-up"))

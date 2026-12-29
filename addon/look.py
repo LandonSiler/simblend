@@ -264,13 +264,13 @@ class _Store:
         return mesh
 
 
-def table(parts, level, values, share, ride, moved, top, places=None):
+def table(parts, level, values, share, ride, moved, top, places=None, fizz=None):
     """The first points of a look: level, travel, speed and direction of every stretch.
 
     One row per part, then one per route, then one per solar panel with its shift and its turn.
     values: the table of a record. top: the strongest current through any part. places: see tracks().
     Batteries and capacitors also have their charge in e and the way that it changes in f, and
-    panels their light in g and its two angles in b and d.
+    panels their light in g and its two angles in b and d. fizz: how much gas comes up in every part, which tanks have in e.
     """
     def get(key):
         return values[:, :, COLUMNS.index(key)]
@@ -295,7 +295,14 @@ def table(parts, level, values, share, ride, moved, top, places=None):
             out['f'][:, k] = np.sign(into) * some * np.maximum(out['c'][:, k], 0.35)
         elif part.role == 'SOLAR':
             out['g'][:, k], out['b'][:, k], out['d'][:, k] = get('light')[:, k], get('azimuth')[:, k], get('elevation')[:, k]
+        elif part.role == 'TANK' and fizz is not None:
+            out['e'][:, k] = np.sqrt(np.clip(np.nan_to_num(fizz[:, k]) * 20, 0, 1))
     return out
+
+
+def fizz(sim, domain, rec):
+    """Gas that comes up in every part, as a share of its water each second, or None."""
+    return np.asarray(rec['life'], float)[:, :, -1] if domain == 'FLUID' and sim.reacts else None
 
 
 def tracks(scene, parts, frames):
@@ -327,7 +334,7 @@ def bake(sim, domain, scene, points, field, routes):
     ride = np.concatenate((np.zeros((1, moved.shape[1])), np.cumsum(moved, axis=0)[:-1]))
     rows = table(points.parts, display.levels(sim, points.parts, rec), rec['table'], share, ride, moved,
                  float(rec['table'][:, :, 1].max()),
-                 tracks(sim.scene, points.parts, range(sim.net.frame_start, sim.net.frame_start + frames)))
+                 tracks(sim.scene, points.parts, range(sim.net.frame_start, sim.net.frame_start + frames)), fizz(sim, domain, rec))
     mesh = fill(sim, domain, points, routes, rows)
     return make(scene, domain, mesh, field, frames, rows['a'].shape[1], sim.net.frame_start)
 
@@ -747,8 +754,7 @@ def _nodes(field, frames, rows, start, mats):
     grown = m('MULTIPLY', e, m('ADD', 0.6, m('MULTIPLY', named('FLOAT', "look_drive"), 0.6)))
     bubbles = n.instances(bubbles, round_ball, n.join_xyz(grown, grown, grown),
                           n.both(compare('GREATER_THAN', shown, 0.03),
-                                 compare('LESS_THAN', d, value("bubbles", 0.0))))
-    liquid = n.join(liquid, bubbles)
+                                 compare('LESS_THAN', d, m('MAXIMUM', m('MULTIPLY', value("bubbles", 0.0), is_(contents, CONTENTS, 'LIQUID')), sample('FLOAT', e, spot)))))
 
     def chance_of(what, seed, low, high, kind='FLOAT'):
         node = n.node("FunctionNodeRandomValue", data_type=kind)
@@ -871,7 +877,7 @@ def _nodes(field, frames, rows, start, mats):
 
     inner = switch(is_(contents, CONTENTS, 'DOTS'), dots)
     inner = switch(is_(contents, CONTENTS, 'BLOCKS'), blocks, inner)
-    inner = switch(is_(contents, CONTENTS, 'LIQUID'), liquid, inner)
+    inner = n.join(switch(is_(contents, CONTENTS, 'LIQUID'), liquid, inner), bubbles)       # gas shows in every style
     if arc_mat:
         inner = n.join(inner, arcs(), aura(), heat(), n.paint(only(GROUND), ground_mat), charge(), photons())
     link(n.join(inner, moving), n.node("NodeGroupOutput").inputs[0])

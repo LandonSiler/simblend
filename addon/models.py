@@ -256,6 +256,15 @@ def _resistor(m):
     return (0, 0, 0)
 
 
+def _cell(m):
+    """Two plates that hang from a bar."""
+    m.box((-0.45, -0.16, 0.86), (0.45, 0.16, 1.0), 'Dark')
+    for x, name in ((-0.27, 'Copper'), (0.27, 'Steel')):
+        m.box((x - 0.035, -0.25, 0.0), (x + 0.035, 0.25, 0.86), name)
+        m.box((x - 0.06, -0.06, 1.0), (x + 0.06, 0.06, 1.1), name)
+    return (0, 0, 0.95)
+
+
 def _capacitor(m):
     m.loft(_ngon(12), [(0.0, 0.4, 'Dark'), (0.08, 0.4, 'Blue'), (0.12, 0.38, 'Blue'), (0.92, 0.38, 'Steel'),
                        (1, 0.33, 'Steel')])
@@ -442,6 +451,7 @@ MODELS = {
     'SENSOR': (_sensor, 'SENSOR', (0.8, 0.7, 0.5), False),
     'POTENTIOMETER': (_potentiometer, 'POTENTIOMETER', (0.7, 0.7, 0.8), False),
     'TRANSISTOR': (_transistor, 'TRANSISTOR', (0.7, 0.5, 0.8), False),
+    'CELL': (_cell, 'CELL', (0.9, 0.5, 1.0), False),
     'BUZZER': (_buzzer, 'BUZZER', (0.6, 0.6, 0.5), False),
 }
 NAMES = {'SWITCH': "Lever Switch", 'BUTTON': "Push Button", 'LAMP': "Lamp", 'HEATER': "Heater", 'TANK': "Round Tank", 'CRATE': "Square Tank"}

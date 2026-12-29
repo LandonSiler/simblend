@@ -12,7 +12,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chemistry, components, display, examples, extend, extend_view, field, fix, geometry, grow, leads, live, look, mend, \
+from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_view, chemistry, components, display, examples, extend, extend_view, field, fix, geometry, grow, leads, live, look, matter, mend, \
     model, models, modules_view, nodes, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, stepdown, styles, tags, guide, \
     workspace
 
@@ -49,6 +49,7 @@ ROLES = (
     ('TRANSISTOR', "Transistor", "A semiconductor switch. A small signal on its base or gate controls a large current"),
     ('BUZZER', "Buzzer", "Sounds while it has DC"),
     ('MCU', "Development Board", "An Arduino or ESP board on the breadboard, with a rule for each pin"),
+    ('CELL', "Electrodes", "Two electrodes in a tank. Current drives reactions there, and two different metals give a voltage"),
 )
 FIELDS = {
     'GENERATOR': ("running", "power_type", "volts", "hertz", "wave_shape", "max_amps", "inner_ohms"),
@@ -56,15 +57,15 @@ FIELDS = {
                 "battery_ohms", "unrealistic"),
     'CABLE': ("metal", "diameter", "length", "ohms", "rating", "unrealistic"),
     'SWITCH': ("closed",),
-    'LOAD': ("running", "runs_on", "volts", "watts"),
-    'SUPPLY': ("psi", "max_gpm"),
-    'TANK': ("capacity", "unrealistic", "fill", "gas_psi"),
+    'LOAD': ("running", "runs_on", "volts", "watts", "heats"),
+    'SUPPLY': ("psi", "max_gpm", "celsius"),
+    'TANK': ("capacity", "unrealistic", "fill", "gas_psi", "celsius", "sealed", "stirred", "insulated"),
     'PIPE': ("pipe_wall", "diameter", "length", "fittings", "rating",
              "unrealistic"),
     'PUMP': ("running", "axis", "psi", "max_gpm", "powered"),
     'VALVE': ("opened", "diameter"),
     'DRAIN': ("opening",),
-    'RESISTOR': ("resistance", "max_watts", "axis", "unrealistic"),
+    'RESISTOR': ("resistance", "max_watts", "heats", "axis", "unrealistic"),
     'CAPACITOR': ("capacitor_type", "microfarads", "rated_volts", "ripple_volts", "start_volts", "axis", "unrealistic"),
     'INDUCTOR': ("millihenries", "coil_ohms", "rating", "axis"),
     'DIODE': ("diode_type", "rating", "axis"),
@@ -82,6 +83,7 @@ FIELDS = {
     'POTENTIOMETER': ("position", "resistance", "axis"),
     'TRANSISTOR': ("transistor_type", "rating", "axis"),
     'BUZZER': ("volts", "watts"),
+    'CELL': ("anode", "cathode", "watch", "watch_other", "plate_cm2", "gap_cm", "axis"),
     'MCU': (),
 }
 LABELS = {
@@ -91,6 +93,7 @@ LABELS = {
     ('CABLE', "diameter"): "Wire Diameter (mm)", ('PIPE', "diameter"): "Bore (mm)",
     ('BUZZER', "volts"): "Rated Voltage (V)", ('BUZZER', "watts"): "Rated Power (W)",
     ('RESISTOR', "max_watts"): "Rated Power (W)",
+    ('CELL', "watch"): "Stands In",
     ('MOTOR', "volts"): "Rated Voltage (V)", ('MOTOR', "watts"): "Rated Power (W)",
     ('PUMP', "axis"): "Pushes Toward", 
     **{(role, "rating"): "Rating (A)" for role in ('INDUCTOR', 'DIODE', 'RELAY', 'RECTIFIER', 'PWM', 'TRANSISTOR')},
@@ -132,7 +135,7 @@ class FlowTie(bpy.types.PropertyGroup):
 class FlowContent(bpy.types.PropertyGroup):
     name: StringProperty(name="Chemical", description="A formula such as NaCl, or any name")
     grams: FloatProperty(name="g/L", default=1.0, min=0.0, soft_max=100.0, precision=3,
-                         description="Grams in each litre")
+                         description="Grams in each liter")
 
 
 class FlowSource(bpy.types.PropertyGroup):
@@ -288,8 +291,22 @@ class FlowPart(bpy.types.PropertyGroup):
     moisture: FloatProperty(name="Moisture", default=40.0, min=0.0, max=100.0, subtype='PERCENTAGE',
                             description="0% is dry soil and 100% is water. Can be animated")
     watch: PointerProperty(name="Watches", type=bpy.types.Object, update=_changed,
-                           poll=lambda self, obj: leads.reads(self.sensor_type, obj),
+                           poll=lambda self, obj: leads.reads('LEVEL' if self.role == 'CELL' else self.sensor_type, obj),
                            description="The tank or pipe that it looks at. Empty takes the closest one")
+    watch_other: PointerProperty(name="Out Side In", type=bpy.types.Object, update=_changed, poll=lambda self, obj: leads.reads('LEVEL', obj),
+                                 description="Put the Out electrode in a second tank. A salt bridge joins the two. Empty keeps both in one tank")
+    anode: EnumProperty(name="In Electrode", default='CARBON', items=[(k, v[0], v[4]) for k, v in matter.ELECTRODES.items()])
+    cathode: EnumProperty(name="Out Electrode", default='CARBON', items=[(k, v[0], v[4]) for k, v in matter.ELECTRODES.items()])
+    plate_cm2: FloatProperty(name="Electrode Area (cm2)", default=100.0, min=0.01, description="Surface of each electrode in the liquid")
+    gap_cm: FloatProperty(name="Gap (cm)", default=2.0, min=0.05, description="Distance between the electrodes")
+    heats: PointerProperty(name="Heats", type=bpy.types.Object, update=_changed, poll=lambda self, obj: leads.reads('LEVEL', obj),
+                           description="The tank that all of its heat goes into. A part that sits inside a tank heats it by itself")
+    celsius: FloatProperty(name="Temperature (C)", default=20.0, min=0.0, max=100.0, precision=1,
+                           description="Of the liquid at the start, or as it is supplied. 20 C is 68 F")
+    sealed: BoolProperty(name="Closed Lid", default=False,
+                         description="Keep gas in, so that it builds up pressure. Otherwise it leaves into the air")
+    stirred: BoolProperty(name="Stirred", default=False, description="Trades gas with the air faster and keeps solids afloat")
+    insulated: BoolProperty(name="Insulated", default=False, description="Lose no heat to the room, which is at 20 C (68 F)")
     span_gpm: FloatProperty(name="Reads Up To (gpm)", default=10.0, min=0.01, description="Full-scale flow rate, at its highest output")
     span_psi: FloatProperty(name="Reads Up To (psi)", default=30.0, min=0.1, description="Full-scale pressure, at its highest output")
     position: FloatProperty(name="Turned", default=50.0, min=0.0, max=100.0, subtype='PERCENTAGE',
@@ -567,6 +584,9 @@ class FlowNet(bpy.types.PropertyGroup):
     density: FloatProperty(name="Density (kg/m3)", default=1000.0, min=1.0)
     viscosity: FloatProperty(name="Viscosity (Pa s)", default=0.001, min=1e-6, precision=5)
     reactions: CollectionProperty(type=FlowReaction)
+    chem_library: BoolProperty(name="Chemistry Library", default=True,
+                               description="Work out pH, solids, gases, heat and all known reactions by themselves. "
+                                           "Off, only the reactions in your own list run")
     chemicals: CollectionProperty(type=FlowChemical)
     electric_color: EnumProperty(name="Electricity", default='SIGNAL', update=_paint_power, items=(
         ('POTENTIAL', "Volts", ""), ('FLOW', "Amps", ""), ('LOSS', "Watts Lost", ""),
@@ -575,7 +595,10 @@ class FlowNet(bpy.types.PropertyGroup):
     fluid_color: EnumProperty(name="Fluid", default='POTENTIAL', update=_paint_fluid, items=(
         ('POTENTIAL', "Pressure", ""), ('FLOW', "Flow", ""), ('LOSS', "Watts Lost", ""),
         ('MIXTURE', "Mixture", "Blend the colors of the chemicals"),
-        ('CHEMICAL', "One Chemical", "Show how much there is of one chemical")))
+        ('CHEMICAL', "One Chemical", "Show how much there is of one chemical"),
+        ('NATURAL', "True Colors", "The color that the liquid really has, with clouds, solids on the bottom and bubbles"),
+        ('PH', "pH", "Red in acids, green when neutral, violet in bases"),
+        ('WARMTH', "Temperature", "Blue at 0 C over green to red at 100 C")))
     particles: IntProperty(name="Particles", default=700, min=0, max=20000)
     show_field: BoolProperty(name="Show Contents", default=True, update=_shown)
     show_particles: BoolProperty(name="Show Particles", default=True, update=_shown)
@@ -618,11 +641,11 @@ def add_starters(net):
 
 def add_colors(net, names):
     for k, name in enumerate(names):
-        if name not in net.chemicals:
+        if name not in net.chemicals and name[0] != '~':
             item = net.chemicals.add()
             item.name = name
             shade = (0.15 + 0.8 * ((k * 0.62 + d * 0.37) % 1.0) for d in range(3))
-            item.color = packs.color(name) or chemistry.COLORS.get(name, tuple(shade))
+            item.color = packs.color(name) or chemistry.COLORS.get(name) or (matter.color(name) if '~C' in names else tuple(shade))
 
 
 def clear(context):
@@ -1511,6 +1534,11 @@ class FLOW_PT_part(FlowPanel, bpy.types.Panel):
                 row.prop(item, "grams")
                 op = row.operator("flow_sim.edit_list", text="", icon='X')
                 op.kind, op.index = 'CONTENT', k
+            grams = {matter.find(i.name.strip()) or i.name.strip(): i.grams for i in part.contents if i.grams > 0 and i.name.strip()}
+            if len(grams) > 1 and context.scene.flow_net.chem_library:
+                for line in chem_view.glance(grams) or ("Working out what they do",):
+                    box.label(text=line, icon='BLANK1')
+            box.operator("flow_sim.chemistry", icon='MOD_FLUIDSIM')
         if part.role == 'TANK':
             box = layout.box()
             row = box.row()
@@ -1861,8 +1889,8 @@ NODE_FIELDS = {**FIELDS, 'BATTERY': ("technology", "volts", "fill"),
                'RECTIFIER': ("rectifier_type", "smoothing"), 'PWM': ("running", "duty", "khz"),
                'SENSOR': ("sensor_type", "degrees", "lux", "inches", "motion", "moisture", "watch", "span_gpm", "span_psi"),
                'POTENTIOMETER': ("position", "resistance"), 'TRANSISTOR': ("transistor_type",),
-               'BUZZER': ("volts",), 'CABLE': ("metal", "diameter"),
-               'TANK': ("fill",), 'PIPE': ("pipe_wall", "diameter"),
+               'BUZZER': ("volts",), 'CELL': ("anode", "cathode", "watch"), 'CABLE': ("metal", "diameter"),
+               'TANK': ("fill", "celsius"), 'PIPE': ("pipe_wall", "diameter"),
                'PUMP': ("running", "psi", "max_gpm"), 'VALVE': ("opened",)}
 
 
@@ -2012,7 +2040,7 @@ def _in_tree(context):
     return space.type == 'NODE_EDITOR' and space.tree_type == nodes.TREE
 
 
-GROUPS = (("Electricity", ('GENERATOR', 'BATTERY', 'SOLAR', 'CABLE', 'SWITCH', 'LOAD', 'MOTOR', 'LED', 'BUZZER')),
+GROUPS = (("Electricity", ('GENERATOR', 'BATTERY', 'SOLAR', 'CABLE', 'SWITCH', 'LOAD', 'MOTOR', 'LED', 'BUZZER', 'CELL')),
           ("Components", ('RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'FUSE', 'RELAY', 'TRANSISTOR', 'POTENTIOMETER')),
           ("Sensors", ('SENSOR',)),
           ("Conversion", ('CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM')),
@@ -2141,7 +2169,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
 
 
 CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
-           *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, *modules_view.CLASSES, *extend_view.CLASSES, FlowNet,
+           *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, *modules_view.CLASSES, *extend_view.CLASSES, *chem_view.CLASSES, FlowNet,
            FLOW_OT_run, FLOW_OT_restart,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
@@ -2193,6 +2221,7 @@ def register():
     guide.start()
     modules_view.start()
     extend_view.start()
+    chem_view.start()
     bench_view.start()
     extend.start()
     updater.start()
@@ -2203,6 +2232,7 @@ def unregister():
     updater.stop()
     extend.stop()
     bench_view.stop()
+    chem_view.stop()
     extend_view.stop()
     modules_view.stop()
     guide.stop()

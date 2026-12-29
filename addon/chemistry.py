@@ -74,13 +74,13 @@ def _side(text):
     return out
 
 
-def parse(equation):
+def parse(equation, water=False):
     """Return (reactants, products, note). Raises ValueError when unreadable."""
     parts = re.split(r'->|=>|=', equation)
     if len(parts) != 2:
         raise ValueError(f'Write "{equation}" as A + B -> C')
     left, right = _side(parts[0]), _side(parts[1])
-    if not [k for k in left if k != SOLVENT]:
+    if not water and not [k for k in left if k != SOLVENT]:
         raise ValueError(f'"{equation}" needs something on the left')
     note = ""
     counted = [(sign * num, atoms(name)) for side, sign in ((left, 1), (right, -1))

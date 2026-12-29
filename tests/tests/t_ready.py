@@ -6,7 +6,7 @@ def ck(n,x,m=''):
     if not x: bad+=1; print('FAIL',n,m)
 def wipe():
     for o in list(bpy.data.objects): bpy.data.objects.remove(o)
-rows=[r for r in A.modules() if not r['own']]; print(len(rows)); ck('19',sum(not r['own'] for r in rows)==19)
+rows=[r for r in A.modules() if not r['own']]; print(len(rows)); ck('28',len(rows)==28)
 G=M.guide
 for k,m in L.listed():
     if k.startswith('OWN'): L.delete(k); continue

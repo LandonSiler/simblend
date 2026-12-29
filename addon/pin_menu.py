@@ -24,7 +24,7 @@ READY = (
 COLUMNS = (("Basic", ('RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'FUSE', 'POT', 'NPN', 'MOSFET', 'BUTTON', 'RELAY')),
            ("Loads", ('LED', 'LAMP', 'BUZZER', 'MOTOR')),
            ("Power", ('SUPPLY', 'BLOCK9V', 'FOURAA', 'LIPO')),
-           ("Sensors", ('TEMPERATURE', 'LIGHT', 'DISTANCE', 'MOTION', 'MOISTURE', 'LEVEL', 'FLOW', 'PRESSURE')))
+           ("Sensors", ('TEMPERATURE', 'LIGHT', 'DISTANCE', 'MOTION', 'MOISTURE', 'LEVEL', 'FLOW', 'PRESSURE', 'PH', 'PROBE', 'SALT')))
 VALUES = (100.0, 150.0, 220.0, 330.0, 470.0, 680.0, 1000.0, 2200.0, 4700.0, 10000.0)
 SOURCES = {'SUPPLY', 'BLOCK9V', 'FOURAA', 'LIPO'}
 

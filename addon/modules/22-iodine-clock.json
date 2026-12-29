@@ -1,0 +1,43 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Iodine Clock",
+ "line": "Clear for minutes, then dark blue at once",
+ "about": "Peroxide slowly turns iodide into iodine, and thiosulfate turns it right back. When the thiosulfate runs out, the iodine stays and colors the starch dark blue.",
+ "notes": "More thiosulfate makes the wait longer. Warmer water makes it shorter.",
+ "ports": [],
+ "circuit": {
+  "format": "simblend",
+  "version": 1,
+  "settings": {
+   "time_scale": 30.0,
+   "fluid_color": "NATURAL"
+  },
+  "parts": [
+   {
+    "name": "Glass",
+    "type": "TANK",
+    "settings": {
+     "fill": 70.0
+    },
+    "contents": {
+     "H2O2": 3.0,
+     "KI": 5.0,
+     "Na2S2O3": 1.0,
+     "Starch": 1.0,
+     "CH3COOH": 5.0
+    },
+    "location": [
+     0.0,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.5,
+     0.5,
+     0.6
+    ]
+   }
+  ]
+ }
+}

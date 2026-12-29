@@ -18,7 +18,7 @@ from . import api, bench, boards, model, wiring
 
 FORMAT = "flow_module"
 SHIPPED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "modules")
-KEEP = ("time_scale", "liquid", "density", "viscosity")     # settings of the network that belong to a module
+KEEP = ("time_scale", "liquid", "density", "viscosity", "fluid_color")     # settings of the network that belong to a module
 LARGEST = 40 << 20      # bytes of a file
 TEXTS = {'name': 60, 'line': 120, 'about': 4000, 'notes': 4000, 'author': 80}
 GAP = 0.6               # metres between what is there and what is added
@@ -133,6 +133,8 @@ def kinds(module):
         out.add('BOARDS')
     if circuit.get('breadboard') or roles - set(model.FLUID) - {'PUMP'}:
         out.add('ELECTRIC')
+    if any(r.get('contents') for r in circuit.get('parts', ())):
+        out.add('CHEMISTRY')
     return out
 
 
@@ -257,6 +259,10 @@ def _named(circuit, free):
     for row in circuit.get('breadboard', ()):
         if 'watch' in row:
             row['watch'] = names.get(row['watch'], row['watch'])
+    for row in circuit.get('parts', ()):
+        for key in ('tank', 'second_tank', 'heats'):
+            if key in row:
+                row[key] = names.get(row[key], row[key])
     return names
 
 
@@ -290,7 +296,9 @@ def place(circuit, scene, at=None, undo=True):
     for more in range(9):       # large parts can reach further than their own hole
         spec = _moved(circuit, off + (0, -10 * more * bench.STEP if here and rows else 0, 0), int(dy) - 10 * more)
         if there or here:
-            spec.pop('settings', None)      # what is there keeps its own
+            mine = spec.pop('settings', None) or {}     # what is there keeps its own
+            if 'fluid_color' in mine and not any(o.flow_part.role in {'TANK', 'SUPPLY', 'PIPE'} for o in there):
+                spec['settings'] = {'fluid_color': mine['fluid_color']}
         names = _named(spec, lambda n: n not in bpy.data.objects)
         try:
             made = api.build(spec, scene, undo=undo)

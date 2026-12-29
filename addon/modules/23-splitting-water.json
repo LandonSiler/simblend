@@ -1,0 +1,108 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Splitting Water",
+ "line": "A current turns water into hydrogen and oxygen",
+ "about": "Hydrogen bubbles up at the cathode, and half as much oxygen at the anode. Water needs at least 1.23 V, and here the electrodes, the bubbles and the salt water take some more. The sodium sulfate only carries the current.",
+ "notes": "Lower the supply to 1.2 V and nothing happens. With table salt, toxic chlorine would form.",
+ "ports": [
+  {
+   "name": "DC Supply",
+   "end": "",
+   "about": "Any DC source of 2 V or more, such as a solar panel"
+  }
+ ],
+ "circuit": {
+  "format": "simblend",
+  "version": 1,
+  "settings": {
+   "time_scale": 10.0,
+   "fluid_color": "NATURAL"
+  },
+  "parts": [
+   {
+    "name": "Tank",
+    "type": "TANK",
+    "settings": {
+     "fill": 70.0
+    },
+    "contents": {
+     "Na2SO4": 50.0
+    },
+    "location": [
+     0.0,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.5,
+     0.5,
+     0.6
+    ]
+   },
+   {
+    "name": "Electrodes",
+    "type": "CELL",
+    "settings": {
+     "anode": "PLATINUM",
+     "cathode": "PLATINUM"
+    },
+    "tank": "Tank",
+    "location": [
+     0.0,
+     0.0,
+     0.78
+    ],
+    "size": [
+     0.36,
+     0.2,
+     0.4
+    ]
+   },
+   {
+    "name": "DC Supply",
+    "type": "GENERATOR",
+    "settings": {
+     "volts": 6.0
+    },
+    "location": [
+     -1.2,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.4,
+     0.32,
+     0.36
+    ]
+   },
+   {
+    "name": "DC Supply to Electrodes",
+    "type": "CABLE",
+    "points": [
+     [
+      -1.00687,
+      2.1408e-10,
+      0.520267
+     ],
+     [
+      -0.173131,
+      2.49484e-10,
+      0.782158
+     ]
+    ],
+    "radius": 0.023692
+   }
+  ],
+  "connections": [
+   [
+    "DC Supply to Electrodes",
+    "Electrodes.IN"
+   ],
+   [
+    "DC Supply",
+    "DC Supply to Electrodes"
+   ]
+  ]
+ }
+}

@@ -30,7 +30,7 @@ WIDTH, ROW = 200, 60
 SOURCES = {'GENERATOR', 'SUPPLY', 'SOLAR'}
 # These have a fixed In and Out side, so their wires always run from the left to the right.
 DIRECTED = {'PUMP', 'DIODE', 'LED', 'RELAY', 'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM', 'SENSOR',
-            'POTENTIOMETER', 'TRANSISTOR'}
+            'POTENTIOMETER', 'TRANSISTOR', 'CELL'}
 EITHER = {'VALVE', 'SWITCH', 'RESISTOR', 'INDUCTOR', 'FUSE', 'CAPACITOR'}
 # With nothing behind them, the other leg of these leads back to the source.
 ENDS = model.RETURNS | {'LOAD', 'MOTOR', 'BUZZER'}

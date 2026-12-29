@@ -1,0 +1,154 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Zinc and Copper Cell",
+ "line": "A battery made of two metals and two salts",
+ "about": "Zinc goes into the water and leaves electrons behind. They flow through the load to the copper side, where copper leaves the water. This was the first dependable battery, and it gives about 1.1 V.",
+ "notes": "The two sides are joined by a salt bridge, which is part of the electrodes here.",
+ "ports": [
+  {
+   "name": "Load",
+   "end": "",
+   "about": "Anything that runs on 1 V. Put cells in series for more"
+  }
+ ],
+ "circuit": {
+  "format": "simblend",
+  "version": 1,
+  "settings": {
+   "time_scale": 60.0,
+   "fluid_color": "NATURAL"
+  },
+  "parts": [
+   {
+    "name": "Copper Side",
+    "type": "TANK",
+    "settings": {
+     "fill": 70.0
+    },
+    "contents": {
+     "CuSO4": 80.0
+    },
+    "location": [
+     -0.2,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.32,
+     0.4,
+     0.6
+    ]
+   },
+   {
+    "name": "Zinc Side",
+    "type": "TANK",
+    "settings": {
+     "fill": 70.0
+    },
+    "contents": {
+     "ZnSO4": 80.0
+    },
+    "location": [
+     0.2,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.32,
+     0.4,
+     0.6
+    ]
+   },
+   {
+    "name": "Cell",
+    "type": "CELL",
+    "settings": {
+     "anode": "COPPER",
+     "cathode": "ZINC"
+    },
+    "tank": "Copper Side",
+    "second_tank": "Zinc Side",
+    "location": [
+     0.0,
+     0.0,
+     0.78
+    ],
+    "size": [
+     0.36,
+     0.2,
+     0.4
+    ]
+   },
+   {
+    "name": "Load",
+    "type": "RESISTOR",
+    "settings": {
+     "resistance": 10.0
+    },
+    "location": [
+     1.4,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.4,
+     0.168,
+     0.168
+    ]
+   },
+   {
+    "name": "Cell to Load",
+    "type": "CABLE",
+    "points": [
+     [
+      1.2068,
+      4.07232e-09,
+      0.496701
+     ],
+     [
+      -0.313534,
+      -3.69341e-09,
+      0.782441
+     ]
+    ],
+    "radius": 0.0243853
+   },
+   {
+    "name": "Load to Cell",
+    "type": "CABLE",
+    "points": [
+     [
+      1.73357,
+      -3.52536e-09,
+      0.49769
+     ],
+     [
+      0.173174,
+      3.89269e-09,
+      0.783188
+     ]
+    ],
+    "radius": 0.0243678
+   }
+  ],
+  "connections": [
+   [
+    "Cell to Load",
+    "Cell.IN"
+   ],
+   [
+    "Cell.OUT",
+    "Load to Cell"
+   ],
+   [
+    "Cell to Load",
+    "Load.IN"
+   ],
+   [
+    "Load.OUT",
+    "Load to Cell"
+   ]
+  ]
+ }
+}

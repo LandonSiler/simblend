@@ -6,7 +6,7 @@ import math
 import bpy
 import numpy as np
 
-from . import build, geometry, look, signals
+from . import build, components, geometry, look, matter, reactor, signals
 from .model import COLUMNS, GALLON, GPM, PSI, TUBES
 
 RAMPS = {
@@ -46,6 +46,13 @@ class Stored:
         mixture = table_of(self.obj)[1]
         return mixture[np.arange(len(self.owner))[:, None], self.owner, self.chemicals.index(name)]
 
+    def bed(self):
+        life = table_of(self.obj)[2]
+        if life is None:
+            return None
+        count = self.owner.shape[1]
+        return _bed(_gather(self.obj, "position", 3, field="vector").reshape(-1, count, 3)[0, :, 2], self.owner[0], life)
+
     def signals(self):
         kept = self.obj.get('flow_point_signals')
         return np.zeros(self.owner.shape, int) if kept is None else \
@@ -79,12 +86,49 @@ def color_of(net, domain):
     return net.fluid_color if domain == 'FLUID' else net.electric_color
 
 
+DEEP = {'NATURAL': '~R', 'PH': '~pH', 'WARMTH': '~C'}        # what the chemistry works out for the colors
+SCALES = {'PH': ((0, (0.75, 0.01, 0.02)), (3, (0.95, 0.2, 0.01)), (5, (0.9, 0.7, 0.02)), (7, (0.05, 0.55, 0.06)), (9, (0.01, 0.35, 0.5)),
+                 (11, (0.03, 0.08, 0.65)), (14, (0.25, 0.01, 0.45))),
+          'WARMTH': ((0, (0.02, 0.1, 0.8)), (20, (0.02, 0.45, 0.6)), (45, (0.3, 0.65, 0.05)), (70, (0.95, 0.45, 0.01)), (100, (0.9, 0.02, 0.01)))}
+
+
+def _scale(mode, x):
+    rows = SCALES[mode]
+    return np.stack([np.interp(x, [r[0] for r in rows], [r[1][k] for r in rows]) for k in range(3)], -1)
+
+
+def _natural(values):
+    """The color that the water has, with what lies on the bottom of tanks and a glow where it is hot."""
+    color = np.stack([values.grams(k) for k in ('~R', '~G', '~B')], -1)
+    bed = values.bed()
+    if bed is not None:
+        share, solid = bed
+        color = color + (solid - color) * share[..., None]
+    hot = np.clip((values.grams('~C') - 40) / 60, 0, 1)[..., None]
+    return color + (np.array((1.0, 0.22, 0.03)) - color) * hot * 0.45
+
+
+def _bed(place_z, owner, life):
+    """(share, color) of the solids on the bottom at every point. Thin layers show thicker than they are."""
+    n = life.shape[1]
+    low, high = np.full(n, np.inf), np.full(n, -np.inf)
+    np.minimum.at(low, owner, place_z)
+    np.maximum.at(high, owner, place_z)
+    rise = (place_z - low[owner]) / np.maximum(high - low, 1e-9)[owner]
+    first = life.shape[2] - len(reactor.DEEP)
+    heap = np.nan_to_num(np.maximum(life[:, :, first], 0))[:, owner]
+    solid = np.nan_to_num(np.maximum(life[:, :, first + 1:first + 4], 0))[:, owner]
+    return (rise <= np.minimum(0.04 + 1.2 * heap, 1.0)) * (1 - np.exp(-1500 * heap)), solid
+
+
 def largest(values, net):
     """The largest value of what the colours show now, which gets the brightest colour."""
     mode = color_of(net, values.domain)
     if mode == 'MIXTURE':
         names = [n for n in values.chemicals if n in net.chemicals]
         return float(sum(values.grams(n) for n in names).max()) if names else 0.0
+    if mode in DEEP:
+        return 1.0
     if mode == 'CHEMICAL':
         name = net.color_chemical
         return float(values.grams(name).max()) if name in values.chemicals else 0.0
@@ -96,7 +140,15 @@ def tones(values, net, top):
     """(colours, values from 0 to 1, note) for every point."""
     mode, shape, note = color_of(net, values.domain), values.owner.shape, ""
     plain = np.broadcast_to(WATER, shape + (3,)), np.zeros(shape)
-    if mode == 'MIXTURE':
+    if mode in DEEP:
+        if '~C' not in values.chemicals:
+            return *plain, "Nothing here uses the chemistry library yet, so the fluid shows as plain water"
+        if mode == 'NATURAL':
+            color = _natural(values)
+            return color, np.clip(1 - color.mean(axis=-1), 0, 1), note
+        now = values.grams(DEEP[mode])
+        color, value = _scale(mode, now), np.clip(now / (14 if mode == 'PH' else 100), 0, 1)
+    elif mode == 'MIXTURE':
         names = [n for n in values.chemicals if n in net.chemicals]
         mixed = values.mixed()
         if mixed is not None:
@@ -234,6 +286,10 @@ class Values:
         self.shown[:, at] = np.clip((level[:, points.owner[at]] - points.place[at, 2]) / points.gap
                                     + 0.5, 0, 1)
 
+    def bed(self):
+        life = np.asarray(self.rec['life'], float)
+        return _bed(self.points.place[:, 2], self.points.owner, life) if life.ndim == 3 and life.shape[2] else None
+
     def signals(self):
         return np.broadcast_to(self.points.signals, self.owner.shape)
 
@@ -286,7 +342,7 @@ def mixtures(sim, parts, conc):
 def bake(sim, domain, scene):
     """Create the points and particle objects of one network."""
     parts = list(sim.parts[domain].values())
-    if not parts or not sim.joints[domain]:
+    if not sim.shows(domain):
         return None, None
     net, rec = sim.net, sim.record[domain]
     frames, table, fluid = len(rec['q']), rec['table'], domain == 'FLUID'
@@ -302,11 +358,11 @@ def bake(sim, domain, scene):
     ]
     if fluid:
         if sim.engine:
-            colors = [net.chemicals[n].color for n in sim.mix.names]
-            mixed = blend(rec['conc'][:, points.cell] * sim.mix.mass, colors)[0]
+            some = [k for k, n in enumerate(sim.mix.names) if n in net.chemicals]
+            mixed = blend(rec['conc'][:, points.cell][..., some] * sim.mix.mass[some], [net.chemicals[sim.mix.names[k]].color for k in some])[0]
             attrs.append(("flow_mix", 'BYTE_COLOR', rgba(mixed)))
         for name in sim.mix.names:
-            if sim.engine and name not in {*sim.engine.main, net.color_chemical}:
+            if sim.engine and name not in {*sim.engine.main, net.color_chemical, '~pH', '~C', '~R', '~G', '~B'}:
                 continue        # fifty substances per point would make huge files
             attrs.append((f"chem_{name}", 'FLOAT', now.grams(name)))
     label = "Fluid" if fluid else "Electric"
@@ -481,6 +537,9 @@ def _seen(part, row):
     s, share = part.flow_part, row['fill']
     if s.sensor_type == 'LEVEL':
         return [f"{share * 100:.0f}% full"]
+    if s.sensor_type in components.CHEMICAL:
+        value = share * components.CHEMICAL[s.sensor_type]
+        return [{'PH': f"pH {value:.1f}", 'PROBE': f"{value * 1.8 + 32:.0f} F ({value:.0f} C)", 'SALT': f"{_num(value)} mS/cm"}[s.sensor_type]]
     if s.sensor_type in {'FLOW', 'PRESSURE'}:
         most, unit = (s.span_gpm, "gpm") if s.sensor_type == 'FLOW' else (s.span_psi, "psi")
         return [f"{_num(share * most)} {unit}" + (" or more" if share >= 0.9999 else "")]
@@ -508,6 +567,8 @@ def _electric_lines(role, row, mosfet=False):
         return [f"{volts} out", f"{_num(row['across'])} V in", _scaled(row['flow'], "A")]
     if role == 'BUZZER':
         return [volts, _scaled(row['flow'], "A"), "Beeping" if row['fill'] else "Silent"]
+    if role == 'CELL':
+        return [f"{_num(row['pot'])} V", _scaled(row['flow'], "A") + (" given" if row['watts'] < 0 else ""), _scaled(abs(row['watts']), "W")]
     if role in {'GENERATOR', 'BATTERY', 'LOAD', 'PUMP', 'MOTOR', 'SOLAR'}:
         out.append(f"{_num(row['watts'])} W")
     if role == 'SOLAR' and 'light' in row:
@@ -618,11 +679,16 @@ def lines_for(obj, part_name, frame):
     if life is not None:
         for text, value in zip(obj['flow_readouts'], life[f, k]):
             _key, label, unit = text.split('|')
-            if value >= 0:
+            if _key == 'degrees' and value >= 0:
+                out.append(f"{value * 1.8 + 32:.0f} F ({value:.0f} C)")
+            elif value >= 0:
                 out.append(f"{label} {_num(value)} {unit}".rstrip())
         if role == 'PIPE':
             amounts = dict(zip(obj['flow_chemicals'], mixture[f, k]))
             out += [f"{key} {_num(amounts[key] * 1000)} mg/L" for key in obj['flow_main']]
+        if '~C' in obj['flow_chemicals']:
+            rows = [(g, n) for n, g in zip(obj['flow_chemicals'], mixture[f, k]) if n[0] != '~' and g >= 5e-3 and n != 'O2']
+            out += [f"{matter.title(n)} {_num(g)} g/L" for g, n in sorted(rows, reverse=True)[:4]]
     elif mixture is not None:
         for name, grams in zip(obj['flow_chemicals'], mixture[f, k]):
             if grams >= 5e-4:
@@ -656,6 +722,8 @@ def export_rows(obj):
     table, mixture, life = table_of(obj)
     fluid = obj['flow_unit_type'] == 'FLUID'
     chems = list(obj.get('flow_chemicals', ()))
+    shown = [k for k, n in enumerate(chems) if n[0] != '~']     # the rest are energy and colors
+    chems = [chems[k] for k in shown]
     if fluid:
         head = ["psi", "gpm", "watts", "loss_watts", "fill_percent", "gallons", "ft_per_s"]
         scale = np.array((1 / PSI, 1 / GPM, 1, 1, 100, 1 / GALLON, 1 / 0.3048))
@@ -677,7 +745,7 @@ def export_rows(obj):
                    name, obj['flow_part_roles'][k].title()]
             row += [f"{v:.6g}" for v in (table[f, k] * scale)[use]]
             if mixture is not None:
-                row += [f"{v:.6g}" for v in mixture[f, k]]
+                row += [f"{v:.6g}" for v in mixture[f, k][shown]]
             if life is not None:
-                row += [f"{v:.6g}" if v >= 0 else "" for v in life[f, k]]
+                row += [f"{v:.6g}" if v >= 0 else "" for v in life[f, k][:len(obj['flow_readouts'])]]
             yield row

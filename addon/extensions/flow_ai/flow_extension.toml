@@ -1,11 +1,11 @@
 id = "flow_ai"
 name = "SimBlend Assistant"
-version = "0.3.1"
+version = "0.3.2"
 api = 1
 start = false
 icon = "CHAT"
 author = "SimBlend"
-line = "An AI helper that builds, checks and explains circuits"
+line = "An AI helper that builds, checks and explains circuits and chemistry"
 about = """
 Ask for a circuit in the chat bubble of the 3D view, or let an app such as Claude Desktop work in this scene.
 The chat needs an API key of your own Anthropic account, and use is billed there. Outside apps use their own account.

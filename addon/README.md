@@ -1,4 +1,4 @@
-# SimBlend 0.22.0
+# SimBlend 0.23.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.22.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.23.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -660,12 +660,47 @@ right mouse button, and the parts stay apart even when their meshes touch. Draw 
 Without nodes: select the parts, Shift-click the one to link them to, and press Link Selected to Active
 in Connections.
 
-### Chemicals and reactions
+### Chemistry
 
-Add chemicals to a tank or supply in grams per litre. They travel with the fluid and mix.
-In Chemistry, write reactions such as `HCl + NaOH -> NaCl + H2O`. Formulas give the molar
+The **Chemistry** tab shows what the library knows: 126 chemicals and 108 reactions, from acids and bases over metals to the cycles
+of nature. Click a chemical to see what makes it and what it takes part in. Click a reaction to read what happens, why, how fast,
+and what comes out in numbers. Press **Put in a New Tank** or **Try It** to see it in the scene.
+
+Put two or more chemicals in the glass at the bottom to try them. When the library knows no reaction between them it says
+**Unknown**, and they stay as they are. Nothing is made up.
+
+**In the scene** every tank has *Added chemicals*, in grams for each liter. From those, the simulation works out:
+
+- pH, and which form each chemical has at that pH
+- what dissolves, and what turns solid, floats, and settles
+- gases that bubble out. Turn on **Sealed** and they build up pressure instead
+- heat that a reaction gives or takes, and the temperature of each tank
+- how well the water conducts electricity
+
+Chemicals, heat and floating solids travel through pipes with the fluid. **Electrodes** in a tank connect it to a circuit: a current
+splits water or plates metal, and two metals in the right liquids give a voltage. A resistor with **Heats** set to a tank warms it.
+On the breadboard, the pH, temperature and conductivity sensors look at a tank, so a board can dose or heat.
+
+**Colors:** set *Fluid Color* to True Colors, pH or Warmth in the Look page.
+
+**Slow reactions,** such as rust or bacteria, need a higher Time Scale. At 86400, each second shows a day.
+
+**How exact is it?** Equilibrium and heat come from published tables, and pH came within 0.16 of PHREEQC, a standard program
+of water chemists, for 12 of 13 test solutions. Copper sulfate was 0.34 off. Many speeds are estimates, and so are the numbers of bacteria. What it leaves out:
+
+- Density and thickness of the liquid do not change with what is in it, and solids do not clog pipes
+- Metals held in complexes, except a few common ones
+- Water does not boil or freeze. It stops at 100 C
+- Electrodes do not wear away, and bacteria do not grow
+- Algae always have light
+- How to make dangerous things is left out on purpose. Warnings about gases are there because real mixtures can harm you
+
+Sources: the WATEQ4F database of the USGS, tables of the CRC Handbook, Sander's list of Henry constants, and the waste water models
+that the Aquaponics extension lists.
+
+**Your own reactions:** in the Chemistry panel, write reactions such as `HCl + NaOH -> NaCl + H2O`. Formulas give the molar
 mass, and you get a warning when an equation does not balance. A reaction is Instant or has
-a rate, for amounts in mol/L and time in seconds. The starter rates are only illustrations.
+a rate, for amounts in mol/L and time in seconds.
 
 ### Looks
 

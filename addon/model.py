@@ -6,7 +6,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from . import batteries, bench, check, chemistry, components, geometry, leads, packs, power, sun
+from . import batteries, bench, check, chemistry, components, geometry, leads, matter, packs, power, reactor, sun
 from .solver import GRAVITY, Network, islands, mix_step
 
 PSI = 6894.757
@@ -15,13 +15,13 @@ GALLON = 3.785411784e-3
 
 ELECTRIC = {'GENERATOR', 'BATTERY', 'CABLE', 'SWITCH', 'LOAD', 'RESISTOR', 'CAPACITOR', 'INDUCTOR',
             'DIODE', 'LED', 'FUSE', 'RELAY', 'MOTOR', 'SOLAR', 'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM',
-            'SENSOR', 'POTENTIOMETER', 'TRANSISTOR', 'BUZZER', 'MCU'}
+            'SENSOR', 'POTENTIOMETER', 'TRANSISTOR', 'BUZZER', 'MCU', 'CELL'}
 FLUID = {'SUPPLY', 'TANK', 'PIPE', 'PUMP', 'VALVE', 'DRAIN'}
 TUBES = {'CABLE', 'PIPE'}
 AXIAL = {'PUMP', 'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'LED', 'FUSE', 'RELAY', 'CONVERTER',
-         'INVERTER', 'RECTIFIER', 'PWM', 'SENSOR', 'POTENTIOMETER', 'TRANSISTOR'}      # their In and Out follow the Direction setting
+         'INVERTER', 'RECTIFIER', 'PWM', 'SENSOR', 'POTENTIOMETER', 'TRANSISTOR', 'CELL'}      # their In and Out follow the Direction setting
 TWO_SIDED = AXIAL | {'VALVE', 'SWITCH'}
-RETURNS = {'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'LED'}     # with a free Out side, they lead back
+RETURNS = {'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'LED', 'CELL'}     # with a free Out side, they lead back
 LOOSE = RETURNS | {'TRANSISTOR', 'SENSOR', 'POTENTIOMETER'}   # work with nothing on their Out side
 COILED = {'RELAY', 'TRANSISTOR'}     # have a third side that steers them
 LINKED = {'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM'}      # take power on one side, give it on the other
@@ -39,6 +39,17 @@ COLUMNS = ('pot', 'flow', 'watts', 'loss', 'fill', 'store', 'speed', 'across', '
 PUSH_EVERY = 10     # frames between two looks at where a charging battery ends up
 STATE = ('charge', 'amps', 'turn', 'heat', 'blown', 'pulled', 'want', 'limit', 'load', 'supply')
 KEPT = STATE + ('energy', 'volume', 'speed', 'alive', 'seen', 'aim', 'chop', 'now')      # carried from one frame to the next
+
+
+def brews(obj):
+    """Whether a tank has something in it that makes it worth watching on its own."""
+    s = obj.flow_part
+    return s.role == 'TANK' and bool(len(s.contents) or len(s.sources) or warm_or_shut(obj))
+
+
+def warm_or_shut(obj):
+    s = obj.flow_part
+    return s.role in {'TANK', 'SUPPLY'} and (abs(s.celsius - reactor.ROOM) > 0.01 or s.sealed)
 
 
 class Part:
@@ -237,7 +248,7 @@ class Simulation:
             self.rho, self.mu = LIQUIDS[net.liquid]
         self.weight = self.rho * GRAVITY
         objs = parts_in(scene)
-        if len(objs) < 2 and not any(o.flow_bench.kind == 'CONTROLLER' for o in objs):      # a board runs by itself too
+        if len(objs) < 2 and not any(o.flow_bench.kind == 'CONTROLLER' or brews(o) for o in objs):      # a board runs by itself too
             raise ValueError("Give at least two meshes a part type first")
         depsgraph = context.evaluated_depsgraph_get()
         shapes = {o.name: geometry.shape_of(o, depsgraph) for o in objs}
@@ -253,7 +264,7 @@ class Simulation:
         if found:
             bench.wire_up(self, found)
         alone = any(p.role == 'MCU' for p in self.parts['ELECTRIC'].values())
-        if not any(self.joints.values()) and not alone:
+        if not any(self.joints.values()) and not alone and not any(brews(o) for o in objs):
             raise ValueError("No parts connect. Move them until they touch, or link them")
         if draft:
             draft.change(self)
@@ -261,7 +272,7 @@ class Simulation:
         self.sees = {}          # what each of those sees: {name: (share of its range, value)}
         for d in self.parts:
             for part in self.parts[d].values():
-                if not part.spots and part.role != 'MCU':
+                if not part.spots and part.role != 'MCU' and not brews(part.obj):
                     self.notes.append(f"{part.obj.name} is not connected to anything")
                 self._measure(part)
         if draft:
@@ -269,9 +280,13 @@ class Simulation:
         self._look()
         for obj in self.watchers:
             if leads.watched(self, obj) is None:
-                self.notes.append(f"{obj.name} has nothing to watch. " + ("Choose a tank" if obj.flow_part.sensor_type == 'LEVEL'
+                self.notes.append(f"{obj.name} has nothing to watch. " + ("Choose a tank" if leads.SUITS[obj.flow_part.sensor_type] == ('TANK',)
                                                                          else "Choose a pipe") + " in its settings")
         self._kinds()
+        self.heaters = self._find_heaters()
+        self.electrodes = [reactor.Cell(p, self._baths(p)) for p in self.parts['ELECTRIC'].values() if p.role == 'CELL']
+        for part in self.parts['ELECTRIC'].values():
+            part.cell = next((c for c in self.electrodes if c.part is part), None)
         self._chemistry()
 
     def _kinds(self):
@@ -508,8 +523,7 @@ class Simulation:
             elif engine:
                 self.engine = engine
         if self.engine:
-            self.mix = chemistry.Mix(self.engine.names, [])
-            self.mix.mass = np.array(self.engine.mass, float)
+            self._engine_mix()
             return
         rules, names = [], []
         for part in self.parts['FLUID'].values():
@@ -540,7 +554,62 @@ class Simulation:
                 for r in more:
                     reach |= set(r[1])
             rules = active
+        if self.net.chem_library and (any(map(matter.find, names)) or any(k in matter.ONES for k in names) or self.electrodes
+                                      or self.heaters or any(warm_or_shut(p.obj) for p in users)
+                                      or any(o.flow_part.sensor_type in components.CHEMICAL for o in self.watchers)):
+            self.engine = reactor.Reactor(self, users, rules)
+            self._engine_mix()
+            return
         self.mix = chemistry.Mix(names, rules)
+
+    def _engine_mix(self):
+        self.mix = chemistry.Mix(self.engine.names, [])
+        self.mix.mass = np.array(self.engine.mass, float)
+
+    @property
+    def reacts(self):
+        """The engine of the chemistry library, or None."""
+        return self.engine if getattr(self.engine, 'core', False) else None
+
+    def shows(self, domain):
+        """Whether there is something to see of a network. A lone vessel counts."""
+        return bool(self.parts[domain]) and (bool(self.joints[domain]) or domain == 'FLUID' and any(
+            brews(p.obj) for p in self.parts[domain].values()))
+
+    def _bath(self, part, chosen):
+        """The tank that a part sits in: the chosen one, the one around it, or None."""
+        tanks = {n: p for n, p in self.parts['FLUID'].items() if p.role == 'TANK'}
+        if chosen:
+            return tanks.get(chosen.name)
+        x = np.array(part.shape.centre, float)
+        inside = [p for p in tanks.values() if np.all(x > p.shape.low) and np.all(x < p.shape.high)]
+        return min(inside, key=lambda p: p.capacity, default=None)
+
+    def _find_heaters(self):
+        """[(part that gives off heat, tank)]."""
+        rows = [(p, self._bath(p, p.obj.flow_part.heats)) for p in self.parts['ELECTRIC'].values()
+                if p.role in {'LOAD', 'RESISTOR'} and not p.bench]
+        return [(p, tank) for p, tank in rows if tank]
+
+    def _baths(self, part):
+        """The tanks of the two electrodes. With one, both are in there."""
+        s = part.obj.flow_part
+        one = self._bath(part, s.watch)
+        if one is None:
+            near = [p for p in self.parts['FLUID'].values() if p.role == 'TANK']
+            one = min(near, key=lambda p: float(np.linalg.norm(p.shape.centre - part.shape.centre)), default=None)
+        if one is None:
+            self.notes.append(f"{part.obj.name} needs a tank to stand in. Choose one in its settings")
+        two = self.parts['FLUID'].get(s.watch_other.name) if s.watch_other else None
+        return one, two if two is not None and two.role == 'TANK' else one
+
+    def _gas(self, part):
+        """Pa above the room's pressure on top of a tank, and how much that rises for each m3 of water."""
+        reacts, s = self.reacts, part.obj.flow_part
+        if not reacts or not s.sealed or self.conc is None:
+            return s.gas_psi * PSI, 0.0
+        now = reacts.pressure(part)
+        return now - reactor.ATM, now / max(part.capacity - part.volume, 0.002 * part.capacity)
 
     def _contents(self, part):
         """Starting or supplied mixture, in mol/L."""
@@ -698,10 +767,10 @@ class Simulation:
                 part.main = network.branch(here, part.nodes[1], a=1e2, most=shut, least=-shut,
                                            b=k * self.rho / 2 / (math.pi * size ** 2 / 4) ** 2)
             elif role == 'TANK':
-                gas = s.gas_psi * PSI
+                gas, stiff = self._gas(part)
                 stored = network.node(self.weight * self._surface(part) + gas)
                 rim = network.node(self.weight * part.high + gas)
-                part.main = network.branch(here, stored, a=dt * self.weight / part.footprint)
+                part.main = network.branch(here, stored, a=dt * (self.weight / part.footprint + stiff))
                 part.spill = network.branch(here, rim, a=1e3, least=0)
         if domain == 'ELECTRIC':
             self._ground(network, last)
@@ -1198,6 +1267,8 @@ class Simulation:
         self.links = np.array(links, int).reshape(-1, 3)
         self.volume = np.array(volume)
         self.conc = np.zeros((len(volume), len(self.mix.names)))
+        if self.reacts:
+            self.conc[:] = self.reacts.plain()
         for part in self.parts['FLUID'].values():
             if part.role in {'TANK', 'SUPPLY'}:
                 self.conc[part.nodes[0]] = self._contents(part)
@@ -1250,7 +1321,7 @@ class Simulation:
             inflow[part.nodes[0]] = max(q[part.main], 0) * self._contents(part)
         parts = self._split(vessels, q, before, dt)
         keep = None
-        if self.engine:
+        if self.engine and not self.reacts:
             keep = np.zeros_like(self.conc)
             for part in vessels:
                 keep[part.nodes[0]] = self.engine.kept(part)
@@ -1266,9 +1337,12 @@ class Simulation:
             for part in vessels:
                 name = part.obj.name
                 self._feed(part, now[name], dt / parts)
-                if self.engine:
+                if self.engine and not self.reacts:
                     now[name] = self.engine.advance(part, now[name], dt / parts)
-            self.conc = self.mix.react(self.conc, dt / parts)
+            if self.reacts:
+                self.engine.run(self.conc, now, dt / parts)
+            else:
+                self.conc = self.mix.react(self.conc, dt / parts)
         for part in vessels:
             part.volume = now[part.obj.name]
 
@@ -1468,13 +1542,50 @@ class Simulation:
                         pump.speed = 0.0
                 elif (part.role in COMPONENTS or part.role == 'MCU') and not part.off:
                     self._remember(part, s, network, head, q, dt)
+            self._warm(network, head, q)
             return
         before = {}
         for name, part in self.parts[domain].items():
             if part.role == 'TANK':
                 before[name] = part.volume
-                part.volume = float(np.clip(part.volume + q[part.main] * dt, 0, part.capacity))
+                # Over days, what seeps back over the rim would fill a tank.
+                part.volume = float(np.clip(part.volume + (q[part.main] + network.seep[part.spill]) * dt, 0, part.capacity))
         self._carry(q, before, dt)
+
+    def _warm(self, network, head, q):
+        """Tell the chemistry what heaters and electrodes do until the next step."""
+        reacts = self.reacts
+        if not reacts:
+            return
+        reacts.watts = {}
+        for part, tank in self.heaters:
+            watts = 0.0
+            if not part.off and part.main is not None:
+                across = head[part.nodes[0]] - (head[part.nodes[1]] if part.through else head[part.back])
+                watts = float(across * q[part.main])
+                if part.nodes[0] in network.alternating:
+                    row = network.wave_head[part.nodes[0]] - (network.wave_head[part.nodes[1]] if part.through else 0)
+                    watts = float((row * np.conj(network.wave_q[part.main])).real)
+            reacts.watts[tank.obj.name] = reacts.watts.get(tank.obj.name, 0.0) + max(watts, 0.0)
+        for cell in self.electrodes:
+            part = cell.part
+            on = not part.off and part.main is not None and cell.tanks[0] is not None
+            cell.amps = float(q[part.main] - q[part.second]) if on else 0.0
+            cell.volts = float(head[part.nodes[0]] - (head[part.nodes[1]] if part.through else head[part.back])) if on else 0.0
+            if on:
+                cell.judge(reacts)
+
+    def _cell(self, network, part, s, ground, _dt):
+        """Electrodes let current through above the volts that their reaction needs, and give it below their own."""
+        ends, cell = (part.nodes[0], part.nodes[1] if part.through else ground), part.cell
+        if cell is None or cell.tanks[0] is None or not self.reacts or min(t.volume for t in cell.tanks) < 5e-5:
+            part.main, part.second = (network.branch(*ends, a=1e9) for _ in range(2))
+            return
+        if self.conc is not None and (cell.runs is None or self.instant is None and self.phase is None) and cell.stamp != self.clock:
+            cell.stamp = self.clock
+            cell.look(self.reacts)
+        part.main = network.branch(*ends, a=cell.ohms, offset=cell.forward, least=0)
+        part.second = network.branch(*ends[::-1], a=cell.ohms, offset=-cell.back, least=0)
 
     def _remember(self, part, s, network, head, q, dt):
         """Carry a component's own state on to the next step."""
@@ -1552,6 +1663,9 @@ class Simulation:
             volts, below = head[part.nodes[0]], abs(q[part.second])
             there = head[part.nodes[1]] if len(part.nodes) > 1 else 0.0
             return volts, amps, volts * amps, (volts - there) * amps + there * below, s.position / 100, 0.0
+        if role == 'CELL':          # below 0 while it gives power
+            amps = float(q[b] - q[part.second])
+            return volts, abs(amps), volts * amps, amps ** 2 * (part.cell.ohms if part.cell else 0.0), 0.0, 0.0
         if role == 'BUZZER':
             loud = min(max(volts / s.volts, 0.0), 1.0)
             return volts, amps, watts, watts, loud if loud > 0.5 else 0.0, 0.0
@@ -1638,7 +1752,7 @@ class Simulation:
                 z = part.low
                 store, fill = part.volume, part.volume / part.capacity
                 level = self._surface(part)
-                pot = self.weight * level + s.gas_psi * PSI
+                pot = self.weight * level + self._gas(part)[0]
             elif role in {'VALVE', 'DRAIN'}:
                 lost = loss[part.main]
             pot -= self.weight * z
@@ -1809,5 +1923,5 @@ COMPONENTS = {
     'FUSE': Simulation._fuse, 'RELAY': Simulation._relay, 'MOTOR': Simulation._motor,
     'SOLAR': Simulation._solar, 'CONVERTER': Simulation._converter,
     'INVERTER': Simulation._converter, 'RECTIFIER': Simulation._rectifier,
-    'PWM': Simulation._pwm, 'SENSOR': Simulation._sensor, 'POTENTIOMETER': Simulation._potentiometer,
+    'PWM': Simulation._pwm, 'SENSOR': Simulation._sensor, 'POTENTIOMETER': Simulation._potentiometer, 'CELL': Simulation._cell,
     'TRANSISTOR': Simulation._transistor, 'BUZZER': Simulation._buzzer}

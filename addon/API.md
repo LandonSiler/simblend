@@ -46,6 +46,8 @@ The Sim page of the sidebar has **Save as JSON** and **Load JSON**, for the same
 | `simulate(seconds=10, series=(), points=50)` | Runs the scene in memory, apart from the timeline |
 | `examine(seconds=None, fixes=True)` | The circuit check. Its fixes were tried on a copy first |
 | `repair(number)` | Carries out a fix that `examine` offered |
+| `chemistry(find="")` | The chemicals and reactions of the library with these words or this formula, each with what it does and an example |
+| `mix(contents, seconds=None, celsius=20)` | Tries `{chemical: grams}` in one liter of water, apart from the scene: pH, heat, gases, solids, and `known`, which is false when there is no known reaction |
 | `modules(find="")` | Saved and ready-made modules, or those with these words in them, as `key`, `name`, `line`, `about`, `notes`, `ports`, `own`, `kinds` and `contains` |
 | `add_module(name, at=None)` | Adds one, by its name or key. `at` is the place of its middle, or None for a free one. Returns `{name: object}` |
 | `save_module(name, line="", about="", notes="", author="", names=None)` | Keeps the named parts, or all, as a module. Returns its key |
@@ -89,7 +91,7 @@ This one keeps a tank full: the board reads the level sensor and switches the pu
 
 - **`parts`** are those of the Network, each with a `type`. All but the type is optional. `location` is in meters, `rotation` in
   degrees, and `size` is three lengths in meters or one factor. `model` picks one of the simple models. Tanks and supplies take
-  `contents`, in grams per litre: `{"NaCl": 5}`. Cables and pipes have `points` and a `radius` instead of a place.
+  `contents`, in grams per liter: `{"NaCl": 5}`. Electrodes, type `CELL`, take `tank` and `second_tank`, and a load or resistor takes `heats`, each the name of a tank. Cables and pipes have `points` and a `radius` instead of a place.
 - **`breadboard`** lists what stands on the bench, each with a `kind`. Boards have a short form: `"UNO"` for a controller with that board.
   `at` counts steps of 2.54 mm. Leave it out and the add-on finds a place, adds a breadboard and lays the wires.
   Boards take `pins` (rules), `program` and `usb`. The liquid sensors take `watch`, the tank or pipe that they measure.
@@ -131,6 +133,9 @@ Import takes this, and a plain description too.
      "pins": {"Uno": {"13": {"volts": {…}, "amps_out": 0.0}, …}},
      "findings": ["…"],
      "series": {"seconds": [0, 0.58, …], "L1": {"amps": [0.0125, 0, …], …}}}
+
+Tanks also have `ph`, `celsius`, `ms_per_cm`, `gas_liters_per_minute`, `grams_per_liter`, `grams_settled`, `solids_afloat_g_per_liter` and `solids_settled_g`, as far as they apply.
+A number that the chemistry keeps for itself, such as energy, is not part of the file format, so files stay valid when more states of matter come.
 
 `seconds` counts simulated time. One run takes at most 20,000 steps, so a long run takes longer steps.
 

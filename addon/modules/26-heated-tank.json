@@ -1,0 +1,109 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Heated Tank",
+ "line": "A resistor warms the water",
+ "about": "All the power of the heater ends up in the water. 200 W for one hour warm 25 gallons by about 3 F, which is why large aquariums need strong heaters.",
+ "notes": "Most reactions run faster when it is warmer.",
+ "ports": [
+  {
+   "name": "DC Supply",
+   "end": "",
+   "about": "The heater takes 17 A at 12 V"
+  }
+ ],
+ "circuit": {
+  "format": "simblend",
+  "version": 1,
+  "settings": {
+   "time_scale": 120.0,
+   "fluid_color": "NATURAL"
+  },
+  "parts": [
+   {
+    "name": "Tank",
+    "type": "TANK",
+    "settings": {
+     "fill": 70.0,
+     "insulated": true
+    },
+    "contents": {
+     "NaCl": 1.0
+    },
+    "location": [
+     0.0,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.5,
+     0.5,
+     0.6
+    ]
+   },
+   {
+    "name": "Heater",
+    "type": "RESISTOR",
+    "settings": {
+     "resistance": 0.72,
+     "max_watts": 400.0
+    },
+    "heats": "Tank",
+    "location": [
+     0.8,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.4,
+     0.168,
+     0.168
+    ]
+   },
+   {
+    "name": "DC Supply",
+    "type": "GENERATOR",
+    "settings": {
+     "volts": 12.0
+    },
+    "location": [
+     1.8,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.4,
+     0.32,
+     0.36
+    ]
+   },
+   {
+    "name": "DC Supply to Heater",
+    "type": "CABLE",
+    "points": [
+     [
+      0.46602,
+      -4.92465e-11,
+      0.5
+     ],
+     [
+      1.6072,
+      2.38755e-11,
+      0.5
+     ]
+    ],
+    "radius": 0.0235388
+   }
+  ],
+  "connections": [
+   [
+    "DC Supply to Heater",
+    "Heater.IN"
+   ],
+   [
+    "DC Supply",
+    "DC Supply to Heater"
+   ]
+  ]
+ }
+}

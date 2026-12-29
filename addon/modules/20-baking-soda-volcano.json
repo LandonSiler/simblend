@@ -1,0 +1,39 @@
+{
+ "format": "flow_module",
+ "version": 1,
+ "name": "Baking Soda Volcano",
+ "line": "Vinegar and baking soda foam up and get cold",
+ "about": "The acid of vinegar turns bicarbonate into CO2, which leaves as bubbles. The gas carries heat away, so the glass gets colder. What stays in the water is sodium acetate.",
+ "notes": "Turn on Sealed in the settings of the tank, and the gas builds up pressure instead.",
+ "ports": [],
+ "circuit": {
+  "format": "simblend",
+  "version": 1,
+  "settings": {
+   "fluid_color": "NATURAL"
+  },
+  "parts": [
+   {
+    "name": "Volcano",
+    "type": "TANK",
+    "settings": {
+     "fill": 70.0
+    },
+    "contents": {
+     "NaHCO3": 60.0,
+     "CH3COOH": 50.0
+    },
+    "location": [
+     0.0,
+     0.0,
+     0.5
+    ],
+    "size": [
+     0.5,
+     0.5,
+     0.6
+    ]
+   }
+  ]
+ }
+}

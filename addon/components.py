@@ -54,8 +54,16 @@ SENSORS = {
                    "Flow rate in a pipe. 0.5 V at zero flow"),
     'PRESSURE': Sensor("Water Pressure", 3.0, 5.5, 3e-3, "watch", lambda x: 0.5 + 4 * x, lambda x: x,
                        "Pressure in a pipe or tank. 0.5 V at zero pressure"),
+    # These stand in a tank and look at its chemistry. Their volts do not follow the supply
+    'PH': Sensor("pH", 3.3, 5.5, 5e-3, "watch", lambda x: min(max(1.5 + 0.1775 * (7 - 14 * x), 0.0), 3.0), lambda x: x,
+                 "How acidic a tank is. 1.5 V at pH 7, and more in acids: 2.03 V at pH 4"),
+    'PROBE': Sensor("Water Temperature", 4.0, 5.5, 6e-5, "watch", lambda x: x, lambda x: x,
+                    "Temperature of the water in a tank. 0.01 V for each degree C"),
+    'SALT': Sensor("Conductivity", 3.0, 5.5, 5e-3, "watch", lambda x: 3.4 * x, lambda x: x,
+                   "How well the water in a tank conducts, which tells how much is dissolved. 0 to 3.4 V for 0 to 20 mS/cm"),
 }
-WATCHERS = {'LEVEL', 'FLOW', 'PRESSURE'}
+WATCHERS = {'LEVEL', 'FLOW', 'PRESSURE', 'PH', 'PROBE', 'SALT'}
+CHEMICAL = {'PH': 14.0, 'PROBE': 100.0, 'SALT': 20.0}       # those that look at chemistry, and the top of their range
 TRANSISTORS = {'NPN': ("NPN", 0.6), 'MOSFET': ("MOSFET", 30.0)}      # usual amps: 2N2222 and IRLZ44N
 PULL, DROP = 0.7, 0.3               # share of a relay's coil volts that closes and releases it
 
@@ -137,7 +145,7 @@ def signal(s, seen=0.0, supply=5.0):
     """Volts that a sensor gives for what it reads now. seen: the share of its range that one in the fluid sees."""
     kind = SENSORS[s.sensor_type]
     if s.sensor_type in WATCHERS:       # these follow their supply, so a 3.3 V board can read them too
-        return kind.volts(seen) * supply / 5
+        return kind.volts(seen) * (1 if s.sensor_type in CHEMICAL else supply / 5)
     return kind.volts(getattr(s, kind.key))
 
 

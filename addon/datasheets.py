@@ -53,6 +53,11 @@ SHEETS = {
          ("Viewing angle", "±30°"), ("Lead spacing", "2.54 mm")),
         ("TLUR5401 is another red one of the same series",),
         ("Forward voltage: red 2.0 V, yellow 2.1 V, green 2.2 V, blue and white 3.2 V",), "Vishay"),
+    'CELL': Sheet(
+        "Two electrodes, no single product",
+        (("Splitting water", "1.23 V at least, about 1.8 to 2 V in practice"), ("Zinc and copper in acid", "about 0.7 to 1 V"),
+         ("Zinc and copper with a salt bridge", "1.10 V")),
+        (), ("The extra volts that gas takes on each material are estimates", "Electrodes do not wear out"), "Electrode potentials: CRC Handbook"),
     'BUZZER': Sheet(
         "Same Sky CMI-1295-0585T, active",
         (("Supply voltage", "5 V nominal, 4 to 7 V"), ("Current", "30 mA"), ("Resonant frequency", "2,300 Hz"), ("Sound pressure", "85 dB at 10 cm"),
@@ -190,6 +195,22 @@ SHEETS = {
         (("Supply voltage", "5 V"), ("Supply current", "2.8 mA"), ("Range", "0 to 1.6 MPa, 232 psi"), ("Output", "0.5 to 4.5 V"),
          ("Burst pressure", "3 MPa, 435 psi"), ("Thread", "G1/4, with a G1/2 adapter"), ("Ingress protection", "IP68")),
         (), ("You set its range, 30 psi by default. It also runs from 3.3 V",), "DFRobot"),
+    'PH': Sheet(
+        "DFRobot SEN0161-V2",
+        (("Supply voltage", "3.3 to 5.5 V"), ("Output", "0 to 3.0 V"), ("Range", "pH 0 to 14"), ("Accuracy", "±0.1 at 25 °C"),
+         ("Water temperature", "5 to 60 °C"), ("Response time", "under 2 minutes"), ("Probe connector", "BNC")),
+        ("SEN0169-V2 is the industrial probe, for water that it stays in",),
+        ("Responds at once. Typical values of 1.5 V at pH 7 and 0.18 V for each pH below that. A real one is calibrated with buffers",), "DFRobot"),
+    'PROBE': Sheet(
+        "Texas Instruments LM35, in a sealed steel probe",
+        (("Supply voltage", "4 to 30 V"), ("Supply current", "60 uA typical"), ("Output", "10 mV per °C"), ("Accuracy", "0.5 °C at 25 °C"),
+         ("Range", "-55 to 150 °C")),
+        ("The DS18B20 is common in steel probes too, but it sends a digital signal",), ("Needs more than 4 V, so give it 5 V",), "Texas Instruments"),
+    'SALT': Sheet(
+        "DFRobot DFR0300, K = 1",
+        (("Supply voltage", "3.0 to 5.0 V"), ("Output", "0 to 3.4 V"), ("Range", "0 to 20 mS/cm, best from 1 to 15"), ("Accuracy", "±5% of full scale"),
+         ("Water temperature", "0 to 40 °C"), ("Probe connector", "BNC")),
+        ("A probe with K = 10 suits brine and sea water",), ("Linear from 0 to 3.4 V. A real one is calibrated with a test solution",), "DFRobot"),
     'PUSHBUTTON': Sheet(
         "Omron B3F-1000",
         (("Contact rating", "1 to 50 mA at 5 to 24 V DC"), ("Resistance", "0.1 ohm maximum"), ("Size", "6 x 6 x 4.3 mm"),

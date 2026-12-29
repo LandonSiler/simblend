@@ -14,18 +14,19 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
-from . import anchor, bench, bench_make, boards, brain, canvas, check, components, examples, field, fix, grow, leads, live, \
+from . import anchor, bench, bench_make, boards, brain, canvas, check, components, display, examples, field, fix, grow, leads, live, \
     model, models, nodes, signals, wiring
 from .model import GALLON, GPM, PSI
 
 VERSION = 1                 # goes up only when something that worked before stops working
 FORMAT = "simblend"
 FORMATS = FORMAT, "flow_network"      # the second is from before the add-on got its name, and is read just the same
-NET = ("time_scale", "frame_start", "frames", "live", "live_accuracy", "liquid", "density", "viscosity", "touch_distance",
-       "contact_ohms", "connect")
+NET = ("time_scale", "frame_start", "frames", "live", "live_accuracy", "liquid", "density", "viscosity", "fluid_color", "touch_distance",
+       "contact_ohms", "connect", "chem_library")
 MOST_FACES = 20000          # of a mesh in a description. A finer one comes back as the simple model of its kind
 MOST_STEPS = 20000          # of one simulate(), so that a typing mistake does not run for an hour
 HIDDEN = {"axis", "watch"}
+AT_TANKS = {'CELL': {'tank': "watch", 'second_tank': "watch_other"}, 'LOAD': {'heats': "heats"}, 'RESISTOR': {'heats': "heats"}}      # by name
 SIDES = {'IN', 'OUT', 'COIL', 'BASE', 'GATE', 'POWER', 'AUTO'}
 
 
@@ -42,7 +43,7 @@ class SpecError(ValueError):
 def _fields(role, kind=None):
     """The settings of a role, or of one kind of thing on the breadboard."""
     from . import FIELDS, SPANS
-    keys = [k for k in FIELDS.get(role, ()) if k != "watch"]
+    keys = [k for k in FIELDS.get(role, ()) if k not in {"watch", "watch_other", "heats"}]
     if role == 'PUMP':
         keys += ["volts", "watts", "watts_set"]
     if role == 'SENSOR' and kind:
@@ -101,7 +102,9 @@ def describe(only=None):
             row['size'] = [_round(grow.SIZES.get(role, grow.SIZE) * k) for k in models.MODELS[key][2]]
         row['sides'] = _sides(role)
         if role in {'TANK', 'SUPPLY'}:
-            row['contents'] = "{chemical: grams in each litre}, such as {\"NaCl\": 5}"
+            row['contents'] = "{chemical: grams in each liter}, such as {\"NaCl\": 5}"
+        for key, prop in AT_TANKS.get(role, {}).items():
+            row[key] = f"name of a tank. {part.properties[prop].description or 'The one that it stands in'}"
         return row
 
     def plug(kind):
@@ -114,7 +117,7 @@ def describe(only=None):
         else:
             row['legs'] = wiring.leg_names(kind)
         if info.role == 'SENSOR' and info.settings['sensor_type'] in components.WATCHERS:
-            row['watch'] = "name of the tank in the network that it looks at" if kind == 'LEVEL' else "name of the pipe in the network that it looks at"
+            row['watch'] = "name of the tank in the network that it looks at" if leads.SUITS[kind] == ('TANK',) else "name of the pipe in the network that it looks at"
         return row
 
     def board(key):
@@ -159,7 +162,7 @@ class _Plan:
     """A description that was read and is ready to be built. problems tells what is wrong with it."""
 
     def __init__(self, scene, spec, clear):
-        self.scene, self.problems, self.watches = scene, [], []
+        self.scene, self.problems, self.watches, self.baths = scene, [], [], []
         self.free = {o.name for o in (*model.parts_in(scene), *bench.items(scene))} if clear else set()
         self.parts, self.plugs, self.links, self.net = [], [], [], {}
         # What a connection can name: {name: ('network', role) or ('bench', kind, board)}
@@ -184,6 +187,9 @@ class _Plan:
             self._plug(f"breadboard[{k}]", row)
         for where, row, plug in self.watches:
             self._watch(where, row, plug)
+        for where, name in self.baths:
+            if self.known.get(name, ('', ''))[:2] != ('network', 'TANK'):
+                self.say(where, f"{name!r} is no tank in the network")
         for k, row in enumerate(self._list("connections", spec.get('connections'))):
             self._link(f"connections[{k}]", row)
 
@@ -282,7 +288,7 @@ class _Plan:
         role = str(row.get('type', '')).upper()
         if role not in roles:
             return self.say(f"{where}.type", _unlike(row.get('type'), roles, "Choose one of"))
-        self._unknown(where, row, {'name', 'type', 'about', 'settings', 'location', 'rotation', 'size', 'model', 'points', 'radius', 'contents', 'mesh'})
+        self._unknown(where, row, {'name', 'type', 'about', 'settings', 'location', 'rotation', 'size', 'model', 'points', 'radius', 'contents', 'mesh', *AT_TANKS.get(role, ())})
         name = self._name(where, row, NAMES[role])
         item = {'name': name, 'role': role, 'settings': self._settings(where, row, role)}
         for key, count, least in (('location', 3, None), ('rotation', 3, None)):
@@ -323,7 +329,11 @@ class _Plan:
             item['contents'] = self._dict(f"{where}.contents", row['contents'])
             for key, grams in item['contents'].items():
                 if not _number(grams) or grams < 0:
-                    self.say(f"{where}.contents.{key}", "has to be grams in each litre, 0 or more")
+                    self.say(f"{where}.contents.{key}", "has to be grams in each liter, 0 or more")
+        for key in AT_TANKS.get(role, ()):
+            if row.get(key) is not None:
+                item[key] = row[key]
+                self.baths.append((f"{where}.{key}", row[key]))
         self.parts.append(item)
         if name:
             self.known[name] = 'network', role
@@ -432,7 +442,7 @@ class _Plan:
 
     def _watch(self, where, item, name):
         kind = self.known.get(name, ('', ''))
-        good = {'TANK'} if item['kind'] == 'LEVEL' else {'PIPE'} if item['kind'] == 'FLOW' else {'PIPE', 'TANK'}
+        good = {'TANK'} if leads.SUITS[item['kind']] == ('TANK',) else {'PIPE'} if item['kind'] == 'FLOW' else {'PIPE', 'TANK'}
         if kind[0] != 'network' or kind[1] not in good:
             self.say(where, f"{name!r} is no {' or '.join(sorted(g.lower() for g in good))} in the network")
         item['watch'] = name
@@ -637,6 +647,10 @@ def _make(scene, plan):
     for item in plan.plugs:
         if item.get('watch'):
             made[item['name']].flow_part.watch = made.get(item['watch']) or old[item['watch']]
+    for item in plan.parts:
+        for key, prop in AT_TANKS.get(item['role'], {}).items():
+            if item.get(key):
+                setattr(made[item['name']].flow_part, prop, made.get(item[key]) or old[item[key]])
     for a, b, kind in plan.links:
         if kind == 'BENCH':
             _plug_in(table, *((made.get(name) or old[name], spot) for name, spot in (a, b)))
@@ -898,13 +912,17 @@ def change(name, scene=None, undo=True, **what):
     plan = _Plan(scene, {}, False)
     role, b = obj.flow_part.role, obj.flow_bench
     plan._unknown(name, what, {'settings', 'contents', *(('pins', 'program', 'usb') if b.kind == 'CONTROLLER' else ()), *(('location', 'rotation') if not b.kind else ()),
-                               *(('watch',) if role == 'SENSOR' else ())})
+                               *(('watch',) if role == 'SENSOR' else ()), *(AT_TANKS.get(role, ()) if not b.kind else ())})
     settings = plan._settings(name, what, role, b.kind or None) if b.kind != 'CONTROLLER' else {}
     pins = plan._pins(f"{name}.pins", what.get('pins'), b.board)
     program = plan._program(f"{name}.program", what['program'], b.board) if what.get('program') is not None else None
     places = {k: plan._numbers(f"{name}.{k}", what[k], 3) for k in ('location', 'rotation') if k in what}
     if 'watch' in what and not leads.reads(obj.flow_part.sensor_type, _find(scene, what['watch'])):
         plan.say(f"{name}.watch", f"{what['watch']} is not something that it can read")
+    tanks = {prop: what[key] for key, prop in AT_TANKS.get(role, {}).items() if key in what and not b.kind}
+    for prop, tank in tanks.items():
+        if tank and not leads.reads('LEVEL', _find(scene, tank)):
+            plan.say(name, f"{tank} is no tank")
     if not isinstance(what.get('usb', True), bool):
         plan.say(f"{name}.usb", "has to be true or false")
     if plan.problems:
@@ -912,6 +930,8 @@ def change(name, scene=None, undo=True, **what):
     _settle(obj, settings)
     if 'watch' in what:
         obj.flow_part.watch = _find(scene, what['watch'])
+    for prop, tank in tanks.items():
+        setattr(obj.flow_part, prop, _find(scene, tank) if tank else None)
     if 'contents' in what:
         obj.flow_part.contents.clear()
         for key, grams in what['contents'].items():
@@ -995,6 +1015,10 @@ def read(scene=None, layout=True, meshes=False, only=None):
             row['settings'] = settings
         if obj.flow_part.contents:
             row['contents'] = {c.name: _round(c.grams) for c in obj.flow_part.contents}
+        for key, prop in AT_TANKS.get(role, {}).items():
+            tank = getattr(obj.flow_part, prop)
+            if tank and (only is None or tank in only):
+                row[key] = tank.name
         if layout:
             _shape(obj, row, meshes)
         parts.append(row)
@@ -1238,8 +1262,19 @@ def _summary(sim, frames, series, points):
                 kind = part.obj.flow_part.sensor_type
                 if kind in components.WATCHERS and name in sim.sees:
                     rows['reads_percent'] = table[:, k, model.COLUMNS.index('fill')] * 100
+            if d == 'FLUID' and part.role in {'TANK', 'SUPPLY'} and sim.engine and sim.record[d]['life']:
+                life = np.array([row[k] for row in sim.record[d]['life']], float)
+                for n, (word, _label, unit) in enumerate(sim.engine.readouts):
+                    if not np.isnan(life[:, n]).all():
+                        rows[{'degrees': "celsius", 'conduct': "ms_per_cm", 'fizz': "gas_liters_per_minute", 'cloud': "solids_afloat_g_per_liter",
+                              'settled': "solids_settled_g"}.get(word, word)] = np.nan_to_num(life[:, n])
             place = out['parts'].setdefault(name, {})
             place.update({w: {'min': _round(float(v.min())), 'max': _round(float(v.max())), 'last': _round(float(v[-1]))} for w, v in rows.items()})
+            if d == 'FLUID' and sim.mix.names and part.role != 'PUMP':
+                last = display.mixtures(sim, [part], np.asarray(sim.record[d]['conc'][-1]))[0]
+                place['grams_per_liter'] = {n: _round(float(g)) for n, g in zip(sim.mix.names, last) if n[0] != '~' and g >= 1e-4}
+                if getattr(part, 'still', None) and sim.reacts:
+                    place['grams_settled'] = {n: _round(v * sim.engine.mass[sim.engine.at[n]]) for n, v in part.still.items() if n in sim.engine.at and v * sim.engine.mass[sim.engine.at[n]] > 1e-3}
             if name in series:
                 out['series'].setdefault(name, {}).update({w: [_round(float(v[k_])) for k_ in when] for w, v in rows.items()})
     legs, pins = sim.legs(), np.array(sim.record['ELECTRIC']['pins'])
@@ -1299,6 +1334,37 @@ def repair(number, undo=True):
         raise SpecError([f"The network has changed since then: {err}"]) from err
     _fixes.clear()
     _done(idea.label, undo)
+
+
+# ---- chemistry
+
+def chemistry(find=""):
+    """What the library knows, or only what has these words in it: {'chemicals': [...], 'reactions': [...]}."""
+    from . import chem_view as view, matter
+    words = find.lower().split()
+    same = {matter.find(find)} - {None} if find else set()
+    chemicals = [{'formula': key, 'name': view.name_of(key), 'usual_state': matter.CHEMICALS[key][2] if key in matter.CHEMICALS else "", 'about': view.text_of(key)}
+                 for key in view.everything() if key in same or all(w in f"{key} {view.name_of(key)} {view.text_of(key)}".lower() for w in words)]
+    reactions = [{'equation': one[0], 'kind': matter.KINDS[one[1]], 'when': one[3], 'about': one[4], 'cycle': matter.CYCLES.get(one[0], ""), 'example': view.recipe(k)}
+                 for k, (one, left, right) in enumerate(view.links())
+                 if same & (set(left) | set(right)) or not same and all(w in " ".join((*one[:1], *one[3:], *map(view.name_of, (*left, *right)), matter.CYCLES.get(one[0], ""))).lower() for w in words)]
+    return {'chemicals': chemicals, 'reactions': reactions}
+
+
+def mix(contents, seconds=None, celsius=20.0):
+    """Try a mixture in one liter of water without changing the scene. contents: {chemical: grams}. seconds: None waits as long as it needs."""
+    from . import chem_view as view, matter, reactor
+    wrong = [f"contents.{k}: has to be grams, 0 or more" for k, g in contents.items() if not isinstance(g, (int, float)) or isinstance(g, bool) or not 0 <= g < 1e5]
+    if wrong or not contents:
+        raise SpecError(wrong or ["contents: is empty"])
+    grams = {matter.find(k) or k: float(g) for k, g in contents.items()}
+    found = view.test(grams) if seconds is None and celsius == 20.0 else reactor.sample(grams, seconds, celsius)
+    known = view.known(grams)
+    return {'known': known, 'result': [text for text, _tone in view.words(found, grams)] if known else ["Unknown. There is no known reaction between these, so they stay as they are"],
+            'ph_before': _round(found['ph_before']), 'ph': _round(found['ph']), 'celsius': _round(found['celsius']), 'warmest': _round(found['warmest']), 'coldest': _round(found['coldest']),
+            'gases_liters': {k: _round(v) for k, v in found['gases'].items()}, 'solids_formed_g': {k: _round(v) for k, v in found['solids'].items()},
+            'solids_used_g': {k: _round(v) for k, v in found['gone'].items()}, 'seconds': found['seconds'],
+            'reactions': [view.links()[k][0][0] for k in view.ran(found, grams)], 'not_in_the_library': found['unknown']}
 
 
 # ---- modules
