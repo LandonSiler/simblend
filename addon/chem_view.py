@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The Chemistry tab: webs of hexagons from chemical to reaction to chemical, the periodic table, and a glass to try mixtures in."""
 import math
+import sys
 import time
 
 import bpy
 
-from . import chem_web, chemistry, elements, guide, holo, matter, reactor
+from . import bonds, chem_pages, chem_web, chemistry, elements, guide, holo, matter, reactor
 from .canvas import Canvas, margins, stencil
 from .canvas import step as step_of
 from .extend_view import _scroll
@@ -14,19 +15,35 @@ from .holo import ROOT3
 from .pace import timed, touch
 
 EDITOR = 'FlowChemistryTree'
-RAIL, SHELF = 196, 124
+RAIL, SHELF = 214, 124
 GREEN, VIOLET = (0.1, 0.68, 0.5), (0.55, 0.4, 0.95)
 TONES = {'NEUTRAL': (0.2, 0.67, 0.93), 'GAS': (0.35, 0.75, 0.8), 'SOLID': (0.95, 0.68, 0.1), 'DISSOLVE': (0.25, 0.55, 0.95), 'REDOX': (0.92, 0.4, 0.55),
          'METAL': (0.8, 0.5, 0.25), 'DECAY': (0.6, 0.65, 0.72), 'LIFE': GREEN, 'CELL': VIOLET}
-GROUPS = ('ALL', "All Chemicals"), ('ACID', "Acids"), ('BASE', "Bases"), ('SALT', "Salts"), ('METAL', "Metals"), ('GAS', "Gases"), \
-    ('SOLID', "Minerals and Solids"), ('OTHER', "Fuels, Dyes, Others"), ('ALIVE', "Small Life"), ('KINDS', "All Reactions"), ('NATURE', "Cycles of Nature"), ('TABLE', "Periodic Table")
+GROUPS = ('ALL', "Chemicals"), ('ACID', "Acids"), ('BASE', "Bases"), ('SALT', "Salts"), ('METAL', "Metals"), ('GAS', "Gases"), \
+    ('SOLID', "Minerals and Solids"), ('OTHER', "Fuels, Dyes, Others"), ('ALIVE', "Small Life"), ('KINDS', "Reactions"), ('NATURE', "Cycles of Nature"), ('TABLE', "Periodic Table")
+CLASSES_OF = 'ACID', 'BASE', 'SALT', 'METAL', 'GAS', 'SOLID', 'OTHER', 'ALIVE'      # the kinds of chemicals
+GROUP_TEXT = {
+    'ACID': "Acids give away H\u207a. That makes water sour, eats metals and lime, and is undone by a base.",
+    'BASE': "Bases take up H\u207a, or bring OH\u207b that does. They feel slippery, and undo acids.",
+    'SALT': "Salts are what an acid and a base leave behind: ions with plus and minus. In water they come apart and conduct.",
+    'METAL': "Metals hold their outer electrons loosely. They conduct, and give electrons away to acids and to the ions of nobler metals.",
+    'GAS': "Gases dissolve in water a little, more when it is cold, and bubble out when there is too much of them.",
+    'SOLID': "Solids that hardly dissolve. They settle on the ground, and many of them are what rock, rust and scale are made of.",
+    'OTHER': "Fuels of life, things that bleach or disinfect, and dyes that show the pH.",
+    'ALIVE': "Living things and what they are made to do. They are not used up, they make slow reactions fast."}
+KIND_TEXT = {
+    'NEUTRAL': "An acid gives H\u207a to a base. Water and a salt are left, and it gets warm.", 'GAS': "One of the products leaves the water as bubbles.",
+    'SOLID': "Two ions hold on to each other more than to water, and fall out as a solid.", 'DISSOLVE': "A solid goes into the water, mostly with the help of an acid.",
+    'REDOX': "Electrons move from one partner to the other.", 'METAL': "A metal gives its electrons to the ions of a nobler one, or to oxygen.",
+    'DECAY': "One chemical breaks up into simpler ones.", 'LIFE': "Cells and enzymes do what would take years without them.",
+    'CELL': "A current forces what would never happen by itself."}
 DOSES = 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200
 
 GROUP_TONES = {'ACID': (0.96, 0.45, 0.42), 'BASE': (0.42, 0.45, 0.96), 'SALT': (0.16, 0.68, 0.92), 'METAL': (0.62, 0.52, 0.42), 'GAS': (0.30, 0.74, 0.76), 'SOLID': (0.90, 0.64, 0.16),
                'OTHER': (0.72, 0.42, 0.90), 'ALIVE': GREEN}
 
 now = {'web': None, 'view': None, 'aim': None, 'start': None, 'framed': None, 'middle': (0, 0), 'lit': None, 'hub': None, 'drag': None,
-       'page': None, 'group': 'ALL', 'back': [], 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'note': ("", False, 0.0)}
+       'page': None, 'group': 'TABLE', 'open': None, 'unfold': {'ALL': 0.0, 'KINDS': 0.0}, 'back': [], 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'note': ("", False, 0.0)}
 glass = {}              # {chemical: grams in each liter} that the user puts together
 _ease, _canvas, _tests, _made, _last = {}, {}, {}, {}, {}
 
@@ -71,6 +88,49 @@ def group_of(name):
     return _made['groups'].get(name, 'OTHER')
 
 
+def sub_of(key):
+    """The finer kind of a chemical within its group, or an empty text."""
+    group = group_of(key)
+    if group == 'ACID':
+        return "Strong" if key in {'HCl', 'H2SO4', 'HNO3'} else "Weak"
+    if group == 'BASE':
+        return "Strong" if key in {'NaOH', 'KOH', 'Ca(OH)2', 'CaO'} else "Weak"
+    if group in {'SALT', 'SOLID'}:
+        for name, parts in SUBS:
+            if any(p in key for p in parts):
+                return name if group == 'SALT' or name in {"Carbonates", "Sulfates", "Phosphates"} else {"Halides": "Halides"}.get(name, "Others")
+        if group == 'SOLID':
+            return "Hydroxides" if 'OH' in key and 'Si' not in key else "Silicates" if 'Si' in key else "Others"
+        return "Others"
+    if group == 'OTHER':
+        return "Dyes and indicators" if key in matter.INDICATORS or key == 'Starch' else "Oxidizers" if key in {'NH2Cl', 'H2O2', 'I2', 'KMnO4', 'NaClO'} else "Fuels and food"
+    return ""
+
+
+SUBS = (("Carbonates", ("CO3",)), ("Phosphates", ("PO4",)), ("Sulfates", ("SO4",)), ("Nitrates and nitrites", ("NO3", "NO2")), ("From living things", ("CH3COO", "C6H5O7", "C3H5O3")),
+        ("Halides", ("Cl", "Br", "I")))
+
+
+def bands():
+    """What the page of a group lists, in order: [(title, a line on it, color, [chemicals or numbers of reactions])]. No title while one is enough."""
+    rows, group = _found(), now['group']
+    text = getattr(bpy.context.window_manager, 'flow_chem_search', "").strip()
+    if group == 'NATURE':
+        names = list(dict.fromkeys(row[0] for row in matter.nature.REACTIONS))
+        return [(n, "", GREEN, [k for k in rows if matter.CYCLES[links()[k][0][0]] == n]) for n in names if any(matter.CYCLES[links()[k][0][0]] == n for k in rows)]
+    if group == 'KINDS' or group.startswith('K:'):
+        kinds = [k for k in matter.KINDS if group in ('KINDS', 'K:' + k)]
+        found = [(matter.KINDS[k], KIND_TEXT[k], TONES[k], [n for n in rows if links()[n][0][1] == k]) for k in kinds]
+        return [b for b in found if b[3]]
+    if text:
+        return [("", "", CYAN, rows)]
+    if group == 'ALL':
+        return [(dict(GROUPS)[g], GROUP_TEXT[g], GROUP_TONES[g], [k for k in rows if group_of(k) == g]) for g in CLASSES_OF]
+    parts = {n: [k for k in rows if sub_of(k) == n] for n in sorted({sub_of(k) for k in rows})}
+    names = sorted(parts, key=lambda n: (n == "Others", n if group in {'ACID', 'BASE'} else -len(parts[n])))
+    return [(n, "", GROUP_TONES.get(group, CYAN), parts[n]) for n in names] if len(names) > 1 else [("", "", CYAN, rows)]
+
+
 def everything():
     """All chemicals but water, by their names."""
     if 'all' not in _made:
@@ -85,7 +145,8 @@ def name_of(key):
 def text_of(key):
     if key in matter.CHEMICALS:
         return matter.CHEMICALS[key][4]
-    return {'Yeast': "Living cells. They split peroxide at once, and turn sugar into alcohol and CO2. Too much heat kills them.",
+    return {'H2O': "Most reactions here happen in it. Its oxygen pulls harder on the shared electrons than its hydrogen does, so it surrounds ions and takes salts apart.",
+            'Yeast': "Living cells. They split peroxide at once, and turn sugar into alcohol and CO2. Too much heat kills them.",
             'Urease': "An enzyme of soil life that splits urea.", 'Starch': "Turns deep blue with a trace of iodine.",
             'Phenolphthalein': "A dye that is clear below pH 8 and pink above it.", 'Bromothymol': "A dye that is yellow in acids, green at pH 7 and blue in bases.",
             'Methylorange': "A dye that is red below pH 3 and yellow above 4.4.", 'Universal': "A mix of dyes that runs from red over green to violet with the pH."}.get(key, "")
@@ -315,38 +376,96 @@ def _solid(key):
     return key in matter.CHEMICALS and matter.CHEMICALS[key][2] == matter.S
 
 
+def _entries():
+    """The menu: [(group, title, icon, color, how many, the group that it lies in)]."""
+    names, out = dict(GROUPS), [('TABLE', "Periodic Table", 'TABLE', CYAN, len(elements.TABLE), None), ('ATOM', "Atom Viewer", 'ATOM', CYAN, None, None)]
+    if 'counts' not in _made:
+        _made['counts'] = {g: sum(group_of(k) == g for k in everything()) for g in CLASSES_OF}, {k: sum(one[1] == k for one, *_ in links()) for k in matter.KINDS}
+    held, kinds = _made['counts']
+    out.append(('ALL', names['ALL'], 'CHEMICAL', CYAN, len(everything()), None))
+    out += [(g, names[g], None, GROUP_TONES[g], held[g], 'ALL') for g in CLASSES_OF]
+    out.append(('KINDS', names['KINDS'], 'LINKS', CYAN, len(links()), None))
+    out += [('K:' + k, matter.KINDS[k], None, TONES[k], kinds[k], 'KINDS') for k in matter.KINDS if kinds[k]]
+    return [*out, ('NATURE', names['NATURE'], 'CYCLE', GREEN, len(matter.CYCLES), None)]
+
+
+def _place():
+    """The entry of the menu that the open page belongs to."""
+    page = now['page']
+    if page is None:
+        return now['group']
+    if isinstance(page, int):
+        return 'NATURE' if now['group'] == 'NATURE' else 'K:' + links()[page][0][1]
+    if isinstance(page, tuple) and page[0] in {'ATOM', 'ELEMENT'}:
+        return 'ATOM'
+    key = page[1] if isinstance(page, tuple) else page
+    return group_of(key) if key != 'H2O' else 'ALL'
+
+
 def _rail(pen, x0, y0, x1, y1, ui):
+    """The menu, from the elements up to nature. Chemicals and Reactions open and fold."""
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.75), low=(1, 1, 1, 0.35))
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
-    top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "CHEMISTRY", "化学反応", ui)
-    tall = min(max((top - y0 - 14 * ui) / len(GROUPS), 20 * ui), 38 * ui)
-    a, c = x0 + 14 * ui, x1 - 14 * ui
-    chosen = 'TABLE' if isinstance(now['page'], tuple) else (now['group'] if now['group'] == 'NATURE' else 'KINDS') if isinstance(now['page'], int) else group_of(now['page']) if now['page'] else now['group']
-    for n, (key, title) in enumerate(GROUPS):
-        high = top - n * tall
-        low, on, lit = high - tall + 5 * ui, key == chosen and (now['group'] == key or bool(now['page'])), _lit(('GROUP', key))
+    top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "CHEMISTRY", "\u5316\u5b66\u53cd\u5fdc", ui)
+    rows, chosen = _entries(), _place()
+    much = {k: _smooth(v) for k, v in now['unfold'].items()}
+    lines = sum(0.82 * much[row[5]] if row[5] else 1.0 for row in rows)
+    tall = min(max((top - y0 - 14 * ui) / max(lines, 1), 19 * ui), 38 * ui)
+    a, c, high, stem = x0 + 14 * ui, x1 - 14 * ui, top, top
+    for key, title, icon, color, count, inside in rows:
+        child, share = inside is not None, much[inside] if inside else 1.0
+        if share < 0.01:
+            continue
+        each = tall * (0.82 if child else 1.0) * share
+        gap = min(5 * ui, tall * 0.14)
+        left, low, lit = a + (20 * ui if child else 0), high - each + gap * share, _lit(('GROUP', key))
+        on = key == chosen or not child and key in much and not much[key] and any(r[0] == chosen and r[5] == key for r in rows)
         if low < y0:
             break
+        pen.fade = share ** 2
         k = max(lit * 0.6, 1.0 if on else 0.0)
         if k > 0.01:
-            pen.fan([(a, low), (c - 8 * ui, low), (c, (low + high) / 2), (c - 8 * ui, high), (a, high)], (*CYAN, 0.26 * k), low=(*CYAN, 0.1 * k))
-        pen.box(a, low, a + (3 + 2 * k) * ui, high, (*CYAN, 0.55 + 0.45 * k))
-        count = len(elements.TABLE) if key == 'TABLE' else len(links()) if key == 'KINDS' else len(matter.CYCLES) if key == 'NATURE' else sum(key in ('ALL', group_of(c_)) for c_ in everything())
+            pen.fan([(left, low), (c - 8 * ui, low), (c, (low + high) / 2), (c - 8 * ui, high), (left, high)], (*color, 0.26 * k), low=(*color, 0.1 * k))
         middle = (low + high) / 2 - 4 * ui
-        pen.text(a + (14 + 4 * lit) * ui, middle, pen.fit(title, 11.5 * ui, c - a - 54 * ui, 0, on), 11.5 * ui, (*_mix(SOFT, INK, 0.45 + 0.55 * k), 1), on)
-        text = str(count)
-        pen.text(c - 14 * ui - pen.wide(text, 10 * ui), middle, text, 10 * ui, (*_mix(SOFT, CYAN, 0.6), 1))
-        pen.spot(a, low, c, high, 'GROUP', key)
+        if child:
+            pen.line([(a + 9 * ui, stem), (a + 9 * ui, middle + 4 * ui), (left - 2 * ui, middle + 4 * ui)], (*CYAN, 0.45))
+            stem = middle + 4 * ui
+        else:
+            stem = low
+        pen.box(left, low, left + (3 + 2 * k) * ui, high, (*color, 0.55 + 0.45 * k))
+        x, size = left + (12 + 3 * lit) * ui, (11 if child else 11.5) * ui
+        if icon:
+            pen.icon(icon, x, middle - 2.5 * ui, 13 * ui, (*_mix(INK, color, 0.45), 0.7 + 0.3 * k))
+            x += 21 * ui
+        folds = key in much
+        end = c - (30 if folds else 12) * ui
+        if count is not None:
+            text = str(count)
+            end -= pen.wide(text, 9.5 * ui)
+            pen.text(end, middle + 0.5 * ui, text, 9.5 * ui, (*_mix(SOFT, color, 0.5), 1))
+        pen.text(x, middle, pen.fit(title, size, end - x - 6 * ui, 0, on or not child), size, (*_mix(SOFT, INK, 0.45 + 0.55 * k), 1), on or not child)
+        pen.fade = 1.0
+        if share > 0.5:
+            pen.spot(left, low, c, high, 'GROUP', key)
+        if folds:
+            glow, turn, r = _lit(('FOLD', key)), math.radians(-90 * much[key]), 4.5 * ui
+            px, py = c - 17 * ui, middle + 4 * ui
+            if glow > 0.02:
+                pen.circle(px, py, 10 * ui, (*CYAN, 0.22 * glow), 20)
+            pen.line([(px + r * (u * math.cos(turn) - v * math.sin(turn)), py + r * (u * math.sin(turn) + v * math.cos(turn))) for u, v in ((-0.5, 1), (0.6, 0), (-0.5, -1))],
+                     (*_mix(CYAN, INK, 0.3 + 0.4 * glow), 1))
+            pen.spot(c - 30 * ui, low, c, high, 'FOLD', key)
+        high -= each
 
 
 def _found():
     """Chemicals and reactions that fit the chosen group and the search."""
     text = getattr(bpy.context.window_manager, 'flow_chem_search', "").lower().split()
-    if now['group'] in {'KINDS', 'NATURE'}:
+    if now['group'] in {'KINDS', 'NATURE'} or now['group'].startswith('K:'):
         rows, only = [], now['group'] == 'NATURE'
         order = {row[1]: k for k, row in enumerate(matter.nature.REACTIONS)}
         for k, (one, left, right) in sorted(enumerate(links()), key=lambda r: order.get(r[1][0][0], -1) if only else r[0]):
-            if only and one[0] not in matter.CYCLES:
+            if only and one[0] not in matter.CYCLES or now['group'].startswith('K:') and one[1] != now['group'][2:]:
                 continue
             hay = " ".join((matter.CYCLES.get(one[0], ""), one[0], one[3], one[4], matter.KINDS[one[1]], *(name_of(n) for n in (*left, *right)))).lower()
             if all(w in hay for w in text):
@@ -386,6 +505,8 @@ def _plus(pen, x, y, key, ui):
 
 def _known_facts(key):
     """[(what, value)] for the pane beside a web."""
+    if key == 'H2O':
+        return [("Everyday state", "Liquid"), ("Weight of a mole", "18.02 g"), ("Freezes and boils", "0 \u00b0C and 100 \u00b0C at 1 atm"), ("pH when pure", "7 at 25 \u00b0C"), ("Reactions", "")]
     if key not in matter.CHEMICALS:
         return []
     made, used = around(key)
@@ -421,7 +542,7 @@ def _node(under, pen, number, x, y, wide, tall, ui):
     size = r * 0.95
     pen.shape(holo.SIGNS[one[1]], hx - size / 2, y + tall / 2 - size / 2, size, (*_mix(tone, INK, 0.35), 1))
     left, room = hx + r + 8 * ui, x + wide - hx - r - 20 * ui
-    pen.text(left, y + tall - 18 * ui, pen.fit((matter.CYCLES.get(one[0]) if now['group'] == 'NATURE' and now['page'] is None else matter.KINDS[one[1]]).upper(), 8.5 * ui, room, 0, True), 8.5 * ui, (*_mix(tone, INK, 0.35), 1), True)
+    pen.text(left, y + tall - 18 * ui, pen.fit((matter.KINDS[one[1]]).upper(), 8.5 * ui, room, 0, True), 8.5 * ui, (*_mix(tone, INK, 0.35), 1), True)
     size = 11 * ui
     pen.text(left, y + tall - 34 * ui, pen.fit(line_of(one[0]), size, room, 0, True), size, (*INK, 1), True)
     if tall > 50 * ui:
@@ -473,6 +594,12 @@ def _hexagon(under, over, kind, what, x, y, r, tone, ui, lit, solid, count, acti
     else:
         holo.cell(under, x, y, r, tone, lit, beat, 0.10, solid, turn=turn)
         big = r > 34 * ui
+        if big:                 # its elements, at the corners of the ring
+            for k, e, _n in chem_pages.ring(what):
+                px, py = chem_pages.corner(x, y, r * 0.86, k)
+                shade = elements.KINDS[e.kind][1]
+                holo.glow_dot(under, px, py, r * 0.13, shade, 0.7 * solid)
+                over.circle(px, py, r * 0.045, (*_mix(shade, INK, 0.1), solid), 10)
         holo.orb(over, x, y + r * (0.45 if big else 0.36), r * (0.22 if big else 0.25), _mix(WHITE, paint_of(what), solid), _look(what), tone)
         top = (f"{count:g} " if count and count != 1 else "") + matter.pretty(what)
         size = min(r * 0.29, 21 * ui)
@@ -552,24 +679,31 @@ def _beat():
 def _comb(under, mid, over, room, ui):
     """All chemicals of a group as a honeycomb. The one below the mouse lights up its links to the others."""
     x0, y0, x1, bar = room
-    rows, edge = _found(), 28 * ui
+    groups, edge = bands(), 28 * ui
     wide = x1 - x0 - 2 * edge
+    head = lambda band: (34 if band[0] else 0) * ui
     best = None
     for r in (78, 72, 66, 60, 56, 52):          # as large as fits without scrolling
         r *= ui
         count = max(int(wide / (ROOT3 * r) - 0.5), 1)
-        lines = math.ceil(len(rows) / count)
-        tall = (lines * 1.5 + 0.5) * r
+        tall = sum(head(b) + (math.ceil(len(b[3]) / count) * 1.5 + 0.5) * r for b in groups) + 14 * ui * max(len(groups) - 1, 0)
         best = r, count, tall
         if tall + 2 * edge <= bar - y0:
             break
     r, count, tall = best
     now['most'] = max(tall + 2 * edge - (bar - y0), 0.0)
-    left = x0 + edge + max((wide - (min(count, max(len(rows), 1)) + 0.5) * ROOT3 * r) / 2, 0)
+    most = max((len(b[3]) for b in groups), default=0)
+    left = x0 + edge + (max((wide - (min(count, max(most, 1)) + 0.5) * ROOT3 * r) / 2, 0) if len(groups) < 2 else 0)
     age, places_ = now['clock'] - now['opened'], {}
-    for k, key in enumerate(rows):
-        j = k // count
-        places_[key] = left + (k % count + 0.5 + 0.5 * (j % 2)) * ROOT3 * r, bar - edge - r - j * 1.5 * r + now['scroll']
+    y = bar - edge + now['scroll'] + (8 * ui if groups and groups[0][0] else 0)
+    for band in groups:
+        if band[0] and y0 - 40 * ui < y < bar + 40 * ui:
+            _band(under, over, x0 + edge, x1 - edge, y, band, ui)
+        y -= head(band)
+        for k, key in enumerate(band[3]):
+            j = k // count
+            places_[key] = left + (k % count + 0.5 + 0.5 * (j % 2)) * ROOT3 * r, y - r - j * 1.5 * r
+        y -= (math.ceil(len(band[3]) / count) * 1.5 + 0.5) * r + 14 * ui
     hub, hot = _hub('CHEM')
     kin = {}
     if hub in places_:
@@ -593,8 +727,20 @@ def _comb(under, mid, over, room, ui):
         if lit > 0.05 or key in glass:
             _plus(over, x - 9 * ui, y - r * 0.93, key, ui)
     under.fade = over.fade = 1.0
-    if not rows:
+    if not places_:
         over.text(x0 + edge, (y0 + bar) / 2, "Nothing found. Try another word", 13 * ui, (*SOFT, 1))
+
+
+def _band(under, over, x0, x1, y, band, ui):
+    """The heading of a part of a list, with a line on what it is about."""
+    title, line, tone, rows = band
+    holo.cell(under, x0 + 8 * ui, y - 10 * ui, 8 * ui, tone, 0.0, 0.0, 0.5, deep=False)
+    end = over.text(x0 + 24 * ui, y - 14 * ui, title, 13 * ui, (*INK, 1), True)
+    end = over.text(end + 9 * ui, y - 13.5 * ui, str(len(rows)), 10 * ui, (*_mix(tone, INK, 0.2), 1), True)
+    if line and x1 - end > 160 * ui:
+        end = over.text(end + 16 * ui, y - 13.5 * ui, over.fit(line, 10.5 * ui, x1 - end - 60 * ui), 10.5 * ui, (*SOFT, 1))
+    if x1 - end > 40 * ui:
+        under.line([(end + 14 * ui, y - 10 * ui), (x1, y - 10 * ui)], (*tone, 0.35))
 
 
 def _hub(kind):
@@ -613,32 +759,43 @@ def _home(under, mid, over, items, room, ui):
     names = dict(GROUPS)
     if now['group'] == 'TABLE':
         bar = _top(items, room, ui, "Periodic Table", "All 118 elements. The ones with a bright dot are in chemicals of the library", [])
-        foot = _hint(items, x0, x1, y0, ui, "Point at an element to see what it joins with in the library. Click it to open it")
+        foot = _hint(items, x0, x1, y0, ui, "Everything is made of these. Point at one to see what it joins with, click it to look into its atom")
         _table(under, mid, over, items, (x0, y0 + foot, x1, bar), ui)
         return x0, y0 + foot, x1, bar
-    lists = now['group'] in {'KINDS', 'NATURE'}
-    line = "Every hexagon is a chemical. Click one to open its web of reactions. The plus puts it into the glass" if not lists else "Click one to see how it works, and to try it"
-    bar = _top(items, room, ui, names[now['group']], line, [])
+    lists = now['group'] in {'KINDS', 'NATURE'} or now['group'].startswith('K:')
+    kind = now['group'][2:]
+    line = KIND_TEXT[kind] if kind in KIND_TEXT and now['group'].startswith('K:') else GROUP_TEXT.get(now['group']) or (
+        "How elements move around through water, rock, air and life" if now['group'] == 'NATURE' else "What chemicals do to each other. Click one to see how it works, and to try it" if lists else
+        "Made of the elements and sorted by what they do. Click one to see its ring. The plus puts it into the glass")
+    bar = _top(items, room, ui, names.get(now['group']) or matter.KINDS[kind], line, [])
     foot = _hint(items, x0, x1, y0, ui, "Point at a chemical to light up everything that it reacts with or turns into" if not lists else "Point at a reaction to read about it")
     y0 += foot
     if not lists:
         _comb(under, mid, over, (x0, y0, x1, bar), ui)
         _scroll(items, x1, y0, bar, ui)
         return x0, y0, x1, bar
-    rows = _found()
+    groups = bands()
     edge, gap, least, tall = 28 * ui, 16 * ui, 340 * ui, 66 * ui
     count = max(int((x1 - x0 - 2 * edge + gap) / (least + gap)), 1)
     each = (x1 - x0 - 2 * edge - gap * (count - 1)) / count
-    now['most'] = max(math.ceil(len(rows) / count) * (tall + gap) - gap + 2 * edge - (bar - y0), 0.0)
-    for k, key in enumerate(rows):
-        x, y = x0 + edge + (k % count) * (each + gap), bar - edge + 6 * ui - tall - (k // count) * (tall + gap) + now['scroll']
-        if y > bar or y + tall < y0:
-            continue
-        come = _smooth((now['clock'] - now['opened'] - 0.012 * k) / 0.3)
-        under.fade = over.fade = come
-        _node(under, over, key, x, y - (1 - come) * 14 * ui, each, tall, ui)
-    under.fade = over.fade = 1.0
-    if not rows:
+    y, k = bar - edge + 8 * ui + now['scroll'], 0
+    first = y
+    for band in groups:
+        if y0 - 40 * ui < y < bar + 40 * ui:
+            _band(under, over, x0 + edge, x1 - edge, y, band, ui)
+        y -= 32 * ui
+        for n, key in enumerate(band[3]):
+            x, low = x0 + edge + (n % count) * (each + gap), y - tall - (n // count) * (tall + gap)
+            if low > bar or low + tall < y0:
+                continue
+            come = _smooth((now['clock'] - now['opened'] - 0.012 * k) / 0.3)
+            k += 1
+            under.fade = over.fade = come
+            _node(under, over, key, x, low - (1 - come) * 14 * ui, each, tall, ui)
+        under.fade = over.fade = 1.0
+        y -= math.ceil(len(band[3]) / count) * (tall + gap) + 12 * ui
+    now['most'] = max(first - y + edge - (bar - y0), 0.0)
+    if not groups:
         over.text(x0 + edge, (y0 + bar) / 2, "Nothing found. Try another word", 13 * ui, (*SOFT, 1))
     _scroll(items, x1, y0, bar, ui)
     return x0, y0, x1, bar
@@ -767,11 +924,12 @@ def _webpage(under, mid, over, items, page, room, ui):
     if element:
         e = elements.FIND[element]
         tone, title, line = elements.KINDS[e.kind][1], f"{e.symbol}   {e.name}", f"Element {e.number}   {elements.weight(e)} g/mol   {elements.KINDS[e.kind][0]}"
-        buttons = [("Back", 'BACK', 'BACK', "", CYAN), ("Periodic Table", 'BOOK', 'GROUP', 'TABLE', CYAN)]
+        buttons = [("Back", 'BACK', 'BACK', "", CYAN), ("Periodic Table", 'BOOK', 'GROUP', 'TABLE', CYAN), ("Look into the Atom", 'ATOM', 'ELEMENT', element, tone)]
     else:
         tone, poured = CYAN, page in glass
         title, line = f"{matter.pretty(page)}   {name_of(page)}" if name_of(page) != page else page, "   ".join(t for t in _facts(page) if t)
-        buttons = [("Back", 'BACK', 'BACK', "", CYAN), ("In the Glass" if poured else "Put in the Glass", 'CHECK' if poured else 'PLUS', 'POUR', page, GREEN if poured else CYAN)]
+        buttons = [("Back", 'BACK', 'BACK', "", CYAN), ("In the Glass" if poured else "Put in the Glass", 'CHECK' if poured else 'PLUS', 'POUR', page, GREEN if poured else CYAN),
+                   ("What It Is Made Of", 'ATOM', 'CHEM', page, CYAN)]
     bar = _top(items, room, ui, title, line, buttons, tone)
     want = _want(page)
     web = now['web']
@@ -855,20 +1013,20 @@ def _webpage(under, mid, over, items, page, room, ui):
     return box
 
 
-def _side(pen, page, x0, y0, x1, y1, tone, ui):
+def _side(pen, page, x0, y0, x1, y1, tone, ui, parts=True):
     """The pane beside the web, on what was opened."""
     age, beat = now['clock'] - now['opened'], 0.0 if _still() else now['clock']
     come = _smooth(age / 0.35)
     pen.fade = come
     x0, x1 = x0 - (1 - come) * 24 * ui, x1 - (1 - come) * 24 * ui
     floor, tall = y0, y1 - y0
-    q = min(62 * ui, tall * 0.13)
+    q = min(62 * ui, tall * (0.13 if parts or tall > 320 * ui else 0.09))
     room = x1 - x0 - 40 * ui
     if isinstance(page, tuple):
         e = elements.FIND[page[1]]
         text, facts, parts = e.text, elements.facts(e)[3:], []
     else:
-        text, facts, parts = nice(text_of(page)), _known_facts(page), elements.inside(page)
+        text, facts, parts = nice(text_of(page)), _known_facts(page)[:None if parts else -1], elements.inside(page) if parts else []
     size, step = 11.5 * ui, 16.5 * ui
     lines, r = pen.wrap(text, size, room), min(31 * ui, room / (max(len(parts), 1) * ROOT3 + 0.2))
     needs = 26 * ui + 2.24 * q + 14 * ui + (2 * r + 60 * ui if parts else 0) + 14 * ui + step * len(lines) + 32 * ui * len(facts) + 22 * ui
@@ -1117,6 +1275,8 @@ def draw():
     room, page = (x0 + rail, low, x1, y1), now['page']
     if page is None:
         box = _home(under, mid, over, items, room, ui)
+    elif isinstance(page, tuple) and page[0] in {'RING', 'ATOM'}:
+        box = (chem_pages.draw_ring if page[0] == 'RING' else chem_pages.draw_atom)(sys.modules[__name__], under, mid, over, items, page[1], room, ui)
     elif isinstance(page, int):
         box = _reaction(under, over, body, front, items, page, room, ui)
     else:
@@ -1158,6 +1318,11 @@ def step(seconds):
     now['goal'] = min(max(now['goal'], 0.0), now['most'])
     move = now['goal'] - now['scroll']
     now['scroll'] = now['goal'] if abs(move) < 0.5 else now['scroll'] + move * (1 - math.exp(-seconds * 16))
+    for key in now['unfold']:
+        apart = float(now['open'] == key) - now['unfold'][key]
+        if apart:
+            now['unfold'][key] += min(max(apart, -seconds * 4.5), seconds * 4.5)
+            busy = True
     if now['aim'] and now['view']:
         size, near = now['view'][2], 1 - math.exp(-seconds * 7)
         for k, goal in enumerate(now['aim']):
@@ -1195,6 +1360,9 @@ def go(page=None, back=True):
         now['back'].append((now['page'], now['web'], len(now['web'].opened) if now['web'] else 0))
         del now['back'][:-30]
     now.update(page=page, scroll=0.0, goal=0.0, pick=None, drag=None, opened=now['clock'])
+    place = _place()
+    if place in CLASSES_OF or place.startswith('K:'):       # the menu opens where the page belongs
+        now['open'] = 'KINDS' if place.startswith('K:') else 'ALL'
     redraw()
 
 
@@ -1224,6 +1392,12 @@ def _open(at):
     elif (cell.kind, cell.what) != _want(now['page']):
         go(cell.what)
         now['framed'] = None
+
+
+def web_open():
+    """Whether the page is a web that can be dragged and zoomed."""
+    page = now['page']
+    return isinstance(page, str) or isinstance(page, tuple) and page[0] == 'ELEMENT'
 
 
 def _want(page):
@@ -1296,14 +1470,27 @@ def make_cell(context, number):
 def click(context, action, what):
     try:
         if action == 'CHEM':
+            go(('RING', what))
+        elif action == 'WEB':
             go(what)
         elif action == 'CELL':
             _open(what)
         elif action == 'ELEMENT':
-            go(('ELEMENT', what))
+            go(('ATOM', what))
         elif action == 'REACTION':
             go(what)
+        elif action == 'BOND':
+            chem_pages.atom.update({'with': None if chem_pages.atom['with'] == what else what, 'since': now['clock']})
+        elif action == 'FOLD':
+            now['open'] = None if now['open'] == what else what
+        elif action == 'GROUP' and what == 'ATOM':
+            now['back'].clear()
+            go(('ATOM', chem_pages.atom['of'] or 'O'), False)
         elif action == 'GROUP':
+            if what in now['unfold']:           # a second click folds it
+                now['open'] = None if now['open'] == what and now['group'] == what and now['page'] is None else what
+            elif what in {'TABLE', 'NATURE'}:
+                now['open'] = None
             now['group'] = what
             now['back'].clear()
             go()
@@ -1376,7 +1563,8 @@ class FLOW_OT_chemistry(bpy.types.Operator):
 
     def execute(self, context):
         element = elements.find(self.page) if self.page else None
-        page = matter.find(self.page) or (('ELEMENT', element.symbol) if element else None) if self.page else None
+        found = matter.find(self.page) if self.page else None
+        page = ('RING', found) if found else ('ATOM', element.symbol) if element else None
         return {'FINISHED'} if show(context, page) else {'CANCELLED'}
 
 
@@ -1461,7 +1649,7 @@ class FLOW_OT_chemistry_watch(bpy.types.Operator):
             now['pick'] = pick
             self.area.tag_redraw()
         kind = event.type
-        if now['page'] is not None and not isinstance(now['page'], int) and now['view'] and now['aim'] and self._move(spot, pick, event):
+        if web_open() and now['view'] and now['aim'] and self._move(spot, pick, event):
             return {'RUNNING_MODAL'}
         if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN'}:
             move = 90 * context.preferences.system.ui_scale * (1 if kind == 'WHEELDOWNMOUSE' else -1)
@@ -1490,6 +1678,9 @@ def draw_header(layout, context):
 
 def _search(_self, _context):
     now['back'].clear()
+    text = getattr(bpy.context.window_manager, 'flow_chem_search', "").strip()
+    if text and now['group'] in {'TABLE', *CLASSES_OF} and not (now['group'] == 'TABLE' and any(text.lower() in (e.symbol.lower(), str(e.number)) or e.name.lower().startswith(text.lower()) for e in elements.TABLE)):
+        now['group'] = 'ALL'
     go()
 
 
@@ -1523,6 +1714,7 @@ def stop():
     _handles.clear()
     now.update(page=None, pick=None, web=None, view=None, aim=None, start=None, framed=None, lit=None, hub=None, drag=None)
     now['back'].clear()
-    for store in (_canvas, _ease, _tests, _made, _last, glass, elements._made, holo._combs):
+    chem_pages.atom.update({'of': None, 'with': None})
+    for store in (bonds._made, _canvas, _ease, _tests, _made, _last, glass, elements._made, holo._combs):
         store.clear()
     del bpy.types.WindowManager.flow_chem_search

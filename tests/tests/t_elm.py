@@ -44,16 +44,21 @@ def page(group,p,size=(1700,1000),t=3.0):
 for size in ((1700,1000),(900,500),(420,300)):
     for g_,p in (('ALL',None),('ALIVE',None),('KINDS',None),('NATURE',None),('TABLE',None),('ALL','CO2'),('ALL','Universal'),('TABLE',('ELEMENT','O')),('TABLE',('ELEMENT','Og')),('ALL',5),('ALL',60)): page(g_,p,size)
 o=page('TABLE',None); ck('table spots',len({s[5] for l in o for s in l.spots if s[4]=='ELEMENT'})==118)
-o=page('ALL',None); ck('comb spots',len({s[5] for l in o for s in l.spots if s[4]=='CHEM'})>100)
+o=page('ALL',None); seen=set()
+while True:
+    seen|={s[5] for l in o for s in l.spots if s[4]=='CHEM'}
+    if cv.now['scroll']>=cv.now['most']: break
+    cv.now['scroll']=cv.now['goal']=min(cv.now['scroll']+500,cv.now['most']); o=page('ALL',False)
+cv.now['scroll']=cv.now['goal']=0; ck('comb spots',seen==set(cv.everything()),len(seen))
 o=page('ALL','NaCl'); el_=[s for l in o for s in l.spots if s[4]=='ELEMENT']; ck('to elements',{s[5] for s in el_}=={'Na','Cl'})
 cv.now['back'].clear(); page('ALL',None); page('ALL','NaCl'); first=cv.now['web']
 at=next(p for p,c in first.cells.items() if c.what=='AgCl'); n=len(first.cells); cv.click(C,'CELL',at); page(0,False); ck('same web',cv.now['web'] is first and cv.now['page']=='AgCl' and len(first.opened)==2)
 at=next(p for p,c in first.cells.items() if c.kind=='REACTION'); cv.click(C,'CELL',at); page(0,False); ck('reaction',isinstance(cv.now['page'],int))
 cv.click(C,'BACK',''); page(0,False); ck('back 1',cv.now['page']=='AgCl' and cv.now['web'] is first)
 cv.click(C,'BACK',''); page(0,False); ck('back 2',cv.now['page']=='NaCl' and len(first.opened)==1 and len(first.cells)==n)
-cv.click(C,'ELEMENT','Na'); page(0,False); ck('element',cv.now['page']==('ELEMENT','Na') and {c.what for c in cv.now['web'].cells.values() if c.kind=='CHEM'}==set(el.holding('Na')))
+cv.click(C,'ELEMENT','Na'); ck('atom first',cv.now['page']==('ATOM','Na')); cv.click(C,'WEB',('ELEMENT','Na')); page(0,False); ck('element',cv.now['page']==('ELEMENT','Na') and {c.what for c in cv.now['web'].cells.values() if c.kind=='CHEM'}==set(el.holding('Na')))
 at=next(p for p,c in cv.now['web'].cells.items() if c.what=='NaOH'); cv.click(C,'CELL',at); page(0,False); ck('element to chemical',cv.now['page']=='NaOH' and cv.now['web'].root==('CHEM','NaOH'))
-cv.click(C,'BACK',''); page(0,False); ck('back 3',cv.now['page']==('ELEMENT','Na')); cv.click(C,'BACK',''); page(0,False); ck('back 4',cv.now['page']=='NaCl')
+cv.click(C,'BACK',''); page(0,False); ck('back 3',cv.now['page']==('ELEMENT','Na')); cv.click(C,'BACK',''); ck('back atom',cv.now['page']==('ATOM','Na')); cv.click(C,'BACK',''); page(0,False); ck('back 4',cv.now['page']=='NaCl')
 cv.click(C,'BACK',''); ck('back 5',cv.now['page'] is None); cv.click(C,'BACK',''); ck('back 6',cv.now['page'] is None)
 page('ALL','CO2'); 
 for k in range(6):

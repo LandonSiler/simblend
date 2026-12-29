@@ -1,5 +1,11 @@
 # What is new
 
+## 0.29.0
+- The Chemistry tab now follows nature's order: the periodic table first, then the chemicals that its elements form, then their reactions.
+- New Atom Viewer: the rings of electrons of every element, with the valence ring, what it bonds with most strongly, and why. Click a partner to see the two bond.
+- Each chemical has a page that shows it in a ring of its elements, with its category and reactions.
+- Chemicals are sorted into acids, bases, salts, metals, gases, minerals and more. Reactions have a place of their own, sorted by what happens.
+
 ## 0.28.0
 - The Structure tab has a menu of its own: Results, Add a Piece, Selected Piece and Settings. Everything can be done there, without the sidebar.
 - New pieces place themselves: beams lie on columns, columns go below beams and slabs with the length that fits, and loads stand on top. You can turn that off.

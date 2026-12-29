@@ -1,4 +1,4 @@
-# SimBlend 0.28.0
+# SimBlend 0.29.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.28.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.29.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -666,14 +666,25 @@ in Connections.
 
 ### Chemistry
 
-The **Chemistry** tab shows what the library knows: 126 chemicals and 108 reactions, from acids and bases over metals to the cycles
-of nature. Every hexagon is a chemical. Point at one, and light runs to all that it reacts with or turns into.
+The **Chemistry** tab is built up as nature is: from elements to chemicals to reactions. Its menu follows that order.
 
-- **Click a chemical** to open its web: the reactions around it, and what goes in and comes out. The arrows show the direction.
-  Click a chemical at the edge, and the web grows on from there. Drag to move, use the wheel to zoom, Backspace to go back.
-- **Click a reaction** to read what happens, why, how fast, and what comes out in numbers. Press **Try It in a New Tank** to see it in the scene.
-- **Periodic Table** shows all 118 elements. A bright dot marks those that are in chemicals of the library. Click one for its facts and
-  these chemicals. The pane beside a chemical shows the elements that it is made of, and a click leads back to them.
+- **Periodic Table** shows all 118 elements. A bright dot marks those that are in chemicals of the library. Click one to look into its atom.
+- **Atom Viewer** shows the rings of electrons of an atom. The outer one is the valence ring: filled dots are electrons, open dots are free
+  places. At the left you read what the atom does because of it, at the right what it bonds with most strongly, and why. Click a partner to
+  see the two bond: electrons move over, or are shared. **Chemicals with It** opens all that the library makes of the element.
+- **Chemicals** holds the 126 chemicals, sorted into acids, bases, salts, metals, gases, minerals and more. Click the arrow, or the entry, to
+  unfold them. Click a chemical to see it in the middle of the ring of its elements, with its category and its reactions beside it.
+  The ring has the look of a benzene ring, and shows what a chemical is made of, not the true shape of the molecule.
+- **Reactions** holds the 108 reactions, sorted by what happens. Click one to read why, how fast, and what comes out in numbers.
+  Press **Try It in a New Tank** to see it in the scene.
+- **Cycles of Nature** shows how nitrogen, carbon, sulfur and others move through water, rock, air and life.
+
+**Web of Reactions** on the page of a chemical shows the reactions around it, and what goes in and comes out. Click a chemical at the edge,
+and the web grows on from there. Drag to move, use the wheel to zoom, Backspace to go back.
+
+Bond strengths are for two atoms alone, as a gas at 25 °C, in kJ/mol, and come from the table by Yu-Ran Luo in the CRC Handbook of Chemistry
+and Physics. In a solid or a larger molecule the numbers differ: carbon and oxygen alone hold with 1,076, each of the two bonds in CO₂
+with about 800. Some rare pairs are left out of the list. Gives, takes and shares are simplified: real bonds lie in between.
 
 The facts on elements come from the package mendeleev by Lukasz Mentel (MIT license), which takes them from the CRC Handbook of Chemistry
 and Physics and the IUPAC. For elements that decay, the weight is that of the longest lived form.
