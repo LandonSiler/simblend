@@ -20,7 +20,7 @@ NEW = "2026-07-28"
 OLD = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 PRE = "io.modelcontextprotocol/"
 SELF = {'name': "simblend", 'title': "SimBlend in Blender", 'version': "0.2.1"}
-CLOSED = ("Blender can't be reached. It has to be open, with Allow AI Apps on This Computer turned on in the Extensions "
+CLOSED = ("Blender can't be reached. It has to be open, with Allow AI Apps on This Computer turned on in the Sim Config "
           "tab of SimBlend, under SimBlend Assistant.")
 _lock = threading.Lock()
 

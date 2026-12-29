@@ -142,7 +142,7 @@ A number that the chemistry keeps for itself, such as energy, is not part of the
 
 ## Extensions
 
-An extension adds to SimBlend and is managed in its Extensions tab. It is a folder, or a zip of it, with two files or more:
+An extension adds to SimBlend and is managed in its Sim Config tab. It is a folder, or a zip of it, with two files or more:
 
 `flow_extension.toml` says what it is:
 

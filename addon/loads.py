@@ -45,6 +45,33 @@ def _fill_floor(self, _context):
     now['touched'] = True
 
 
+def _sizes(obj):
+    """(place of the size among X, Y and Z, meters), the longest first."""
+    unit = bpy.context.scene.unit_settings.scale_length or 1.0
+    return sorted(((k, v * unit) for k, v in enumerate(obj.dimensions)), key=lambda row: -row[1])
+
+
+def _resize(obj, which, size):
+    """Make a mesh longer, wider or thicker. What stands keeps its foot in place."""
+    k, old = _sizes(obj)[which]
+    size = min(max(size, 0.001), 1000.0)
+    if old < 1e-9:
+        return
+    unit = bpy.context.scene.unit_settings.scale_length or 1.0
+    corners = [Vector(c)[k] for c in obj.bound_box]
+    middle, scale = (min(corners) + max(corners)) / 2, obj.scale[k]
+    way = obj.matrix_world.to_3x3().col[k].normalized()
+    obj.scale[k] = scale * size / old
+    turn = obj.matrix_basis.to_3x3().col[k].normalized()
+    obj.location += turn * middle * (scale - obj.scale[k])          # its own origin may lie at an end
+    if abs(way.z) > 0.7:
+        obj.location += turn * (size - old) / 2 / unit * (1 if way.z > 0 else -1)
+
+
+def _sized(which, factor):
+    return dict(get=lambda self: _sizes(self.id_data)[which][1] / factor, set=lambda self, v: _resize(self.id_data, which, v * factor), min=0.0)
+
+
 class FlowLoad(bpy.types.PropertyGroup):
     use: EnumProperty(name="Use", items=USES, default='NONE', update=_touch)
     material: EnumProperty(name="Material", default='STEEL', update=_touch,
@@ -65,6 +92,12 @@ class FlowLoad(bpy.types.PropertyGroup):
     mass_kg: FloatProperty(name="Weight (kg)", description="For a tank, this is without the fluid", **_measured('mass', 1))
     force_lb: FloatProperty(name="Force (lb)", **_measured('force', LB))
     force_kn: FloatProperty(name="Force (kN)", **_measured('force', 1000))
+    long_ft: FloatProperty(name="Length (ft)", **_sized(0, FOOT))
+    long_m: FloatProperty(name="Length (m)", **_sized(0, 1))
+    wide_ft: FloatProperty(name="Width (ft)", **_sized(1, FOOT))
+    wide_m: FloatProperty(name="Width (m)", **_sized(1, 1))
+    deep_in: FloatProperty(name="Thickness (in)", **_sized(2, INCH))
+    deep_mm: FloatProperty(name="Thickness (mm)", **_sized(2, 0.001))
 
 
 def _switch(self, _context):
@@ -77,6 +110,9 @@ def _switch(self, _context):
 class FlowLoads(bpy.types.PropertyGroup):
     show: BoolProperty(name="Show Loads", default=True, update=_switch,
                        description="Color the structure by how much of its strength it uses, and bend it")
+    place: EnumProperty(name="New Pieces Go", default='FIT', items=(
+        ('FIT', "Where They Fit", "A beam lies down on the selected column, a column goes below the selected beam or slab and gets as long as it has to be"),
+        ('CURSOR', "At the 3D Cursor", "Where you put the 3D cursor")))
     metric: BoolProperty(name="Metric Units", default=False, update=lambda s, c: redraw())
     own_weight: BoolProperty(name="Own Weight", default=True, update=_touch, description="The structure also carries itself")
     fluids: BoolProperty(name="Weigh the Tanks", default=True, update=_touch,
@@ -641,6 +677,15 @@ FLATS = {'SLAB': ("Concrete Slab", (16 * FOOT, 12 * FOOT, 6 * INCH), 'CONCRETE')
          'DECK': ("Wood Deck", (12 * FOOT, 8 * FOOT, 1.5 * INCH), 'FIR'), 'PLATE': ("Steel Plate", (4 * FOOT, 4 * FOOT, 0.375 * INCH), 'MILD')}
 
 
+# What there is to add, in the order of building: (title, icon of Blender, [(key, name, what for)])
+SHELF = (
+    ("Columns", 'EMPTY_SINGLE_ARROW', (('W8', "Steel Column", "W8x31, 10 ft"), ('TUBE', "Steel Tube", "4 x 4 x 1/4 in, 8 ft"), ('POST', "Lumber Post", "4x4, 8 ft"), ('PILLAR', "Concrete Column", "12 x 12 in, 10 ft"))),
+    ("Beams", 'MESH_CUBE', (('W12', "Steel Beam", "W12x26, 16 ft"), ('JOIST', "Lumber Joist", "2x10, 12 ft"), ('GLULAM', "Glued Beam", "5x12, 20 ft"))),
+    ("Slabs and Walls", 'MESH_PLANE', (('SLAB', "Concrete Slab", "16 x 12 ft, 6 in thick"), ('DECK', "Wood Deck", "12 x 8 ft"), ('PLATE', "Steel Plate", "4 x 4 ft, 3/8 in thick"), ('WALL', "Brick Wall", "12 x 9 ft"))),
+    ("Loads", 'IMPORT', (('WEIGHT', "Weight", "220 lb that you can change"), ('PUSH', "Push", "A force from any side"))),
+)
+
+
 def profile_mesh(name, outline, hole, long, stands):
     """A bar of that outline. It lies along X or stands along Z, with its middle at the origin."""
     n, rings = len(outline), [outline] + ([hole] if hole else [])
@@ -702,8 +747,138 @@ def flat(context, size, material, at, name, use='AUTO', **more):
     return _put(context, name, mesh, at, use, material, **more)
 
 
+def _room(obj, unit):
+    """(lowest, highest corner) of an object in the world, in meters."""
+    at = np.array([obj.matrix_world @ Vector(c) for c in obj.bound_box]) * unit
+    return at.min(0), at.max(0)
+
+
+def anchor(context):
+    """The selected piece that a new one goes to, if there is one."""
+    obj = context.view_layer.objects.active
+    if obj is None or not obj.select_get() or obj.type != 'MESH' or obj.name not in context.scene.objects or obj.flow_load.use in {'NONE', 'PUSH'}:
+        return None
+    return obj
+
+
+def fit(context, key):
+    """Where a new piece belongs: (middle of its foot in meters, its length, the size of a slab or None, turned by 90 degrees, whether the selected piece stays selected)."""
+    s, unit = context.scene.flow_loads, context.scene.unit_settings.scale_length or 1.0
+    context.view_layer.update()
+    a, level = anchor(context), s.level * unit
+    boxes = [_room(o, unit) for o in members(context.scene) if o.type == 'MESH' and len(o.data.vertices)]
+    if key in PROFILES:
+        _title, ring, _hole, feet, stands, _material = PROFILES[key]
+        wide, deep = max(y for y, _z in ring) * 2, max(z for _y, z in ring) * 2
+        size = np.array([deep, wide, feet * FOOT] if stands else [feet * FOOT, wide, deep])
+    elif key in FLATS:
+        size, stands = np.array(FLATS[key][1]), key == 'WALL'
+    else:
+        size, stands = np.array([0.6, 0.6, 0.6 if key == 'WEIGHT' else 0.0]), False
+
+    def free(foot, size):
+        """Whether nothing is there yet. What only touches is fine."""
+        low, high = np.array(foot) - (size[0] / 2, size[1] / 2, 0), np.array(foot) + (size[0] / 2, size[1] / 2, size[2])
+        return not any(((np.minimum(high, h) - np.maximum(low, l)) > 0.004).all() for l, h in boxes)
+
+    def first(spots, size):
+        return next((p for p in spots if free(p, size)), None)
+    post = key in PROFILES and stands
+    if a is not None:
+        low, high = _room(a, unit)
+        mid, span = (low + high) / 2, high - low
+        tall = span[2] > 1.2 * max(span[0], span[1]) or min(span[0], span[1]) < 0.25 * span[2] and span[2] > 1.0       # a column or a wall
+        if key in {'WEIGHT', 'PUSH'}:
+            return (mid[0], mid[1], high[2]), None, False, False
+        if post and not tall:
+            along = span[0] >= span[1]
+            thin = min(span[0], span[1]) < 0.35 * max(span[0], span[1])
+            x, y = (span[0] - size[0]) / 2, (span[1] - size[1]) / 2
+            if thin:                                    # a beam: below its ends
+                spots = [(mid[0] - x, mid[1]), (mid[0] + x, mid[1])] if along else [(mid[0], mid[1] - y), (mid[0], mid[1] + y)]
+            else:
+                spots = [(mid[0] + i * x, mid[1] + j * y) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            if low[2] - level > 0.3:
+                under = low[2] - level
+                found = first([(*p, level) for p in spots], np.array([*size[:2], under - 0.01]))
+                if found is not None:
+                    return found, under, False, True
+            else:
+                found = first([(*p, high[2]) for p in spots], size)
+                if found is not None:
+                    return found, None, False, True
+        elif post:                                      # the next column, as far away as a beam reaches
+            away = PROFILES['W12'][3] * FOOT - span[0]
+            found = first([(mid[0] + away * k, mid[1], low[2]) for k in (1, -1, 2, -2, 3)], size)
+            if found is not None:
+                return found, span[2], False, False
+        else:
+            foot = [mid[0], mid[1], high[2]]
+            if key in {'SLAB', 'DECK', 'PLATE'}:        # over the whole frame, if there is one
+                same = [(l, h) for l, h in boxes if abs(h[2] - high[2]) < 0.02 and (l[2] > level + 0.05 or h[2] - l[2] > 1)]
+                if len(same) > 1:
+                    l, h = np.min([row[0] for row in same], 0), np.max([row[1] for row in same], 0)
+                    cover, spot = (h[0] - l[0], h[1] - l[1], size[2]), ((l[0] + h[0]) / 2, (l[1] + h[1]) / 2, high[2])
+                    if min(cover[:2]) > 0.8 and free(spot, np.array(cover)):
+                        return spot, cover, False, False
+            if key in PROFILES and tall and span[0] < 1.0 and span[1] < 1.0:           # from this column to the next one
+                others = []
+                for l, h in boxes:
+                    m, d = (l + h) / 2, h - l
+                    if d[2] > 1.2 * max(d[0], d[1]) and abs(h[2] - high[2]) < 0.02 and np.linalg.norm(m - mid) > 0.5 and min(abs(m[0] - mid[0]), abs(m[1] - mid[1])) < 0.1:
+                        others.append((float(np.linalg.norm(m - mid)), m, d))
+                for far, m, d in sorted(others, key=lambda row: row[0]):
+                    turned = abs(m[1] - mid[1]) > abs(m[0] - mid[0])
+                    long = far + (span[1] + d[1] if turned else span[0] + d[0]) / 2
+                    spot = ((m[0] + mid[0]) / 2, (m[1] + mid[1]) / 2, high[2])
+                    if free(spot, np.array([size[1], long, size[2]]) if turned else np.array([long, *size[1:]])):
+                        return spot, long, turned, False
+                foot[0] = low[0] + size[0] / 2
+                if free(foot, size):
+                    return tuple(foot), None, False, False
+            else:
+                turned = key in PROFILES and span[0] > 1.5 * span[1]
+                if free(foot, size[[1, 0, 2]] if turned else size):
+                    return tuple(foot), None, turned, False
+    if boxes:                                           # beside all that is there
+        far = max(h[0] for _l, h in boxes)
+        return (far + 1.0 + size[0] / 2, float(np.mean([(l[1] + h[1]) / 2 for l, h in boxes])), level), None, False, False
+    at = Vector(context.scene.cursor.location) * unit
+    return tuple(at), None, False, False
+
+
+def whereto(context, key='W12'):
+    """In words, where a new piece goes."""
+    if context.scene.flow_loads.place == 'CURSOR':
+        return "New pieces go to the 3D cursor"
+    a = anchor(context)
+    if a is None:
+        return "New pieces go beside the others. Select a piece first, and they are built onto it" if members(context.scene) else "The first piece goes to the 3D cursor"
+    return f"New pieces are built onto {a.name}: columns below it or on it, all else on top"
+
+
 def make(context, key):
-    """One new piece at the 3D cursor, standing on the ground if it can."""
+    """One new piece, where it fits or at the 3D cursor, standing on the ground if it can. Returns it, and whether the old one stays selected."""
+    if context.scene.flow_loads.place == 'CURSOR':
+        return _make(context, key), False
+    foot, long, turned, stays = fit(context, key)
+    if key in PROFILES:
+        row = PROFILES[key]
+        long = long or row[3] * FOOT
+        tall = long if row[4] else 2 * max(z for _y, z in row[1])
+        return bar(context, key, Vector(foot) + Vector((0, 0, tall / 2)), long, turn=math.pi / 2 if turned else 0.0), stays
+    if key in FLATS and long:
+        return flat(context, long, FLATS[key][2], Vector(foot) + Vector((0, 0, long[2] / 2)), FLATS[key][0]), stays
+    unit, cursor = context.scene.unit_settings.scale_length or 1.0, context.scene.cursor
+    old = cursor.location.copy()
+    cursor.location = Vector(foot) / unit
+    try:
+        return _make(context, key), stays
+    finally:
+        cursor.location = old
+
+
+def _make(context, key):
     unit = context.scene.unit_settings.scale_length or 1.0
     at = Vector(context.scene.cursor.location) * unit
     if key in PROFILES:
@@ -776,12 +951,14 @@ class _InObjectMode:
 class FLOW_OT_load_add(_InObjectMode, bpy.types.Operator):
     bl_idname = "flow_sim.load_add"
     bl_label = "Add to the Structure"
-    bl_description = "Put a beam, column, slab, wall or weight at the 3D cursor"
+    bl_description = "Add a beam, column, slab, wall or load. It goes onto or below the selected piece, or to the 3D cursor"
     kind: StringProperty(default='W12', options={'HIDDEN'})
 
     def execute(self, context):
-        obj = make(context, self.kind)
-        _select(context, [obj])
+        before = anchor(context)
+        obj, stays = make(context, self.kind)
+        if not (stays and before):                      # else the next column goes below its other end
+            _select(context, [obj])
         now['touched'] = True
         return {'FINISHED'}
 
@@ -831,22 +1008,50 @@ class FLOW_OT_load_copy(_InObjectMode, bpy.types.Operator):
         return {'FINISHED'}
 
 
+class FLOW_OT_load_do(_InObjectMode, bpy.types.Operator):
+    bl_idname = "flow_sim.load_do"
+    bl_label = "Change the Selected Piece"
+    bl_description = "Duplicate the selected piece, leave it out of the structure, or delete it"
+    what: EnumProperty(items=(('COPY', "Duplicate", ""), ('OUT', "Leave It Out", ""), ('DELETE', "Delete", "")))
+
+    def execute(self, context):
+        obj = context.view_layer.objects.active
+        if obj is None or not obj.select_get():
+            self.report({'ERROR'}, "Select a piece first")
+            return {'CANCELLED'}
+        if self.what == 'OUT':
+            obj.flow_load.use = 'NONE'
+        elif self.what == 'DELETE':
+            bpy.data.objects.remove(obj)
+        else:                               # beside the old one, across its longer side
+            twin = obj.copy()
+            if obj.data:
+                twin.data = obj.data.copy()
+            for home in obj.users_collection:
+                home.objects.link(twin)
+            unit = context.scene.unit_settings.scale_length or 1.0
+            low, high = _room(obj, 1.0) if obj.type == 'MESH' else (np.zeros(3), np.ones(3))
+            span = high - low
+            k = 1 if span[0] >= span[1] else 0
+            twin.location[k] += span[k] + (0.6 if obj.flow_load.use != 'PUSH' else 0.0) / unit
+            _select(context, [twin])
+        now['touched'] = True
+        return {'FINISHED'}
+
+
 class FLOW_MT_load_add(bpy.types.Menu):
     bl_idname = "FLOW_MT_load_add"
     bl_label = "Structure"
 
     def draw(self, _context):
         col = self.layout
-        for key, row in PROFILES.items():
-            col.operator("flow_sim.load_add", text=row[0], icon='MESH_CUBE').kind = key
-        col.separator()
-        for key, row in FLATS.items():
-            col.operator("flow_sim.load_add", text=row[0], icon='MESH_PLANE').kind = key
-        col.separator()
-        col.operator("flow_sim.load_add", text="Weight", icon='IMPORT').kind = 'WEIGHT'
-        col.operator("flow_sim.load_add", text="Push", icon='EMPTY_SINGLE_ARROW').kind = 'PUSH'
-        col.separator()
-        for key, name in (('FRAME', "Example: Steel Frame with a Floor"), ('STAND', "Example: Wooden Stand with a Fish Tank")):
+        for title, icon, rows in SHELF:
+            col.label(text=title)
+            for key, name, _line in rows:
+                col.operator("flow_sim.load_add", text=name, icon=icon).kind = key
+            col.separator()
+        col.label(text="Ready-Made")
+        for key, name in (('FRAME', "Steel Frame with a Floor"), ('STAND', "Wooden Stand with a Fish Tank")):
             col.operator("flow_sim.load_example", text=name, icon='PRESET').kind = key
 
 
@@ -864,6 +1069,8 @@ def draw_settings(layout, context):
             col.prop(l, "pinned")
             b = now['building']
             p = next((p for p in b.solid if p.name == obj.name), None) if b else None
+            if obj.type == 'MESH':
+                col.prop(l, "long_m" if s.metric else "long_ft")
             if p is None or p.kind == 'PLATE':
                 col.prop(l, "floor")
                 col.prop(l, "area_kpa" if s.metric else "area_psf")
@@ -885,6 +1092,7 @@ def draw_settings(layout, context):
     row.prop(s, "show", toggle=True, icon='HIDE_OFF' if s.show else 'HIDE_ON')
     row.menu("FLOW_MT_load_add", text="Add", icon='ADD')
     col = layout.column()
+    col.prop(s, "place", text="New Pieces")
     col.prop(s, "own_weight")
     col.prop(s, "fluids")
     col.prop(s, "ground")
@@ -901,7 +1109,7 @@ def draw_settings(layout, context):
     col.row().prop(s, "detail", expand=True)
 
 
-CLASSES = (FlowLoad, FlowLoads, FLOW_OT_load_add, FLOW_OT_load_example, FLOW_OT_load_use, FLOW_OT_load_copy, FLOW_MT_load_add)
+CLASSES = (FlowLoad, FlowLoads, FLOW_OT_load_add, FLOW_OT_load_example, FLOW_OT_load_use, FLOW_OT_load_copy, FLOW_OT_load_do, FLOW_MT_load_add)
 _handles = []
 
 

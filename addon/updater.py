@@ -21,7 +21,7 @@ import bpy
 from . import github
 from .pace import timed
 
-KEY = "updates"         # its page in the Extensions tab
+KEY = "updates"         # its page in the Sim Config tab
 EVERY = 20.0            # seconds between two looks into the folders
 ONLINE = 3600.0         # and between two looks on GitHub
 LARGEST, MANY = 300_000_000, 5000
@@ -571,7 +571,7 @@ def arrived(old, restart, spots):
 # ---- the page
 
 def row():
-    """What the Extensions tab shows as the title of the page."""
+    """What the Sim Config tab shows as the title of the page."""
     new = found()
     return {'id': KEY, 'name': "Updates", 'version': OWN['version'], 'line': f"SimBlend {new['version']} is ready to install" if new else f"You have SimBlend {OWN['version']}",
             'about': "", 'author': "", 'icon': 'UPDATE', 'own': False, 'state': 'READY' if new else 'NEWEST'}

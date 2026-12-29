@@ -1,4 +1,4 @@
-# SimBlend 0.27.1
+# SimBlend 0.28.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.27.1.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.28.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -28,7 +28,7 @@ JSON files now say `"format": "simblend"`. Files with `flow_network` are read as
 ### Updates
 
 From 0.22.0 on, SimBlend looks for a newer version on GitHub once an hour and gets it. Without the internet it still finds zips in your Downloads
-folder and in one more folder that you can choose. When there is a newer one, the button **Update to ...** appears beside the tabs. It opens the page **Updates** in the Extensions tab, which shows what is new and installs it.
+folder and in one more folder that you can choose. When there is a newer one, the button **Update to ...** appears beside the tabs. It opens the page **Updates** in the Sim Config tab, which shows what is new and installs it.
 
 - Nothing is installed before you press the button. Only a whole, newer SimBlend for your Blender is offered.
 - GitHub needs **Allow Online Access** in Blender's preferences, under System. Nothing about you or your file is sent, and Look on GitHub can be turned off.
@@ -43,7 +43,7 @@ folder and in one more folder that you can choose. When there is a newer one, th
 If you get SimBlend from an online repository in Blender one day, Blender updates it by itself, and this is turned off.
 
 Did you install SimBlend Controller, SimBlend Assistant or the Aquaponics Pack before as separate add-ons? They keep working. To let SimBlend
-manage them, open the **Extensions** tab and press **Move Over** on each. Settings, allowed programs and the compiler come along.
+manage them, open the **Sim Config** tab and press **Move Over** on each. Settings, allowed programs and the compiler come along.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
@@ -54,7 +54,7 @@ You can turn that off in the add-on's preferences. In other files, press Open Si
   the electricity are drawn.
 - **Bottom:** the node editor. Each node is one part and belongs to one mesh, and each wire is a
   connection. Its sidebar is open on **Sim**, with all settings of the network and the selected part.
-- The tabs at the top left of the node editor are **Network**, **Breadboard**, **Parts Guide**, **Chemistry**, **Structure**, **Oscilloscope**, **Modules** and **Extensions**. In a narrow editor
+- The tabs at the top left of the node editor are **Network**, **Electric**, **Chemistry**, **Structure**, **Modules** and **Sim Config**. Electric holds the **Breadboard**, the **Oscilloscope** and the **Parts Guide**: in a wide editor they stand beside it, else they are in the menu at its arrow. In a narrow editor
   those that don't fit are under **More**. You can split the editor to see two of them at once.
 - The same two sidebar pages, Sim and Look, are in the 3D view of every other tab too.
 
@@ -319,7 +319,7 @@ bypass, manifold with three outlets, grow bed loop and neutralizer.
 
 ### Extensions
 
-Press **Extensions** at the top of the node editor. Each extension has a switch, and a click on its card opens its page with settings.
+Press **Sim Config** at the top of the node editor. **All Extensions** at the left opens and folds with its arrow, and lists each extension below it. Each extension has a switch, and a click on its card opens its page with settings.
 
 - **Install from a File** takes the zip of an extension that somebody made for SimBlend. It stays off until you press **Allow and Turn On**, because its
   code can do anything on your computer that you can. If its files change later, it asks again.
@@ -786,9 +786,16 @@ changes and you see what it is. Scripts and add-ons can also build, change, simu
 
 The **Structure** tab shows how much of their strength beams, columns, slabs and walls use.
 
-1. Select meshes and press **Use Selected**, or press **Add** for ready-made ones. **Steel Frame** and **Stand with a Fish Tank** are examples.
-2. Pieces that touch are joined. What touches the ground is held by it.
-3. Choose a material under **Structure** in the Sim page of the sidebar, or under **Settings** in the header.
+The list at the left has four pages, with all pieces and how hard they work below them:
+
+- **Results** shows the bending, the forces and the numbers of the piece that you click.
+- **Add a Piece** has columns, beams, slabs, walls, loads and two examples. A click builds one onto the selected piece: a beam lies down on a column, a
+  column goes below a beam or slab with the length that fits, and everything else stands on top. **Goes Where It Fits** at the top switches to the 3D
+  cursor instead. **My Own Meshes** takes the meshes that you selected in the 3D view.
+- **Selected Piece** changes its material, size, loads and joints, duplicates it, leaves it out or deletes it.
+- **Settings** holds what is shown, what counts as a load, the ground and the accuracy.
+
+Pieces that touch are joined. What touches the ground is held by it.
 
 A long mesh works as a beam or column, a flat one as a slab or wall. The cross-section is measured from the mesh, so an I-beam or a tube
 counts as what it is. The colors in the 3D view go from ice blue over violet to pink at 100% of the allowed strength, and orange beyond it. The bending is

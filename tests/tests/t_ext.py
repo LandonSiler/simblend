@@ -60,7 +60,7 @@ aq(VQ); ck('same',raises(X.install,z)); aq('0.9.0'); X.install(z); ck('newer ask
 X.remove('flow_aquaponics'); print(st()); ck('ours back',st()['flow_aquaponics']=='ON' and 'aquaponics' in bpy.types.WindowManager.flow_packs)
 # separate add-ons from before
 X.switch('flow_ai',False); X.switch('flow_controller',False)
-OLD='/tmp/t/'
+OLD='/mnt/project-files/flow_sim/'
 for n in ('flow_controller-0.1.0','flow_ai-0.2.0'): print(bpy.ops.extensions.package_install_files(filepath=OLD+n+'.zip',repo='user_default',enable_on_install=True))
 ck('sep',st()['flow_ai']=='SEPARATE'==st()['flow_controller'] and raises(X.switch,'flow_ai',True),st())
 p=bpy.context.preferences.addons['bl_ext.user_default.flow_ai'].preferences; p.key='sk-old'; p.effort='low'; p.bubble=False

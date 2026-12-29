@@ -7,14 +7,15 @@ import bpy
 import numpy as np
 
 from . import guide, holo, loads, masses
-from .canvas import Canvas, margins
-from .extend_view import _scroll
-from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _smooth
+from .canvas import Canvas, margins, stencil
+from .forms import Form
+from .guide import CYAN, INK, SOFT, WARM, WHITE, _mix, _smooth
 from .pace import timed, touch
 
 EDITOR = 'FlowStructureTree'
 RAIL = 238
-now = {'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'clock': 0.0, 'tick': 0.0, 'opened': 0.0, 'piece': None, 'spot': None, 'note': ("", False, -99.0)}
+VIEWS = (('RESULT', "Results", 'SPEED'), ('NEW', "Add a Piece", 'PLUS'), ('EDIT', "Selected Piece", 'TARGET'), ('SETUP', "Settings", 'TUNE'))
+now = {'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'clock': 0.0, 'tick': 0.0, 'opened': 0.0, 'piece': None, 'spot': None, 'view': 'RESULT', 'cards': 0.0, 'aim': 0.0, 'far': 0.0, 'side': 0.0, 'note': ("", False, -99.0)}
 _ease, _canvas = {}, {}
 _laid = {}              # {part of the page: (what its look depends on, the drawing)}, only the last of each
 
@@ -32,6 +33,29 @@ def redraw():
 def say(text, bad=False):
     now['note'] = text, bad, now['clock']
     redraw()
+
+
+def _own(key):
+    """What has the settings of a page: the whole structure, or the selected object."""
+    if key == 'ALL':
+        return bpy.context.scene.flow_loads
+    obj = _object()
+    return obj.flow_load if obj else None
+
+
+def _object():
+    obj = bpy.context.view_layer.objects.active
+    return obj if obj and obj.select_get() and obj.type in {'MESH', 'EMPTY'} else None
+
+
+def _changed():
+    bpy.ops.ed.undo_push(message="Change the Structure")
+    redraw()
+
+
+STEPS = {'long_ft': 1, 'long_m': 0.25, 'wide_ft': 1, 'wide_m': 0.25, 'deep_in': 0.5, 'deep_mm': 10, 'area_psf': 10, 'area_kpa': 0.5, 'line_plf': 50, 'line_knm': 1,
+         'mass_lb': 100, 'mass_kg': 50, 'force_lb': 100, 'force_kn': 0.5, 'side': 5, 'side_angle': 15, 'level': 0.1, 'bend': 10}
+form = Form('LOADS', _ease, _own, _changed, say, STEPS)
 
 
 def _keep(pen, part, key, paint):
@@ -78,14 +102,30 @@ def _percent(p, b):
 
 
 def _rail(pen, b, x0, y0, x1, y1, ui, metric):
-    """All pieces, the one that works hardest first."""
+    """What to do, and below it all pieces, the one that works hardest first."""
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.75), low=(1, 1, 1, 0.35))
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
     top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "STRUCTURE", "構造解析", ui)
+    a, c, each = x0 + 14 * ui, x1 - 14 * ui, 31 * ui
+    for k, (key, title, icon) in enumerate(VIEWS):
+        high, on, lit = top - k * each, now['view'] == key, _lit(('VIEW', key))
+        low, g = high - each + 4 * ui, max(0.6 * lit, 1.0 if on else 0.0)
+        if g > 0.01:
+            pen.fan([(a, low), (c - 9 * ui, low), (c, (low + high) / 2), (c - 9 * ui, high), (a, high)], (*CYAN, 0.26 * g), low=(*CYAN, 0.1 * g))
+        pen.box(a, low, a + (3 + 2 * g) * ui, high, (*CYAN, 0.55 + 0.45 * g))
+        middle = (low + high) / 2 - 4 * ui
+        pen.icon(icon, a + 13 * ui, middle - 2 * ui, 12 * ui, (*_mix(CYAN, INK, 0.4), 1))
+        pen.text(a + (34 + 3 * lit) * ui, middle, title, 11.5 * ui, (*_mix(SOFT, INK, 0.5 + 0.5 * g), 1), True)
+        pen.spot(a, low, c, high, 'VIEW', key)
+    top -= each * len(VIEWS) + 10 * ui
     if b is None:
         return
+    pen.text(a, top - 8 * ui, "PIECES", 8 * ui, (*_mix(CYAN, INK, 0.3), 1), True, apart=1.2 * ui)
+    text = "used strength"
+    pen.text(c - 14 * ui - pen.wide(text, 8.5 * ui), top - 8 * ui, text, 8.5 * ui, (*SOFT, 1))
+    top -= 18 * ui
     rows = sorted(b.solid, key=lambda p: (p.name not in b.loose, -p.use))
-    tall, a, c = 44 * ui, x0 + 14 * ui, x1 - 14 * ui
+    tall = 44 * ui
     room = top - y0 - 10 * ui
     now['most'] = max(len(rows) * tall - room, 0.0)
     for k, p in enumerate(rows):
@@ -111,7 +151,15 @@ def _rail(pen, b, x0, y0, x1, y1, ui, metric):
         x = bar0 + (bar1 - bar0) / 1.25
         pen.line([(x, y - 2 * ui), (x, y + 7 * ui)], (*INK, 0.45))
         pen.spot(a, low, c, high, 'PIECE', p.name)
-    _scroll(pen, x1, y0, top, ui)
+    _slide(pen, x1, y0, top, now['scroll'], now['most'], ui)
+
+
+def _slide(pen, x1, y0, y1, at, most, ui):
+    if most > 1:
+        tall = y1 - y0 - 12 * ui
+        size = tall * tall / (tall + most)
+        high = y1 - 6 * ui - (tall - size) * at / most
+        pen.box(x1 - 8 * ui, high - size, x1 - 5 * ui, high, (*CYAN, 0.6), 1.5 * ui)
 
 
 def _top(pen, room, ui, title, line, buttons):
@@ -464,32 +512,166 @@ def _foot_still(pen, b, x0, y0, x1, tall, ui, metric):
         holo.readout(pen, x0 + 18 * ui + k * each, y0 + 12 * ui, label, value, tone, ui, 12, each - 12 * ui)
 
 
-def _empty(pen, room, ui):
-    """What there is to do before anything carries a load."""
+def _hint(pen, room, ui, title, line, rows):
+    """A page without anything on it yet: what to do, and cards that do it."""
     x0, y0, x1, y1 = room
-    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    wide, gap = min((x1 - x0 - 90 * ui) / 3, 250 * ui), 18 * ui
-    tall = min(150 * ui, y1 - y0 - 100 * ui)
+    cx, cy, n = (x0 + x1) / 2, (y0 + y1) / 2, len(rows)
+    wide, gap = min((x1 - x0 - 90 * ui) / n, 250 * ui), 18 * ui
+    tall = min(140 * ui, y1 - y0 - 100 * ui)
     if tall < 70 * ui:
         return
-    title = "How much can it carry?"
     pen.text(cx - pen.wide(title, 20 * ui, 0, True) / 2, cy + tall / 2 + 34 * ui, title, 20 * ui, (*INK, 1), True)
-    line = "Meshes that touch become one structure. The ground holds what stands on it"
     line = pen.fit(line, 11 * ui, x1 - x0 - 40 * ui)
     pen.text(cx - pen.wide(line, 11 * ui) / 2, cy + tall / 2 + 14 * ui, line, 11 * ui, (*SOFT, 1))
-    rows = (("Steel Frame", "Four columns, beams and a concrete floor with a machine on it", 'EXAMPLE', 'FRAME', CYAN),
-            ("Stand with a Fish Tank", "A wooden stand that feels the water of the fluid simulation", 'EXAMPLE', 'STAND', (0.55, 0.42, 0.95)),
-            ("Your Own Meshes", "Select them in the 3D view, then click here. Long ones turn into beams, flat ones into slabs", 'USE', "", (0.92, 0.42, 0.68)))
-    left = cx - (3 * wide + 2 * gap) / 2
-    for k, (name, text, action, what, tone) in enumerate(rows):
+    left = cx - (n * wide + (n - 1) * gap) / 2
+    for k, (name, text, icon, action, what, tone) in enumerate(rows):
         a, low, lit = left + k * (wide + gap), cy - tall / 2, _lit((action, what))
-        come = _smooth((now['clock'] - now['opened'] - 0.08 * k) / 0.4)
-        pen.fade = come
+        pen.fade = _smooth((now['clock'] - now['opened'] - 0.08 * k) / 0.4)
         holo.card(pen, a, low, a + wide, low + tall, tone, ui, lit, now['clock'])
-        pen.text(a + 20 * ui, low + tall - 34 * ui, pen.fit(name, 13 * ui, wide - 40 * ui, 0, True), 13 * ui, (*INK, 1), True)
-        pen.paragraph(a + 20 * ui, low + tall - 46 * ui, wide - 40 * ui, text, 10 * ui, (*_mix(SOFT, INK, 0.25), 1))
+        pen.icon(icon, a + 20 * ui, low + tall - 38 * ui, 16 * ui, (*_mix(tone, INK, 0.35), 1))
+        pen.text(a + 46 * ui, low + tall - 35 * ui, pen.fit(name, 13 * ui, wide - 62 * ui, 0, True), 13 * ui, (*INK, 1), True)
+        pen.paragraph(a + 20 * ui, low + tall - 48 * ui, wide - 40 * ui, text, 10 * ui, (*_mix(SOFT, INK, 0.25), 1))
         pen.spot(a, low, a + wide, low + tall, action, what)
     pen.fade = 1.0
+
+
+def _empty(pen, room, ui):
+    """What there is to do before anything carries a load."""
+    _hint(pen, room, ui, "How much can it carry?", "Meshes that touch become one structure. The ground holds what stands on it", (
+        ("Build Your Own", "Pick columns, beams, slabs and loads. They fit themselves together", 'PLUS', 'VIEW', 'NEW', CYAN),
+        ("Try an Example", "A steel frame with a concrete floor and a machine on it", 'BUILD', 'EXAMPLE', 'FRAME', (0.55, 0.42, 0.95)),
+        ("Use My Meshes", "Select them in the 3D view, then click here. Long ones turn into beams, flat ones into slabs", 'CHECK', 'USE', "", (0.92, 0.42, 0.68))))
+
+
+TONES = ((0.10, 0.62, 0.90), (0.42, 0.44, 0.96), (0.62, 0.42, 0.92), (0.92, 0.42, 0.68), (0.95, 0.55, 0.25))
+
+
+def _glyph(pen, key, x, y, size, tone):
+    """What a piece looks like: the cross-section of a bar to scale, a slab at an angle, or a sign."""
+    ink = _mix(tone, INK, 0.45)
+    if key in loads.PROFILES:
+        _name, ring, hole = loads.PROFILES[key][:3]
+        half = max(max(abs(a), abs(c)) for a, c in ring) * 2
+        for part in filter(None, (ring, hole)):
+            pen.line([(x + a / half * size, y + c / half * size) for a, c in part], (*ink, 1), True)
+        rows = 13                                       # fine bands, as in the drawing of the results
+        for k in range(1, rows):
+            c = -half / 2 + half * k / rows
+            cuts = sorted(p + (c - q) / (s - q) * (r - p) for part in filter(None, (ring, hole)) for (p, q), (r, s) in zip(part, (*part[1:], part[0])) if (q <= c) != (s <= c))
+            for a, e in zip(cuts[::2], cuts[1::2]):
+                pen.line([(x + a / half * size, y + c / half * size), (x + e / half * size, y + c / half * size)], (*tone, 0.55))
+        return
+    s = size / 2
+    if key in loads.FLATS:
+        if key == 'WALL':
+            pen.fan([(x - s, y - s * 0.8), (x + s, y - s * 0.8), (x + s, y + s * 0.8), (x - s, y + s * 0.8)], (*tone, 0.35), low=(*tone, 0.12))
+            for k in range(5):
+                h = y - s * 0.8 + s * 0.4 * k
+                pen.line([(x - s, h), (x + s, h)], (*ink, 0.9))
+                for j in range(3 if k < 4 else 0):
+                    at = x - s + s * (0.5 * (k % 2) + 0.33 + 0.67 * j) if k % 2 == 0 else x - s + s * 0.67 * (j + 0.0)
+                    if x - s < at < x + s:
+                        pen.line([(at, h), (at, h + s * 0.4)], (*ink, 0.6))
+            pen.line([(x - s, y - s * 0.8), (x - s, y + s * 0.8)], (*ink, 0.9))
+            pen.line([(x + s, y - s * 0.8), (x + s, y + s * 0.8)], (*ink, 0.9))
+            return
+        thick = {'SLAB': 0.34, 'DECK': 0.2, 'PLATE': 0.1}[key] * s
+        top = [(x - s, y), (x, y - s * 0.5), (x + s, y), (x, y + s * 0.5)]
+        pen.fan(top, (*tone, 0.4), low=(*tone, 0.16))
+        pen.line(top, (*ink, 1), True)
+        pen.line([(x - s, y), (x - s, y - thick), (x, y - s * 0.5 - thick), (x + s, y - thick), (x + s, y)], (*ink, 1))
+        pen.line([(x, y - s * 0.5), (x, y - s * 0.5 - thick)], (*ink, 1))
+        for k in (1, 2, 3) if key == 'DECK' else ():
+            f = k / 4
+            pen.line([(x - s + s * f, y - s * 0.5 * f), (x + s * f, y + s * 0.5 - s * 0.5 * f)], (*ink, 0.7))
+        return
+    pen.icon({'WEIGHT': 'UPDATE', 'PUSH': 'AMPS', 'FRAME': 'BUILD', 'STAND': 'VOLUME'}.get(key, 'CHECK'), x - s * 0.8, y - s * 0.8, size * 0.8, (*ink, 1))
+
+
+def _shelf(back, pen, room, ui):
+    """All there is to add, as cards. A click builds it onto the selected piece."""
+    x0, y0, x1, y1 = room
+    ui *= _grow(room, ui)
+    edge, gap = guide_edge(x0, x1, ui), 12 * ui
+    groups = [(title, [(key, name, line, 'MAKE', key) for key, name, line in rows]) for title, _icon, rows in loads.SHELF]
+    groups.append(("Ready-Made", [('FRAME', "Steel Frame", "With a floor and a machine", 'EXAMPLE', 'FRAME'), ('STAND', "Fish Tank Stand", "Feels the water in the tank", 'EXAMPLE', 'STAND'),
+                                  ('OWN', "My Own Meshes", "The ones that you selected", 'USE', "")]))
+    count = max(int((x1 - x0 - 2 * edge + gap) / (225 * ui)), 1)
+    each, tall = min((x1 - x0 - 2 * edge - gap * (count - 1)) / count, 300 * ui), 64 * ui
+    y, order = y1 - 14 * ui + now['cards'], 0
+    for (title, rows), tone in zip(groups, TONES):
+        y -= 14 * ui
+        if y0 - 20 * ui < y < y1 + 20 * ui:
+            end = pen.text(x0 + edge, y, title.upper(), 9 * ui, (*_mix(tone, INK, 0.3), 1), True, apart=1.2 * ui)
+            back.line([(end + 12 * ui, y + 3.5 * ui), (x1 - edge, y + 3.5 * ui)], (*tone, 0.3))
+        y -= 10 * ui
+        for k, (key, name, line, action, what) in enumerate(rows):
+            a, high = x0 + edge + (k % count) * (each + gap), y - (k // count) * (tall + gap)
+            low, lit = high - tall, _lit((action, what))
+            order += 1
+            if low > y1 or high < y0:
+                continue
+            come = _smooth((now['clock'] - now['opened'] - 0.015 * order) / 0.3)
+
+            def paint(under, over, x, y, key=key, name=name, line=line, tone=tone, lit=lit):
+                holo.panel(under, x, y, x + each, y + tall, tone, ui, lit, 10, deep=False, fill=0.10, turn=0.2)
+                _glyph(under, key, x + 36 * ui, y + tall / 2, 36 * ui, tone)
+                over.text(x + 68 * ui, y + 35 * ui, over.fit(name, 12.5 * ui, each - 104 * ui, 0, True), 12.5 * ui, (*INK, 1), True)
+                over.text(x + 68 * ui, y + 18 * ui, over.fit(line, 10 * ui, each - 78 * ui), 10 * ui, (*_mix(SOFT, INK, 0.2), 1))
+                over.icon('PLUS', x + each - 26 * ui, y + 36 * ui, 10 * ui, (*_mix(tone, INK, 0.2), 0.5 + 0.5 * lit))
+            stencil((back, pen), ('SHELF', key, each, ui) if lit < 0.01 else None, a, low, paint, come)
+            pen.spot(a, max(low, y0), a + each, min(high, y1), action, what)
+        y -= math.ceil(len(rows) / count) * (tall + gap) + 6 * ui
+    now['far'] = max(y1 + now['cards'] - y - (y1 - y0) + 8 * ui, 0.0)
+    _slide(pen, x1, y0, y1, now['cards'], now['far'], ui)
+
+
+def _grow(room, ui):
+    """Pages with room to spare are drawn larger."""
+    return min(max(min((room[3] - room[1]) / (560 * ui), (room[2] - room[0]) / (1150 * ui)), 1.0), 1.4)
+
+
+def guide_edge(x0, x1, ui):
+    return min(max((x1 - x0) * 0.04, 24 * ui), 90 * ui)
+
+
+def _edit_plans(obj, b, metric):
+    """The panels of the selected object."""
+    l, u = obj.flow_load, lambda us, si: ('SET', si if metric else us)
+    p = next((p for p in b.solid if p.name == obj.name), None) if b else None
+    tank = l.use == 'NONE' and obj.type == 'MESH' and obj.flow_part.role == 'TANK'
+    plans = []
+    if l.use == 'NONE' and not tank:
+        return [("Not part of the structure yet", "追加", 'PLUS', CYAN, [('TEXT', f"{obj.name} carries nothing and weighs on nothing."), ('ACT', [("Use It", 'CHECK', 'USE', "")])])]
+    if l.use in {'AUTO', 'BEAM', 'PLATE'}:
+        plate = p.kind == 'PLATE' if p else l.use == 'PLATE'
+        size = [u('long_ft', 'long_m')] + ([u('wide_ft', 'wide_m'), u('deep_in', 'deep_mm')] if plate else [])
+        plans.append(("Material", "材料", 'STATE', TONES[0], [('SET', 'material')]))
+        plans.append(("Size", "寸法", 'TARGET', TONES[1], size + ([('TEXT', "A column keeps its foot where it is. To move it, use the 3D view.")] if p and p.stands else [])))
+        plans.append(("What it carries", "荷重", 'UPDATE', TONES[2], [('SET', 'floor'), u('area_psf', 'area_kpa')] if plate else [u('line_plf', 'line_knm')]))
+    elif l.use == 'PUSH':
+        plans.append(("Push", "荷重", 'AMPS', TONES[2], [u('force_lb', 'force_kn'), ('TEXT', "It pushes the way its arrow points. Turn it in the 3D view.")]))
+    elif l.use == 'WEIGHT' or tank:
+        plans.append(("Empty tank" if tank else "Weight", "荷重", 'UPDATE', TONES[2], [u('mass_lb', 'mass_kg')] + ([('TEXT', "The fluid in it is added by itself.")] if tank else [])))
+    if not tank:
+        plans.append(("Actions", "操作", 'NEXT', TONES[4], [('ACT', [("Duplicate", 'COPY', 'COPY', ""), ("Leave It Out", 'BACK', 'OUT', ""), ("Delete", 'WARNING', 'DELETE', "")])]))
+    if l.use in {'AUTO', 'BEAM', 'PLATE'}:
+        plans.append(("How it is joined", "接合", 'LINKS', TONES[3], [('SET', 'pinned'), ('SET', 'use')]))
+    return plans
+
+
+def _forms(body, front, room, ui, region, key, plans):
+    """Settings in columns."""
+    x0, y0, x1, y1 = room
+    ui *= _grow(room, ui)
+    edge, gap = guide_edge(x0, x1, ui), 16 * ui
+    y0, y1 = y0 + 4 * ui, y1 - 14 * ui
+    count = min(max(int((x1 - x0 - 2 * edge) / (300 * ui)), 1), 3, len(plans))
+    wide = min((x1 - x0 - 2 * edge - gap * (count - 1)) / count, 460 * ui)
+    rows = form.panels(front, plans, key, wide, ui, region, (y0, y1))
+    tall = guide.columns(body, front, rows, x0 + edge, wide, gap, count, y0, y1, now['clock'] - now['opened'], now['cards'], ui)
+    now['far'] = max(tall + 24 * ui - (y1 - y0), 0.0)
+    _slide(front, x1, y0, y1, now['cards'], now['far'], ui)
 
 
 @timed("Structure")
@@ -510,21 +692,55 @@ def draw():
     metric = scene.flow_loads.metric
     p = _chosen(b) if b else None
     rail = RAIL * ui if x1 - x0 > 720 * ui else 0
+    now['side'] = x0 + rail
     if rail:
         _rail(pen, b, x0, y0, x0 + rail, y1, ui, metric)
     room = x0 + rail, y0, x1, y1
-    buttons = [("Add", 'PLUS', 'ADD', "", False)]
-    if b:
-        buttons = [("Metric" if not metric else "US Units", 'TUNE', 'UNITS', "", False), ("Hide in 3D" if scene.flow_loads.show else "Show in 3D", 'TARGET', 'SHOW', "", False), *buttons,
-                   ("Use Selected", 'LINKS', 'USE', "", True)]
-    title = p.name if p else "Loads"
-    line = state['fault'] or ("A model to learn from and to try ideas with. Real buildings need an engineer" if b else "Beams, columns, slabs and walls, and what they can take")
+    view, obj = now['view'], _object()
+    loose = [o for o in context.selected_objects if o.type == 'MESH' and o.flow_load.use == 'NONE' and o.flow_part.role == 'NONE'] if context.mode == 'OBJECT' else []
+    body, front, box = Canvas(ui), Canvas(ui), None
+    if view == 'NEW':
+        title, line = "Add a Piece", loads.whereto(context)
+        buttons = [("Goes Where It Fits" if scene.flow_loads.place == 'FIT' else "Goes to the 3D Cursor", 'TARGET', 'PLACE', "", False)]
+    elif view == 'EDIT':
+        title, line = obj.name if obj else "Selected Piece", "Changes count at once. Undo works as always" if obj else "Click a piece in the list or in the 3D view"
+        buttons = [("Add a Piece", 'PLUS', 'VIEW', 'NEW', False)]
+        if p and obj and p.name == obj.name:
+            line = f"{p.word}. {loads.verdict(p, b)[0]}, {'not held' if p.name in b.loose else f'uses {p.use:.0%} of the allowed strength'}"
+            buttons.append(("See Its Results", 'SPEED', 'VIEW', 'RESULT', True))
+    elif view == 'SETUP':
+        title, line, buttons = "Settings", "For the whole structure in this scene", []
+    else:
+        title = p.name if p else "Loads"
+        line = state['fault'] or ("A model to learn from and to try ideas with. Real buildings need an engineer" if b else "Beams, columns, slabs and walls, and what they can take")
+        buttons = [("Metric" if not metric else "US Units", 'TUNE', 'UNITS', "", False), ("Hide in 3D" if scene.flow_loads.show else "Show in 3D", 'TARGET', 'SHOW', "", False),
+                   ("Change It", 'TUNE', 'VIEW', 'EDIT', False)] if b else []
+        buttons.append(("Use Selected", 'CHECK', 'USE', "", True) if loose and b else ("Add a Piece", 'PLUS', 'VIEW', 'NEW', True))
+    if not rail:                                        # no list in a narrow editor, so its menu goes here
+        buttons = [(text, icon, 'VIEW', key, key == view) for key, text, icon in VIEWS]
     if loads.slow():
         line = f"Working out this large structure, {time.perf_counter() - state['start']:.0f} s so far. You can go on meanwhile"
     bar = _top(pen, room, ui, title, line, buttons)
     edge, gap = 24 * ui, 16 * ui
-    if b is None:
-        _empty(pen, (room[0], y0, x1, bar), ui)
+    page = room[0], y0, x1, bar
+    if view == 'NEW':
+        box = page
+        _shelf(body, front, page, ui)
+    elif view == 'SETUP':
+        s, box = scene.flow_loads, page
+        _forms(body, front, page, ui, region, 'ALL', [
+            ("In the 3D view", "表示", 'STATE', TONES[0], [('SET', 'show'), ('SET', 'metric'), ('SET', 'wires'), ('SET', 'auto_bend')] + ([] if s.auto_bend else [('SET', 'bend')])),
+            ("What counts", "荷重", 'UPDATE', TONES[2], [('SET', 'own_weight'), ('SET', 'fluids'), ('SET', 'side')] + ([('SET', 'side_angle')] if s.side else [])),
+            ("Ground", "地面", 'GROUND', TONES[1], [('SET', 'ground')] + ([('SET', 'level')] if s.ground else [])),
+            ("Building", "精度", 'BUILD', TONES[3], [('SET', 'place'), ('SET', 'detail')])])
+    elif view == 'EDIT' and obj:
+        box = page
+        _forms(body, front, page, ui, region, 'ONE', _edit_plans(obj, b, metric))
+    elif view == 'EDIT':
+        _hint(pen, page, ui, "Nothing is selected", "Click a piece in the 3D view or in the list, and change its material, size and loads here",
+              (("Add a Piece", "Columns, beams, slabs and loads", 'PLUS', 'VIEW', 'NEW', CYAN),))
+    elif b is None:
+        _empty(pen, page, ui)
     else:
         a, c, low, high = room[0] + edge, x1 - edge, y0 + 14 * ui, bar - 14 * ui
         if high - low > 260 * ui:
@@ -535,11 +751,27 @@ def draw():
             c -= side + gap
         (_beam if p.kind == 'BEAM' else _plate)(pen, p, b, a, low, c, high, ui, metric)
     back.draw(1.0)
+    if box:
+        front.cut(box)
+        body.draw(1.2, clip=box)
+        front.draw(1.4, clip=box)
     pen.draw(1.4)
+    pen.spots = front.spots + pen.spots
     _canvas[region.as_pointer()] = pen
 
 
 # ---- movement and the mouse
+
+def _switched(what):
+    own = _own(what[0])
+    return bool(own and getattr(own, what[1], False))
+
+
+def go(view):
+    form.leave()
+    now.update(view=view, cards=0.0, aim=0.0, opened=now['clock'], pick=None, note=("", False, -99.0))
+    redraw()
+
 
 def _still():
     return bpy.context.window_manager.flow_guide_still
@@ -552,24 +784,28 @@ def step(seconds):
     if now['pick']:
         _ease.setdefault(now['pick'], 0.0)
     for what, value in list(_ease.items()):
-        goal = 1.0 if what == now['pick'] else 0.0
+        stays = what[0] == 'AT'
+        goal = float(_switched(what[2])) if stays else 1.0 if what == now['pick'] else 0.0
         value += (goal - value) * near
         if abs(goal - value) < 0.004:
             value = goal
         else:
             busy = True
         _ease[what] = value
-        if not value and not goal:
+        if not value and not goal and not stays:
             del _ease[what]
     now['goal'] = min(max(now['goal'], 0.0), now['most'])
     move = now['goal'] - now['scroll']
     now['scroll'] = now['goal'] if abs(move) < 0.5 else now['scroll'] + move * (1 - math.exp(-seconds * 16))
-    if busy or abs(move) >= 0.5 or now['clock'] - now['opened'] < 1.2:
+    now['aim'] = min(max(now['aim'], 0.0), now['far'])
+    slide = now['aim'] - now['cards']
+    now['cards'] = now['aim'] if abs(slide) < 0.5 else now['cards'] + slide * (1 - math.exp(-seconds * 16))
+    if busy or abs(move) >= 0.5 or abs(slide) >= 0.5 or now['clock'] - now['opened'] < 1.2:
         return 30
     noted = now['clock'] - now['note'][2] < 8 and bool(now['note'][0])
     if loads.slow():
         return 4                # its strength goes into the result
-    return 12 if noted or not _still() and loads.now['building'] is not None else 0
+    return 12 if noted or now['view'] == 'RESULT' and not _still() and loads.now['building'] is not None else 0
 
 
 @timed("Structure timer")
@@ -587,21 +823,35 @@ def _animate():
 def click(context, action, what):
     s = context.scene.flow_loads
     try:
-        if action == 'PIECE':
-            now.update(piece=what, opened=now['clock'])
+        if form.click(action, what):
+            pass
+        elif action == 'VIEW':
+            go(what)
+        elif action == 'PIECE':
             obj = context.scene.objects.get(what)
             if obj and context.mode == 'OBJECT':
+                form.leave()
                 loads._select(context, [obj])
+            if now['view'] in {'NEW', 'SETUP'}:
+                go('RESULT')
+            now.update(piece=what, opened=now['clock'])
+        elif action == 'MAKE':
+            before = loads.anchor(context)
+            bpy.ops.flow_sim.load_add('INVOKE_DEFAULT', True, kind=what)
+            name = next(name for _t, _i, rows in loads.SHELF for key, name, _l in rows if key == what)
+            say(f"{name} added. {before.name} is still selected, so the next one goes to its other end" if before and loads.anchor(context) == before else f"{name} added and selected")
         elif action == 'EXAMPLE':
-            bpy.ops.flow_sim.load_example(kind=what)
-            loads.work(context.scene)
-            now.update(opened=now['clock'], piece=None)
+            bpy.ops.flow_sim.load_example('INVOKE_DEFAULT', True, kind=what)
+            now['piece'] = None
+            go('RESULT')
         elif action == 'USE':
-            bpy.ops.flow_sim.load_use(kind='AUTO')
-            loads.work(context.scene)
-            now['opened'] = now['clock']
-        elif action == 'ADD':
-            bpy.ops.wm.call_menu('INVOKE_DEFAULT', name="FLOW_MT_load_add")
+            bpy.ops.flow_sim.load_use('INVOKE_DEFAULT', True, kind='AUTO')
+            go('RESULT')
+        elif action == 'PLACE':
+            s.place = 'CURSOR' if s.place == 'FIT' else 'FIT'
+        elif action in {'COPY', 'OUT', 'DELETE'}:
+            form.leave()
+            bpy.ops.flow_sim.load_do('INVOKE_DEFAULT', True, what=action)
         elif action == 'UNITS':
             s.metric = not s.metric
         elif action == 'SHOW':
@@ -643,7 +893,7 @@ class FLOW_OT_structure_watch(bpy.types.Operator):
     bl_idname = "flow_sim.structure_watch"
     bl_label = "Structure"
     bl_options = {'INTERNAL'}
-    seen, adds = -1.0, False
+    seen = -1.0
 
     @classmethod
     def poll(cls, context):
@@ -694,29 +944,20 @@ class FLOW_OT_structure_watch(bpy.types.Operator):
         kind = event.type
         if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN'}:
             move = 90 * context.preferences.system.ui_scale * (1 if kind == 'WHEELDOWNMOUSE' else -1)
-            now['goal'] += event.mouse_y - event.mouse_prev_y if kind == 'TRACKPADPAN' else move
+            which = 'goal' if spot[0] < now['side'] else 'aim'
+            now[which] += event.mouse_y - event.mouse_prev_y if kind == 'TRACKPADPAN' else move
             return {'RUNNING_MODAL'}
         if kind == 'LEFTMOUSE':
             if event.value in {'PRESS', 'DOUBLE_CLICK'} and pick:
-                if pick[0] == 'ADD':                    # its menu opens on letting go, or that would already choose from it
-                    self.adds = True
-                    return {'RUNNING_MODAL'}
                 with context.temp_override(area=self.area, region=self.region):
                     click(bpy.context, *pick)
                 self.area.tag_redraw()
-            if event.value == 'RELEASE' and self.adds:
-                self.adds = False
-                if pick and pick[0] == 'ADD':
-                    self.cancel(context)
-                    click(context, *pick)
-                    return {'FINISHED'}
             return {'RUNNING_MODAL'}
         return {'PASS_THROUGH'}
 
 
 def draw_header(layout, context):
     window = context.window_manager
-    layout.popover("FLOW_PT_structure", text="Settings", icon='PREFERENCES')
     layout.prop(window, "flow_guide_still", text="", icon='PAUSE')
     full = layout.operator("screen.screen_full_area", text="Normal Size" if context.screen.show_fullscreen else "Fill Window",
                            icon='FULLSCREEN_EXIT' if context.screen.show_fullscreen else 'FULLSCREEN_ENTER')

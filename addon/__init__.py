@@ -2208,7 +2208,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
 
     def draw(self, _context):
         row = self.layout.row()
-        row.operator("flow_sim.extensions", icon='PLUGIN')
+        row.operator("flow_sim.extensions", icon='PREFERENCES')
         row.operator("flow_sim.extensions", text="Updates", icon='IMPORT').page = updater.KEY
         updater.draw_notice(self.layout)
         self.layout.prop(self, "add_tab")

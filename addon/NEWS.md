@@ -1,5 +1,12 @@
 # What is new
 
+## 0.28.0
+- The Structure tab has a menu of its own: Results, Add a Piece, Selected Piece and Settings. Everything can be done there, without the sidebar.
+- New pieces place themselves: beams lie on columns, columns go below beams and slabs with the length that fits, and loads stand on top. You can turn that off.
+- Change the size, material and loads of a piece with buttons, duplicate it, leave it out or delete it.
+- Breadboard, Oscilloscope and Parts Guide are now together in the tab Electric, which opens the one that you used last.
+- Extensions is now called Sim Config. All Extensions opens and folds, with each extension below it, and all entries have icons.
+
 ## 0.27.1
 - Large structures are worked out many times faster, above all on Windows, and Blender's window no longer waits for them.
 - Not held pieces are now all named, not only some of them.

@@ -92,7 +92,7 @@ def _explain(err):
     except (ValueError, KeyError, TypeError, OSError):
         kind, text = "", ""
     if err.code == 401 or kind == 'authentication_error':
-        return Trouble('KEY', "The API key was not accepted. Check it in the Extensions tab")
+        return Trouble('KEY', "The API key was not accepted. Check it in the Sim Config tab")
     if err.code == 402 or kind == 'billing_error' or "credit balance" in text:
         return Trouble('MONEY', "Your Anthropic account has no credit left. Add some at platform.claude.com")
     if err.code in {429, 529} or kind in {'rate_limit_error', 'overloaded_error'}:

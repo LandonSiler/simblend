@@ -31,7 +31,7 @@ apart, because parts that touch connect too, and lay them out so that they are e
 circuit has to be closed with wires, and everything that works together needs a common ground.
 - Boards follow a simple rule for each pin ("pins"), or run a real program: "program": {"language": "arduino" or "micropython", "code": "..."}. \
 The languages in describe("index") under "programs" are the ones that can be used now. If there are none, the user has to turn on SimBlend Controller \
-in the Extensions tab, and pin rules still work.
+in the Sim Config tab, and pin rules still work.
 - A program only runs once the user has allowed that exact code. After you put one on a board or change it, call request_run.
 - Don't guess names of settings, legs or limits: describe gives them for each kind of part.
 

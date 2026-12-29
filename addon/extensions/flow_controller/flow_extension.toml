@@ -1,6 +1,6 @@
 id = "flow_controller"
 name = "SimBlend Controller"
-version = "0.2.1"
+version = "0.2.2"
 api = 1
 start = true
 icon = "MCU"

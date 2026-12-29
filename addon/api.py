@@ -434,7 +434,7 @@ class _Plan:
             return self.say(where, "needs a language and the code")
         if row.get('language') not in languages:
             return self.say(f"{where}.language", (_unlike(row.get('language'), list(languages), "Choose one of") if languages
-                            else "nothing that runs programs is on, so use \"pins\" for simple rules, or turn on SimBlend Controller in the Extensions tab"))
+                            else "nothing that runs programs is on, so use \"pins\" for simple rules, or turn on SimBlend Controller in the Sim Config tab"))
         key, maker = languages[row['language']]
         for text in maker.problems(row, board):
             self.say(where, text)

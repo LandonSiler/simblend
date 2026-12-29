@@ -1,25 +1,25 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Extensions tab: what adds to SimBlend, with a switch, a page and the settings of each."""
+"""The Sim Config tab: what adds to SimBlend, with a switch, a page and the settings of each, and the updates."""
 import math
 import os
 import time
 
 import bpy
 
-from . import extend, field, guide, guide_text, holo, updater
+from . import extend, guide, guide_text, holo, updater
 from .canvas import ICONS, Canvas, margins, stencil
-from .canvas import step as step_of
-from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _smooth
+from .forms import GREEN, GREY, Form
+from .guide import CYAN, ICE, INK, SOFT, WARM, _mix, _smooth
 from .pace import timed, touch
 
 EDITOR = 'FlowExtensionTree'
-RED, GREEN, GREY = (0.88, 0.22, 0.24), (0.1, 0.68, 0.5), (0.6, 0.68, 0.76)
+RED = (0.88, 0.22, 0.24)
 STATES = {'ON': ("ON", GREEN), 'OFF': ("OFF", GREY), 'FAULT': ("STOPPED BY AN ERROR", RED), 'ASK': ("WAITS FOR YOUR YES", WARM), 'SEPARATE': ("SEPARATE ADD-ON", WARM),
           'READY': ("UPDATE READY", WARM), 'NEWEST': ("NO NEWER ONE FOUND", GREEN)}
 TONES = {'flow_controller': (0.5, 0.42, 0.95), 'flow_ai': (0.95, 0.5, 0.2), 'flow_aquaponics': (0.1, 0.65, 0.55)}
-RAIL = 196
+RAIL = 246
 
-now = {'page': None, 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'sure': False, 'note': ("", False, 0.0), 'mark': None}
+now = {'page': None, 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'sure': False, 'note': ("", False, 0.0), 'mark': None, 'open': True}
 _ease, _canvas = {}, {}
 
 
@@ -60,7 +60,16 @@ def color_of(row):
     return TONES.get(row['id'], CYAN)
 
 
+form = Form('EXTENSION', _ease, _own, lambda: (extend.save(), redraw()), say)
+put = form.put
+
+
 # ---- drawing
+
+def _inset(x0, x1, ui):
+    """The margin at both sides of a page: wider in a wide editor, so that the lines don't run from edge to edge."""
+    return min(max((x1 - x0) * 0.055, 28 * ui), 110 * ui)
+
 
 def _button(pen, x, y, text, icon, action, what, ui, color=CYAN, strong=False):
     return guide._button(pen, x, y, text, icon, action, what, ui, color, strong, _lit((action, what)))
@@ -68,18 +77,6 @@ def _button(pen, x, y, text, icon, action, what, ui, color=CYAN, strong=False):
 
 def _across(pen, texts, ui):
     return sum(pen.wide(t[0], 11.5 * ui, 0, True) + 50 * ui for t in texts) - 10 * ui
-
-
-def _toggle(pen, x, y, on, action, what, ui, color=GREEN):
-    """A switch, 40 wide and 20 high."""
-    lit, k = _lit((action, what)), _ease.setdefault(('AT', action, what), 1.0 if on else 0.0)
-    if lit > 0.02:
-        pen.box(x - 3 * ui, y - 3 * ui, x + 43 * ui, y + 23 * ui, (*color, 0.16 * lit), 13 * ui)
-    pen.box(x, y, x + 40 * ui, y + 20 * ui, (*_mix((0.9, 0.94, 0.97), color, k), 1), 10 * ui, (*_mix(GREY, color, k), 1))
-    at = x + (10 + 20 * k) * ui
-    pen.circle(at, y + 10 * ui, 7.5 * ui, (*WHITE, 1), 20)
-    pen.line([(at + 7.5 * ui * math.cos(j * math.pi / 10), y + 10 * ui + 7.5 * ui * math.sin(j * math.pi / 10)) for j in range(20)], (*_mix(GREY, color, k), 1), True)
-    pen.spot(x - 4 * ui, y - 4 * ui, x + 44 * ui, y + 24 * ui, action, what)
 
 
 def _sign(pen, row, x, y, size, color):
@@ -92,27 +89,56 @@ def _sign(pen, row, x, y, size, color):
 
 
 def _rail(pen, x0, y0, x1, y1, ui):
+    """The categories. All Extensions opens and folds, with each extension indented below it."""
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.75), low=(1, 1, 1, 0.35))
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
-    top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "EXTENSIONS", "拡張機能", ui)
-    rows = [(None, "All Extensions", CYAN, None)] + [(r['id'], r['name'], color_of(r), extend.state(r)) for r in extend.rows()]
-    rows.append((updater.KEY, "Updates", CYAN, _state(updater.row())))
-    tall = min(max((top - y0 - 14 * ui) / len(rows), 20 * ui), 40 * ui)
-    a, c = x0 + 14 * ui, x1 - 14 * ui
-    for n, (key, title, color, state) in enumerate(rows):
-        high = top - n * tall
-        low, chosen, lit = high - tall + 5 * ui, now['page'] == key, _lit(('PAGE', key))
+    top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "SIM CONFIG", "\u74b0\u5883\u8a2d\u5b9a", ui)
+    unfold, all_ = _ease.setdefault(('AT', 'FOLD', ""), 1.0), extend.rows()
+    rows = [(None, "All Extensions", CYAN, None, 'PUZZLE', 1.0)]
+    if unfold > 0.01:
+        rows += [(r['id'], r['name'], color_of(r), extend.state(r), r, unfold) for r in all_]
+    rows.append((updater.KEY, "Updates", CYAN, _state(updater.row()), 'UPDATE', 1.0))
+    tall = min(max((top - y0 - 14 * ui) / (len(all_) * unfold + 2), 20 * ui), 38 * ui)
+    a, c, high = x0 + 14 * ui, x1 - 14 * ui, top
+    stem = high - tall + 3 * ui
+    for key, title, color, state, sign, much in rows:
+        child = isinstance(sign, dict)
+        left = a + (20 * ui if child else 0)
+        low, lit = high - tall * much + 5 * ui * much, _lit(('PAGE', key))
+        chosen = now['page'] == key or key is None and not now['open'] and now['page'] not in {None, updater.KEY}
         if low < y0:
             break
+        pen.fade = much ** 2
         k = max(lit * 0.6, 1.0 if chosen else 0.0)
         if k > 0.01:
-            pen.fan([(a, low), (c - 8 * ui, low), (c, (low + high) / 2), (c - 8 * ui, high), (a, high)], (*color, 0.26 * k), low=(*color, 0.1 * k))
-        pen.box(a, low, a + (3 + 2 * k) * ui, high, (*color, 0.55 + 0.45 * k))
+            pen.fan([(left, low), (c - 8 * ui, low), (c, (low + high) / 2), (c - 8 * ui, high), (left, high)], (*color, 0.26 * k), low=(*color, 0.1 * k))
         middle = (low + high) / 2 - 4 * ui
-        pen.text(a + (14 + 4 * lit) * ui, middle, pen.fit(title, 11.5 * ui, c - a - 44 * ui, 0, chosen), 11.5 * ui, (*_mix(SOFT, INK, 0.45 + 0.55 * k), 1), chosen)
+        if child:
+            pen.line([(a + 9 * ui, stem), (a + 9 * ui, middle + 4 * ui), (left - 2 * ui, middle + 4 * ui)], (*CYAN, 0.45))
+            stem = middle + 4 * ui
+        pen.box(left, low, left + (3 + 2 * k) * ui, high, (*color, 0.55 + 0.45 * k))
+        size, ink = (13 if child else 14) * ui, (*_mix(INK, color, 0.45), 0.7 + 0.3 * k)
+        if child:
+            _sign(pen, sign, left + 12 * ui, middle - 2.5 * ui, size, ink)
+        else:
+            pen.icon(sign, left + 12 * ui, middle - 3 * ui, size, ink)
+        end = c - (32 if state or key is None else 14) * ui
+        pen.text(left + (33 + 3 * lit) * ui, middle, pen.fit(title, (11 if child else 11.5) * ui, end - left - 36 * ui, 0, chosen or not child),
+                 (11 if child else 11.5) * ui, (*_mix(SOFT, INK, 0.45 + 0.55 * k), 1), chosen or not child)
         if state:
             pen.circle(c - 18 * ui, middle + 4 * ui, 4 * ui, (*STATES[state][1], 1), 16)
-        pen.spot(a, low, c, high, 'PAGE', key)
+        pen.fade = 1.0
+        if much > 0.5:
+            pen.spot(left, low, c, high, 'PAGE', key)
+        if key is None:                             # the arrow turns as the list folds
+            glow, turn, r = _lit(('FOLD', "")), math.radians(-90 * unfold), 4.5 * ui
+            x, y = c - 18 * ui, middle + 4 * ui
+            if glow > 0.02:
+                pen.circle(x, y, 10 * ui, (*CYAN, 0.22 * glow), 20)
+            pen.line([(x + r * (px * math.cos(turn) - py * math.sin(turn)), y + r * (px * math.sin(turn) + py * math.cos(turn))) for px, py in ((-0.5, 1), (0.6, 0), (-0.5, -1))],
+                     (*_mix(CYAN, INK, 0.3 + 0.4 * glow), 1))
+            pen.spot(c - 32 * ui, low, c, high, 'FOLD', "")
+        high -= tall * much
 
 
 def _note(pen, x, y, room, ui):
@@ -156,7 +182,7 @@ def _extension(under, over, row, x0, y0, wide, tall, ui, lit, turn):
     over.circle(x0 + 24 * ui, y0 + 21 * ui, 4 * ui, (*tone, 1), 16)
     over.text(x0 + 36 * ui, y0 + 17 * ui, text, 9.5 * ui, (*_mix(tone, INK, 0.35), 1), True, apart=0.6 * ui)
     if state in {'ON', 'OFF', 'FAULT'}:
-        _toggle(over, x1 - 60 * ui, y0 + 11 * ui, state == 'ON', 'SWITCH', key, ui)
+        form.toggle(over, x1 - 60 * ui, y0 + 11 * ui, state == 'ON', 'SWITCH', key, ui)
     else:
         text = "Move Over" if state == 'SEPARATE' else "Look at It"
         size = over.wide(text, 11.5 * ui, 0, True) + 40 * ui
@@ -165,36 +191,42 @@ def _extension(under, over, row, x0, y0, wide, tall, ui, lit, turn):
 
 def _home(under, over, items, room, ui):
     x0, y0, x1, y1 = room
-    edge, gap, bar = 28 * ui, 20 * ui, y1 - 54 * ui
+    edge, gap, bar = _inset(x0, x1, ui), 20 * ui, y1 - 62 * ui
+    pad = min(edge, 40 * ui)
+    rows = extend.rows()
     items.fan([(x0, bar), (x1, bar), (x1, y1), (x0, y1)], (1, 1, 1, 0.9), low=(1, 1, 1, 0.82))
     items.line([(x0 + edge, bar), (x1 - edge, bar)], (*CYAN, 0.4))
-    texts = [("Install from a File", 'PLUS', 'INSTALL', "", WARM)]
-    small = min((x1 - x0 - 2 * edge) / max(_across(items, texts, ui), 1), 1.0) * ui
-    x = x0 + edge
-    for text, icon, action, what, color in texts:
-        x = _button(items, x, y1 - 27 * ui - 12 * small, text, icon, action, what, small, color, True) + 10 * small
-    wide = x1 - edge - x - 10 * ui
-    if wide > 120 * ui and not _note(items, x + 10 * ui, y1 - 31 * ui, wide, ui):
-        items.text(x + 10 * ui, y1 - 31 * ui, items.fit("Click an extension for its settings", 10.5 * ui, wide), 10.5 * ui, (*SOFT, 1))
-    rows = extend.rows()
+    text = "Install from a File"
+    size = _across(items, [(text,)], ui)
+    small = min((x1 - x0 - 2 * edge) * 0.6 / max(size, 1), 1.0) * ui
+    size *= small / ui
+    _button(items, x1 - edge - size, y1 - 31 * ui - 12 * small, text, 'PLUS', 'INSTALL', "", small, WARM, True)
+    wide = x1 - x0 - 2 * edge - size - 56 * ui
+    if wide > 60 * ui:
+        left = x0 + edge + 34 * ui
+        items.icon('PUZZLE', x0 + edge, y1 - 41 * ui, 22 * ui, (*_mix(CYAN, INK, 0.35), 1))
+        items.text(left, y1 - 28 * ui, items.fit("All Extensions", 16 * ui, wide, 0, True), 16 * ui, (*INK, 1), True)
+        if not _note(items, left, y1 - 46 * ui, wide, ui):
+            on = sum(extend.state(r) in {'ON', 'SEPARATE'} for r in rows)
+            items.text(left, y1 - 46 * ui, items.fit(f"{on} of {len(rows)} are on. Click one for its settings", 10.5 * ui, wide), 10.5 * ui, (*SOFT, 1))
     s = ui
     for more in (1.4, 1.25, 1.1, 1.0):
-        s = min(ui * more, max((bar - y0 - 1.7 * edge) / 150, 0.45 * ui))        # a card with its switch always fits into a low editor
+        s = min(ui * more, max((bar - y0 - 1.7 * pad) / 150, 0.45 * ui))        # a card with its switch always fits into a low editor
         count = min(max(int((x1 - x0 - 2 * edge + gap) / (350 * s)), 1), 4)
         tall = 150 * s
-        high = math.ceil(len(rows) / count) * (tall + gap) - gap + 2 * edge
+        high = math.ceil(len(rows) / count) * (tall + gap) - gap + 2 * pad
         if high <= bar - y0:
             break
     each = min((x1 - x0 - 2 * edge - gap * (count - 1)) / count, 520 * s)
     now['most'] = max(high - (bar - y0), 0.0)
     for k, row in enumerate(rows):
-        x, y = x0 + edge + (k % count) * (each + gap), bar - edge + 6 * ui - tall - (k // count) * (tall + gap) + now['scroll']
+        x, y = x0 + edge + (k % count) * (each + gap), bar - pad + 6 * ui - tall - (k // count) * (tall + gap) + now['scroll']
         if y > bar or y + tall < y0:
             continue
         come = _smooth((now['clock'] - now['opened'] - 0.05 * k) / 0.35)
         _card(under, over, row, x, y - (1 - come) * 18 * ui, each, tall, s, come)
     if now['most'] == 0:
-        _hub(under, over, rows, x0 + edge, y0 + 20 * ui, x1 - edge, bar - high + edge - 14 * ui, ui)
+        _hub(under, over, rows, x0 + edge, y0 + 20 * ui, x1 - edge, bar - high + pad - 14 * ui, ui)
     _scroll(items, x1, y0, bar, ui)
     return x0, y0, x1, bar
 
@@ -255,9 +287,9 @@ def _buttons(row, state):
 def _detail(under, over, body, front, row, room, region, ui):
     x0, y0, x1, y1 = room
     ui *= min(max(min((y1 - y0) / (460 * ui), (x1 - x0) / (1100 * ui)), 1.0), 1.4)
-    age, edge, color, state = now['clock'] - now['opened'], 28 * ui, color_of(row), _state(row)
+    age, edge, color, state = now['clock'] - now['opened'], _inset(x0, x1, ui), color_of(row), _state(row)
     left, right, texts = x0 + edge, x1 - edge, _buttons(row, state)
-    top, slide, total = y1 - edge - 18 * ui, (1 - _smooth(age / 0.3)) * 30 * ui, _across(over, texts, ui)
+    top, slide, total = y1 - 48 * ui, (1 - _smooth(age / 0.3)) * 30 * ui, _across(over, texts, ui)
     words = left + 62 * ui
     name = over.fit(row['name'], 22 * ui, right - words, 0, True)
     x, y, title, s = right - total, top - 2 * ui, top, ui
@@ -286,7 +318,7 @@ def _detail(under, over, body, front, row, room, region, ui):
     count = min(count, len(blocks := _blocks(front, row, state, color, lambda n: (right - left - gap * (n - 1)) / n, count, ui, region, (y0, high))))
     each = (right - left - gap * (count - 1)) / count
     tall = guide.columns(body, front, blocks, left, each, gap, count, y0, high, age, now['scroll'], ui)
-    now['most'] = max(tall + edge - (high - y0), 0.0)
+    now['most'] = max(tall + 30 * ui - (high - y0), 0.0)
     box = left - 10 * ui, y0, x1, high + 6 * ui
     front.cut(box)
     _scroll(over, x1, y0, high, ui)
@@ -295,8 +327,7 @@ def _detail(under, over, body, front, row, room, region, ui):
 
 def _blocks(front, row, state, color, width, count, ui, region, view):
     """The panels of a page. Their number decides how wide each is, so they are listed first."""
-    size, step = 11 * ui, 16 * ui
-    ink, plans, own = (*_mix(INK, SOFT, 0.35), 1), [], _own(row['id'])
+    plans, own = [], _own(row['id'])
     fault = extend.fault(row['id'])
     if state == 'SEPARATE':
         plans.append(("Runs as a separate add-on", "移行", 'NEXT', WARM, [
@@ -328,115 +359,7 @@ def _blocks(front, row, state, color, width, count, ui, region, view):
         facts = [("Version", row['version'] or "Unknown"), ("Made by", row['author'] or "Unknown"), ("Where from", "Installed by you" if row['own'] else "Comes with SimBlend")]
     if facts:
         plans.append(("At a glance", "仕様", 'BOOK', color, [('FACT', *f) for f in facts] + ([('TEXT', "Turn it on to see its settings.")] if state == 'OFF' else [])))
-    wide = width(min(count, len(plans))) - 32 * ui
-    out = []
-    for title, jp, icon, tone, rows in plans:
-        made = [_line(front, one, row, own, wide, tone, ui, size, step, ink, region, view) for one in rows]
-
-        def fill(x, y, right, made=made):
-            for tall, paint in made:
-                paint(x, y, right)
-                y -= tall
-        out.append((title, jp, icon, tone, 35 * ui + sum(m[0] for m in made) + 12 * ui, fill))
-    return out
-
-
-def _line(front, one, row, own, wide, tone, ui, size, step, ink, region, view):
-    """(height, what draws it from its upper left corner) of one line of a panel."""
-    kind = one[0]
-    if kind in {'TEXT', 'WARN', 'GOOD', 'MONO'}:
-        indent = 0 if kind in {'TEXT', 'MONO'} else 20 * ui
-        text = one[1]
-        if kind == 'MONO':
-            lines = [part for line in [t for t in text.rstrip().split("\n") if t.strip(" ~^")][-7:] for part in (front.wrap(line.strip(), size * 0.9, wide) or [""])]
-        else:
-            lines = front.wrap(text, size, wide - indent)
-
-        def paint(x, y, _right):
-            if indent:
-                front.icon('WARNING' if kind == 'WARN' else 'CHECK', x, y - 12.5 * ui, 11 * ui, (*(WARM if kind == 'WARN' else GREEN), 1))
-            for k, line in enumerate(lines):
-                front.text(x + indent, y - (k + 1) * step + 4 * ui, line, size * (0.9 if kind == 'MONO' else 1), (*_mix(WARM, INK, 0.55), 1) if kind == 'WARN' else ink)
-        return len(lines) * step + 9 * ui, paint
-    if kind == 'FACT':
-        values = front.wrap(one[2], size, wide * 0.6)
-
-        def paint(x, y, _right):
-            front.text(x, y - step + 4 * ui, one[1], size, (*SOFT, 1))
-            for k, line in enumerate(values):
-                front.text(x + wide * 0.38, y - (k + 1) * step + 4 * ui, line, size, (*INK, 1))
-        return len(values) * step + 6 * ui, paint
-    if kind == 'BUTTON':
-        what = row['id'], one[1], one[2], tuple(sorted(one[3].items())), one[4] if len(one) > 4 else ""
-        s = min(wide / max(front.wide(one[1], 11.5 * ui, 0, True) + 40 * ui, 1), 1.0) * ui
-
-        def paint(x, y, _right):
-            _button(front, x, y - 28 * ui, one[1], 'NEXT', 'DO', what, s, tone)
-        return 38 * ui, paint
-    return _setting(front, one[1], row, own, wide, tone, ui, size, step, region, view)
-
-
-def _setting(front, name, row, own, wide, tone, ui, size, step, region, view):
-    prop, what = own.bl_rna.properties[name], (row['id'], name)
-    hint = front.wrap(prop.description, 9.5 * ui, wide) if prop.description else []
-    small, deep = 13 * ui, 13 * ui * len(hint)
-
-    def describe(x, y):
-        for k, line in enumerate(hint):
-            front.text(x, y - (k + 1) * small + 3 * ui, line, 9.5 * ui, (*SOFT, 1))
-    if prop.type == 'BOOLEAN':
-        title = front.wrap(prop.name, size, wide - 60 * ui) or [name]
-
-        def paint(x, y, _right):
-            for k, line in enumerate(title):
-                front.text(x, y - (k + 1) * step + 2 * ui, line, size, (*INK, 1), True)
-            _toggle(front, x + wide - 42 * ui, y - 19 * ui, getattr(own, name), 'FLIP', what, ui, tone)
-            describe(x, y - max(len(title) * step, 20 * ui) - 2 * ui)
-        return max(len(title) * step, 20 * ui) + deep + 14 * ui, paint
-    if prop.type == 'ENUM':
-        chips, x, y = [], 0.0, 0
-        for item in prop.enum_items:
-            long = min(front.wide(item.name, size) + 24 * ui, wide)
-            if x and x + long > wide:
-                x, y = 0.0, y + 1
-            chips.append((item, x, y, long))
-            x += long + 7 * ui
-        chosen = next((i for i in prop.enum_items if i.identifier == getattr(own, name)), None)
-        hint = front.wrap(chosen.description or prop.description, 9.5 * ui, wide) if chosen and (chosen.description or prop.description) else []
-        deep = small * len(hint)
-
-        def paint(x, top, _right):
-            front.text(x, top - step + 2 * ui, prop.name, size, (*INK, 1), True)
-            for item, dx, k, long in chips:
-                low, on, lit = top - step - 8 * ui - 24 * ui - k * 30 * ui, item == chosen, _lit(('PICK', (*what, item.identifier)))
-                front.box(x + dx, low, x + dx + long, low + 24 * ui, (*_mix(WHITE, tone, 0.9 if on else 0.3 * lit), 1), 12 * ui, (*tone, 0.9))
-                front.text(x + dx + 12 * ui, low + 8 * ui, front.fit(item.name, size, long - 20 * ui), size, (*(WHITE if on else INK), 1), on)
-                front.spot(x + dx, low, x + dx + long, low + 24 * ui, 'PICK', (*what, item.identifier))
-            describe(x, top - step - 10 * ui - (y + 1) * 30 * ui)
-        return step + 12 * ui + (y + 1) * 30 * ui + deep + 10 * ui, paint
-    path, key = prop.subtype in {'FILE_PATH', 'DIR_PATH'}, ('EXTENSION', *what)
-    room = wide - (104 * ui if path else 0)
-
-    def paint(x, y, _right):
-        front.text(x, y - step + 2 * ui, prop.name, size, (*INK, 1), True)
-        spot = x, y - step - 34 * ui, x + room, y - step - 6 * ui
-        if field.now['key'] == key:
-            field.now['box'] = region.x + spot[0], region.y + max(spot[1], view[0]), region.x + spot[2], region.y + min(spot[3], view[1])
-        else:
-            field.kept[key] = _shown(own, prop)
-        field.draw(front, spot, ui, key, "Empty" if prop.type == 'STRING' else "", 11, prop.subtype == 'PASSWORD')
-        front.spot(*spot, 'WRITE', what)
-        if path:
-            _button(front, x + room + 10 * ui, y - step - 32 * ui, "Choose", 'BOOK', 'CHOOSE', what, ui, tone)
-        describe(x, y - step - 37 * ui)
-    return step + 40 * ui + deep + 10 * ui, paint
-
-
-def _shown(own, prop):
-    value = getattr(own, prop.identifier)
-    if prop.type == 'FLOAT':
-        return f"{value:.6g}"
-    return str(value) if prop.type in {'STRING', 'INT'} else ", ".join(f"{v:g}" for v in value) if getattr(prop, 'is_array', False) else str(value)
+    return form.panels(front, plans, row['id'], width(min(count, len(plans))), ui, region, view)
 
 
 @timed("Extensions")
@@ -476,6 +399,8 @@ def draw():
 
 def _switched(action, what):
     """Where a switch belongs."""
+    if action == 'FOLD':
+        return now['open']
     if action == 'SWITCH':
         return extend.is_on(what)
     own = _own(what[0])
@@ -526,67 +451,24 @@ def _animate():
 # ---- what the buttons do
 
 def go(page=None):
-    if field.now['key'] and field.now['key'][0] == 'EXTENSION':
-        _finish()
+    form.leave()
     now.update(page=page, scroll=0.0, goal=0.0, pick=None, sure=False, note=("", False, 0.0), opened=now['clock'])
     redraw()
-
-
-def put(key, name, value):
-    """Change a setting. Returns whether that was possible."""
-    own = _own(key)
-    if own is None:
-        return False
-    prop = own.bl_rna.properties[name]
-    try:
-        if prop.type in {'INT', 'FLOAT'}:
-            many = getattr(prop, 'is_array', False)
-            found = [float(t) for t in str(value).replace(",", " ").split()] if many else float(str(value).strip().replace(",", "."))
-            if not all(map(math.isfinite, found if many else [found])):
-                raise ValueError
-            value = ([round(v) for v in found] if many else round(found)) if prop.type == 'INT' else found
-        if prop.subtype == 'PASSWORD':
-            value = value.strip()
-        setattr(own, name, value)
-    except (TypeError, ValueError, OverflowError):
-        say(f"{prop.name} can't be that", True)
-        return False
-    extend.save()
-    redraw()
-    return True
-
-
-def write(what):
-    own = _own(what[0])
-    if own is None:
-        return
-    key = ('EXTENSION', *what)
-    field.kept[key] = _shown(own, own.bl_rna.properties[what[1]])
-
-    def done(text):
-        field.now['text'] = text
-        _finish()
-    field.begin(key, done, closed=lambda: _store(what), blank=True, secret=own.bl_rna.properties[what[1]].subtype == 'PASSWORD')
-
-
-def _store(what):
-    text = field.kept.pop(('EXTENSION', *what), None)
-    own = _own(what[0])
-    if text is not None and own is not None and text != _shown(own, own.bl_rna.properties[what[1]]):
-        put(*what, text)
-
-
-def _finish():
-    what = field.now['key'][1:]
-    field.stop()
-    _store(what)
 
 
 def click(context, action, what):
     sure, now['sure'] = now['sure'], False
     try:
-        if action == 'PAGE':
-            go(what)
+        if form.click(action, what):
+            pass
+        elif action == 'PAGE':
+            if what is None and now['page'] is None and now['clock'] - now['opened'] > 0.3:         # a click on the open one folds it too
+                now['open'] = not now['open']
+            else:
+                now['open'] |= what is None
+                go(what)
+        elif action == 'FOLD':
+            now['open'] = not now['open']
         elif action == 'SWITCH':
             on = not extend.is_on(what)
             extend.switch(what, on)
@@ -611,13 +493,6 @@ def click(context, action, what):
                 say(f"{name} is removed")
         elif action == 'INSTALL':
             bpy.ops.flow_sim.extension_install('INVOKE_DEFAULT')
-        elif action == 'FLIP':
-            put(*what, not getattr(_own(what[0]), what[1]))
-        elif action == 'PICK':
-            put(*what)
-        elif action == 'WRITE':
-            if field.now['key'] != ('EXTENSION', *what):
-                write(what)
         elif action == 'CHOOSE':
             own = _own(what[0])
             bpy.ops.flow_sim.extension_choose('INVOKE_DEFAULT', key=what[0], name=what[1], filepath=getattr(own, what[1]))
@@ -648,14 +523,14 @@ def show(context, page=None, area=None):
 class FlowExtensionTree(bpy.types.NodeTree):
     """What adds to SimBlend, with a switch and settings for each"""
     bl_idname = EDITOR
-    bl_label = "Extensions"
-    bl_icon = 'PLUGIN'
+    bl_label = "Sim Config"
+    bl_icon = 'PREFERENCES'
 
 
 class FLOW_OT_extensions(bpy.types.Operator):
     bl_idname = "flow_sim.extensions"
-    bl_label = "Extensions"
-    bl_description = "Turn extensions of SimBlend on or off, change their settings, and install more"
+    bl_label = "Sim Config"
+    bl_description = "Extensions of SimBlend with their settings, and updates"
     page: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
 
     def execute(self, context):
@@ -737,7 +612,7 @@ class FLOW_OT_extension_copy(bpy.types.Operator):
 class FLOW_OT_extensions_watch(bpy.types.Operator):
     """Follows the mouse over the extensions, and ends when it leaves"""
     bl_idname = "flow_sim.extensions_watch"
-    bl_label = "Extensions"
+    bl_label = "Sim Config"
     bl_options = {'INTERNAL'}
     seen = -1.0
 

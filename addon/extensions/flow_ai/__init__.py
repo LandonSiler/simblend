@@ -59,7 +59,7 @@ def extension(path):
         'manifest_version': "0.3", 'name': "simblend", 'display_name': "SimBlend in Blender", 'version': row['version'],
         'description': "Build, simulate and check circuits, breadboards and fluid networks in the Blender that is open.",
         'long_description': "Works with the SimBlend add-on for Blender and its SimBlend Assistant extension. Blender has to be open, with Allow AI Apps on This Computer "
-                            "turned on in the Extensions tab, under SimBlend Assistant. Board programs run only after you allow them in Blender.",
+                            "turned on in the Sim Config tab, under SimBlend Assistant. Board programs run only after you allow them in Blender.",
         'author': {'name': "SimBlend"}, 'icon': "icon.png",
         'server': {'type': "node", 'entry_point': "server/index.js",
                    'mcp_config': {'command': "node", 'args': ["${__dirname}/server/index.js"], 'env': {}}},
@@ -141,7 +141,7 @@ class Settings(bpy.types.PropertyGroup):
         return bool(self.secret()) and bpy.app.online_access
 
     def page(self):
-        """What the Extensions tab shows."""
+        """What the Sim Config tab shows."""
         out = [('TITLE', "Chat in Blender")]
         if not bpy.app.online_access:
             out.append(('WARN', "Allow Online Access is off in the System tab of Blender's preferences, so the chat can't work."))

@@ -22,6 +22,7 @@ use=b.use; tank.flow_part.fill=20; b=L.work(S); ok('emptier is lighter',b.use<us
 f=S.objects['Stand Beam'].flow_load; f.area_psf=40; ok('units',abs(f.area_kpa-1.915)<.01,f.area_kpa); f.area=0
 f.floor='HOME'; ok('floor preset',abs(f.area_psf-40)<1e-3); f.floor='NONE'
 S.objects['Stand Post'].location.x+=3; b=L.work(S); ok('moved post stands alone',b.ok); report(b)
+S.flow_loads.place="CURSOR"
 for k in (*L.PROFILES,*L.FLATS,'WEIGHT','PUSH'): bpy.ops.flow_sim.load_add(kind=k)
 b=L.work(S); ok('all kinds',b.ok,L.now['fault']); report(b)
 u,s=b.use,b.frame.u.copy(); L.now['key']=None; L.now['touched']=True; n=0; most=0; t0=time.time()

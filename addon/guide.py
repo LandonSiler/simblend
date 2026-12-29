@@ -22,7 +22,7 @@ PICTURE = 384       # pixels of a model's picture
 # What is on the screen. hover and the like go from 0 to 1 and follow their goals over a few frames.
 SCOPE = 'FlowScopeTree'
 now = {'back': False, 'page': None, 'chapter': 'ALL', 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0,
-       'clock': 0.0, 'tick': 0.0, 'added': None, 'home': 0.0, 'from': None, 'rail': 0.0, 'rail_most': 0.0, 'side': 0.0}
+       'clock': 0.0, 'tick': 0.0, 'added': None, 'home': 0.0, 'from': None, 'rail': 0.0, 'rail_most': 0.0, 'side': 0.0, 'electric': None}
 _ease = {}          # {what: how far it is lit up}
 _turn = {}          # {role: how far its model is turned}
 _canvas = {}        # {region pointer: Canvas with the places to click}
@@ -1027,23 +1027,32 @@ def add(context, role):
     now['added'] = role
 
 
+def electric():
+    """(operator, icon, editor) of the views inside of the Electric tab."""
+    from . import bench_view
+    return (("flow_sim.bench", 'MESH_GRID', bench_view.EDITOR), ("flow_sim.scope_tab", 'FORCE_HARMONIC', SCOPE), ("flow_sim.guide", 'HELP', EDITOR))
+
+
 def tabs():
-    """(operator, icon, editor) of every sub tab, the most important ones first."""
-    from . import bench_view, chem_view, extend_view, loads_view, modules_view
-    return (("flow_sim.network", 'NODETREE', nodes.TREE), ("flow_sim.bench", 'MESH_GRID', bench_view.EDITOR), ("flow_sim.guide", 'HELP', EDITOR),
-            ("flow_sim.chemistry", 'MOD_FLUIDSIM', chem_view.EDITOR),
-            ("flow_sim.structure", 'MOD_BUILD', loads_view.EDITOR),
-            ("flow_sim.scope_tab", 'FORCE_HARMONIC', SCOPE), ("flow_sim.modules", 'ASSET_MANAGER', modules_view.EDITOR),
-            ("flow_sim.extensions", 'PLUGIN', extend_view.EDITOR))
+    """(operator, icon, editors) of every sub tab, the most important ones first."""
+    from . import chem_view, extend_view, loads_view, modules_view
+    return (("flow_sim.network", 'NODETREE', {nodes.TREE}), ("flow_sim.electric", 'FORCE_CHARGE', {row[2] for row in electric()}),
+            ("flow_sim.chemistry", 'MOD_FLUIDSIM', {chem_view.EDITOR}), ("flow_sim.structure", 'MOD_BUILD', {loads_view.EDITOR}),
+            ("flow_sim.modules", 'ASSET_MANAGER', {modules_view.EDITOR}), ("flow_sim.extensions", 'PREFERENCES', {extend_view.EDITOR}))
+
+
+def roomy(width, kind):
+    """Whether the views of the Electric tab stand beside the tabs in a header of that many units. Otherwise they are in its menu."""
+    return width > 1240 and any(kind == row[2] for row in electric())
 
 
 def split(width, kind):
     """(the sub tabs that are buttons, those in the menu) for a header of that many units. The open one is always a button."""
     rows = tabs()
-    fits = min(max(int((width - 430) / 118), 2), len(rows))
+    fits = min(max(int((width - (790 if roomy(width, kind) else 430)) / 118), 2), len(rows))
     first = list(rows[:fits])
-    if not any(row[2] == kind for row in first):
-        first[-1] = next(row for row in rows if row[2] == kind)
+    if not any(kind in row[2] for row in first):
+        first[-1] = next(row for row in rows if kind in row[2])
     return first, [row for row in rows if row not in first]
 
 
@@ -1053,8 +1062,31 @@ class FLOW_MT_tabs(bpy.types.Menu):
     bl_description = "The other views of the Sim tab"
 
     def draw(self, context):
-        for name, icon, _editor in split(context.area.width / context.preferences.system.ui_scale, context.space_data.tree_type)[1]:
+        for name, icon, _editors in split(context.area.width / context.preferences.system.ui_scale, context.space_data.tree_type)[1]:
             self.layout.operator(name, icon=icon)
+
+
+class FLOW_MT_electric(bpy.types.Menu):
+    bl_idname = "FLOW_MT_electric"
+    bl_label = "Electric"
+    bl_description = "Breadboard, Oscilloscope and Parts Guide"
+
+    def draw(self, _context):
+        for name, icon, _editor in electric():
+            self.layout.operator(name, icon=icon)
+
+
+class FLOW_OT_electric(bpy.types.Operator):
+    bl_idname = "flow_sim.electric"
+    bl_label = "Electric"
+    bl_description = "Everything for circuits: Breadboard, Oscilloscope and Parts Guide. Opens the one that you used last"
+
+    def execute(self, context):
+        kind = context.space_data.tree_type if context.space_data and context.space_data.type == 'NODE_EDITOR' else None
+        if any(kind == row[2] for row in electric()):
+            return {'FINISHED'}
+        name = next((row[0] for row in electric() if row[2] == now['electric']), "flow_sim.bench")
+        return getattr(bpy.ops.flow_sim, name.partition(".")[2])()
 
 
 def draw_tabs(self, context):
@@ -1066,9 +1098,23 @@ def draw_tabs(self, context):
     self.layout.separator(factor=0.6)
     row = self.layout.row(align=False)
     row.scale_x = 1.12
-    first, more = split(context.area.width / context.preferences.system.ui_scale, kind)
-    for name, icon, editor in first:
-        row.operator(name, icon=icon, depress=kind == editor)
+    width = context.area.width / context.preferences.system.ui_scale
+    (first, more), wide, inside = split(width, kind), roomy(width, kind), [r for r in electric() if r[2] == kind]
+    if inside:
+        now['electric'] = kind
+    for name, icon, editors in first:
+        if name != "flow_sim.electric":
+            row.operator(name, icon=icon, depress=kind in editors)
+            continue
+        part = row.row(align=True)
+        part.operator(name, icon=icon, depress=kind in editors)
+        if wide:
+            for view, sign, editor in electric():
+                part.operator(view, icon=sign, depress=kind == editor)
+        elif inside:
+            part.menu("FLOW_MT_electric", text={'flow_sim.bench': "Breadboard", 'flow_sim.scope_tab': "Oscilloscope", 'flow_sim.guide': "Parts Guide"}[inside[0][0]])
+        else:
+            part.menu("FLOW_MT_electric", text="", icon='DOWNARROW_HLT')
     if more:
         self.layout.menu("FLOW_MT_tabs")
     updater.draw_notice(self.layout)
@@ -1094,7 +1140,7 @@ def draw_tabs(self, context):
         full.use_hide_panels = False
 
 
-CLASSES = (FLOW_MT_tabs, FlowGuideTree, FLOW_OT_guide, FLOW_OT_network, FLOW_OT_guide_watch)
+CLASSES = (FLOW_MT_tabs, FLOW_MT_electric, FLOW_OT_electric, FlowGuideTree, FLOW_OT_guide, FLOW_OT_network, FLOW_OT_guide_watch)
 _handle, _keys = None, []
 
 

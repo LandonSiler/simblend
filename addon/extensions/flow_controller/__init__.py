@@ -603,7 +603,7 @@ class Settings(bpy.types.PropertyGroup):
     autorun: BoolProperty(name="Run When Saved Elsewhere", default=True, description="What you save in your own editor goes on the board at once")
 
     def page(self):
-        """What the Extensions tab shows."""
+        """What the Sim Config tab shows."""
         how, busy = command(), compiler.now['busy']
         out = [('TITLE', "Editor"), ('SET', "editor"), ('TEXT', f"Uses {editor.find(self.editor) or 'what your computer opens such files with'}"), ('SET', "autorun"),
                ('TITLE', "Compiler for Arduino Sketches"), ('SET', "compiler"),
