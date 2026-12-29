@@ -6,7 +6,7 @@ import time
 import bpy
 import numpy as np
 
-from . import bench, boards, datasheets, guide_text, model, models, nodes, pinout
+from . import bench, boards, datasheets, guide_text, holo, model, models, nodes, pinout
 from .canvas import Canvas, clipped, margins
 
 EDITOR = 'FlowGuideTree'
@@ -339,6 +339,7 @@ def backdrop(pen, x0, y0, x1, y1, beat=None):
         lean = tall * 0.6
         pen.fan([(x, y0), (x + wide * thick, y0), (x + wide * thick + lean, y1), (x + lean, y1)], (1, 1, 1, 0.55),
                 low=(1, 1, 1, 0.0))
+    holo.comb(pen, x0, y0, x1, y1, pen.ui, beat)
     cx, cy, size = x1 - 0.1 * wide, y0 + 0.1 * tall, max(tall, 240 * pen.ui)
     for k, (r, start, long, speed) in enumerate(((0.5, 20, 200, 3), (0.56, 90, 120, -5), (0.72, 0, 300, 2), (0.76, 200, 60, 7))):
         a = start + beat * speed
@@ -412,13 +413,7 @@ def _card(under, over, role, x, y, wide, tall, ui, fade):
     out = 4 * ui * lit
     x0, y0, x1, y1 = x - out, y - out, x + wide + out, y + tall + out
     under.fade = over.fade = fade
-    for k in range(6, 0, -1):       # a soft shadow that turns into a glow
-        s = k * (1.2 + 1.6 * lit) * ui
-        under.fan(_panel(x0 - s, y0 - s - 2 * ui, x1 + s, y1 + s - 2 * ui, 14 * ui + s), (*_mix((0.35, 0.55, 0.7), color, lit), 0.022 + 0.035 * lit))
-    ring = _panel(x0, y0, x1, y1, 14 * ui)
-    under.fan(ring, (1, 1, 1, 0.94), low=(*_mix(ICE, color, 0.10 + 0.25 * lit), 0.94))
-    under.line(ring, (*_mix(_mix(ICE, CYAN, 0.45), color, lit), 0.9), True)
-    under.fan([(x1 - 40 * ui, y1), (x1, y1), (x1, y1 - 3 * ui), (x1 - 43 * ui, y1 - 3 * ui)], (*color, 0.9))
+    holo.card(under, x0, y0, x1, y1, color, ui, lit, now['clock'])
     size = tall - 64 * ui
     cx, cy = (x0 + x1) / 2, y0 + 50 * ui + (y1 - y0 - 50 * ui) / 2 - 2 * ui
     for r, thin in ((0.5, 0.5), (0.41, 0.25)):
@@ -602,10 +597,7 @@ def columns(body, front, blocks, left, wide, gap, count, low, high, age, move, u
             sx, y_low = x + (1 - k) * 24 * ui, y - block
             if y_low < high + 8 * ui and y > low:
                 body.fade = front.fade = k
-                ring = _panel(sx, y_low, sx + wide, y, 12 * ui)
-                base = ICE if tone[2] >= tone[0] else _mix(WHITE, ICE, 0.25)        # warm and ice blue would make a dull grey
-                body.fan(ring, (1, 1, 1, 0.88), low=(*_mix(base, tone, 0.1), 0.8))
-                body.line(ring, (*_mix(_mix(ICE, CYAN, 0.4), tone, 0.35), 0.8), True)
+                holo.panel(body, sx, y_low, sx + wide, y, tone, ui, 0.0, 12, sweep=(age - 0.05 * order) / 0.8 if age < 1.4 else None)
                 at = y - 25 * ui
                 front.icon(icon, sx + 16 * ui, at - 1 * ui, 11 * ui, (*tone, 1))
                 stop = front.text(sx + 35 * ui, at, title, 11.5 * ui, (*INK, 1), True)

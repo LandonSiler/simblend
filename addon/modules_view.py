@@ -7,9 +7,9 @@ import time
 import bpy
 import numpy as np
 
-from . import api, bench, field, guide, guide_text, modules
+from . import api, bench, field, guide, guide_text, holo, modules
 from .canvas import Canvas, margins
-from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _panel, _smooth
+from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _smooth
 
 EDITOR = 'FlowModuleTree'
 CHAPTERS = (('ALL', "All Modules", CYAN), ('OWN', "My Modules", WARM), ('ELECTRIC', "Electrical", (0.95, 0.68, 0.1)),
@@ -157,18 +157,10 @@ def _card(under, over, key, module, x, y, wide, tall, ui, fade):
     out = 4 * ui * lit
     x0, y0, x1, y1 = x - out, y - out, x + wide + out, y + tall + out
     under.fade = over.fade = fade
-    for k in range(6, 0, -1):
-        s = k * (1.2 + 1.6 * lit) * ui
-        under.fan(_panel(x0 - s, y0 - s - 2 * ui, x1 + s, y1 + s - 2 * ui, 14 * ui + s), (*_mix((0.35, 0.55, 0.7), color, lit), 0.022 + 0.035 * lit))
-    ring = _panel(x0, y0, x1, y1, 14 * ui)
-    under.fan(ring, (1, 1, 1, 0.94), low=(*_mix(ICE, color, 0.10 + 0.25 * lit), 0.94))
-    under.line(ring, (*_mix(_mix(ICE, CYAN, 0.45), color, lit), 0.9), True)
-    under.fan([(x1 - 40 * ui, y1), (x1, y1), (x1, y1 - 3 * ui), (x1 - 43 * ui, y1 - 3 * ui)], (*color, 0.9))
+    holo.card(under, x0, y0, x1, y1, color, ui, lit, now['clock'])
     size = min(tall - 58 * ui, wide - 24 * ui)
     cx, cy = (x0 + x1) / 2, y0 + 52 * ui + (y1 - y0 - 58 * ui) / 2
-    for r, thin in ((0.56, 0.5), (0.47, 0.25)):
-        under.line([(cx + size * r * (1 + 0.1 * lit) * math.cos(a) * 1.15, cy - size * 0.2 + size * r * 0.32 * math.sin(a))
-                    for a in np.linspace(0, 2 * math.pi, 36)], (*color, thin * (0.35 + 0.65 * lit)))
+    holo.stand(under, cx, cy - size * 0.2, size * 0.66, color, lit, now['clock'])
     if lit > 0.02:
         guide._brackets(over, x0, y0, x1, y1, 5 * ui * lit, 12 * ui, (*color, lit))
     if key.startswith("OWN:"):
@@ -262,6 +254,7 @@ def _stage(under, over, role, x0, y0, x1, y1, color, ui, come, ready):
                     for j in range(49)], (*color, strong * come))
     for k in range(10, 0, -1):
         under.circle(cx, cy, size * 0.047 * k * come, (*_mix(WHITE, color, 0.3), 0.07), 36)
+    holo.stand(under, cx, cy - size * 0.16, size * 0.46 * come, color, 0.6, beat)
     lit = _lit(('MODEL', role))
     grow = size * (0.6 + 0.4 * come + 0.13 * lit)
     over.spot(cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2, 'MODEL', role)

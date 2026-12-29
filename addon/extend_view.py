@@ -6,9 +6,9 @@ import time
 
 import bpy
 
-from . import extend, field, guide, guide_text, updater
+from . import extend, field, guide, guide_text, holo, updater
 from .canvas import ICONS, Canvas, margins
-from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _panel, _smooth
+from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _smooth
 
 EDITOR = 'FlowExtensionTree'
 RED, GREEN, GREY = (0.88, 0.22, 0.24), (0.1, 0.68, 0.5), (0.6, 0.68, 0.76)
@@ -127,19 +127,9 @@ def _card(under, over, row, x0, y0, wide, tall, ui, fade):
     out = 3 * ui * lit
     x1, y1 = x0 + wide, y0 + tall
     under.fade = over.fade = fade
-    for k in range(6, 0, -1):
-        s = k * (1.2 + 1.6 * lit) * ui
-        under.fan(_panel(x0 - s, y0 - s - 2 * ui, x1 + s, y1 + s - 2 * ui, 14 * ui + s), (*_mix((0.35, 0.55, 0.7), color, lit), 0.022 + 0.035 * lit))
-    ring = _panel(x0 - out, y0 - out, x1 + out, y1 + out, 14 * ui)
-    under.fan(ring, (1, 1, 1, 0.95), low=(*_mix(_mix(WHITE, ICE, 0.35), color, 0.16 + 0.2 * lit), 0.95))
-    under.line(ring, (*_mix(_mix(ICE, CYAN, 0.45), color, lit), 0.9), True)
-    under.fan([(x1 - 46 * ui, y1 + out), (x1 + out, y1 + out), (x1 + out, y1 - 3 * ui), (x1 - 49 * ui, y1 - 3 * ui)], (*color, 0.9 if on else 0.35))
-    cx, cy, r = x0 + 50 * ui, y1 - 52 * ui, 28 * ui
-    under.circle(cx, cy, r, (*_mix(WHITE, color, 0.12 + 0.1 * lit), 1), 40)
-    beat = now['clock'] * (40 if lit > 0.02 else 0) + 30
-    for start, long in ((0, 130), (180, 130)):
-        under.line([(cx + (r + 5 * ui) * math.cos(math.radians(start + beat + long * j / 30)), cy + (r + 5 * ui) * math.sin(math.radians(start + beat + long * j / 30)))
-                    for j in range(31)], (*color, 0.9 if on else 0.4))
+    holo.card(under, x0 - out, y0 - out, x1 + out, y1 + out, color, ui, lit, now['clock'])
+    cx, cy, r = x0 + 50 * ui, y1 - 54 * ui, 30 * ui
+    holo.cell(under, cx, cy, r, color, max(lit, 0.25 if on else 0.0), now['clock'], 0.3 if on else 0.1)
     _sign(over, row, cx - 14 * ui, cy - 14 * ui, 28 * ui, (*_mix(INK, color, 0.55), 1))
     left, room = x0 + 98 * ui, wide - 98 * ui - 20 * ui
     version = over.wide(row['version'], 9 * ui) + 14 * ui
@@ -194,8 +184,38 @@ def _home(under, over, items, room, ui):
             continue
         come = _smooth((now['clock'] - now['opened'] - 0.05 * k) / 0.35)
         _card(under, over, row, x, y - (1 - come) * 18 * ui, each, tall, s, come)
+    if now['most'] == 0:
+        _hub(under, over, rows, x0 + edge, y0 + 20 * ui, x1 - edge, bar - high + edge - 14 * ui, ui)
     _scroll(items, x1, y0, bar, ui)
     return x0, y0, x1, bar
+
+
+def _hub(under, over, rows, x0, y0, x1, y1, ui):
+    """The core and what is plugged into it. Light runs to what is on. Only where the cards leave room."""
+    all_ = [*rows, updater.row()]
+    size = min((y1 - y0) / 4.6, (x1 - x0) / (2.6 * len(all_) + 1), 74 * ui)
+    if size < 44 * ui or len(all_) > 14:
+        return
+    cx, cy, beat, age = (x0 + x1) / 2, y0 + (y1 - y0) * 0.70, now['clock'], now['clock'] - now['opened']
+    come = _smooth((age - 0.15) / 0.5)
+    for k, row in enumerate(all_):
+        key, state = row['id'], _state(row)
+        color, on = color_of(row) if key != updater.KEY else CYAN, state in {'ON', 'SEPARATE'} or key == updater.KEY
+        lit = max(_lit(('PAGE', key)), _lit(('SWITCH', key)))
+        x, y = cx + (k - (len(all_) - 1) / 2) * 2.6 * size * come, y0 + (y1 - y0) * 0.70 - 2.35 * size * come
+        under.fade = over.fade = come
+        points = [(cx + (x - cx) * 0.12, cy - size * 0.9), (cx + (x - cx) * 0.12, cy - size * 1.12), (x, cy - size * 1.12), (x, y + size * 0.95)]
+        holo.beam(under, points, color if on else SOFT, ui, 0.3 + 0.6 * lit if on else 0.0, beat if on else None, True, 1.0 if on else 0.45)
+        holo.cell(under, x, y, size * 0.92, color, max(lit, 0.2 if on else 0.0), beat, 0.28 if on else 0.05, 1.0 if on else 0.75)
+        _sign(over, row, x - size * 0.24, y + size * 0.05, size * 0.48, (*_mix(INK, color, 0.55), 1.0 if on else 0.6))
+        holo.words(over, x, y - size * 0.24, row['name'], size * 0.17, size * 1.4, (*INK, 1.0 if on else 0.7), True)
+        over.spot(x - size * 0.8, y - size * 0.8, x + size * 0.8, y + size * 0.8, 'PAGE', key)
+    under.fade = over.fade = come
+    holo.dial(under, cx, cy, size * 1.2, CYAN, beat, ui)
+    holo.cell(under, cx, cy, size, CYAN, 0.4, beat, 0.35)
+    over.text(cx - over.wide("SimBlend", size * 0.29, 0, True) / 2, cy - size * 0.02, "SimBlend", size * 0.29, (*INK, 1), True)
+    holo.words(over, cx, cy - size * 0.28, "Energy, fluids, chemistry", size * 0.15, size * 1.3, (*_mix(SOFT, INK, 0.2), 1))
+    under.fade = over.fade = 1.0
 
 
 def _scroll(pen, x1, y0, y1, ui):
@@ -237,10 +257,7 @@ def _detail(under, over, body, front, row, room, region, ui):
         x, y = left, top - 62 * ui
         top -= 38 * ui
     over.fade = under.fade = _smooth(age / 0.3)
-    under.circle(left + 22 * ui, title - 2 * ui, 22 * ui, (*_mix(WHITE, color, 0.14), 1), 36)
-    for a0 in (0, 180):
-        under.line([(left + 22 * ui + 26 * ui * math.cos(math.radians(a0 + 25 * now['clock'] + 4 * j)), title - 2 * ui + 26 * ui * math.sin(math.radians(a0 + 25 * now['clock'] + 4 * j)))
-                    for j in range(31)], (*color, 0.8))
+    holo.cell(under, left + 22 * ui, title - 2 * ui, 25 * ui, color, 0.4, now['clock'], 0.3)
     _sign(over, row, left + 11 * ui, title - 13 * ui, 22 * ui, (*_mix(INK, color, 0.55), 1))
     end = over.text(words + slide, title, name, 22 * ui, (*INK, 1), True)
     text, tone = STATES[state]

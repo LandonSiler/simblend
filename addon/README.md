@@ -1,4 +1,4 @@
-# SimBlend 0.23.0
+# SimBlend 0.24.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.23.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.24.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -663,8 +663,17 @@ in Connections.
 ### Chemistry
 
 The **Chemistry** tab shows what the library knows: 126 chemicals and 108 reactions, from acids and bases over metals to the cycles
-of nature. Click a chemical to see what makes it and what it takes part in. Click a reaction to read what happens, why, how fast,
-and what comes out in numbers. Press **Put in a New Tank** or **Try It** to see it in the scene.
+of nature. Every hexagon is a chemical. Point at one, and light runs to all that it reacts with or turns into.
+
+- **Click a chemical** to open its web: the reactions around it, and what goes in and comes out. The arrows show the direction.
+  Click a chemical at the edge, and the web grows on from there. Drag to move, use the wheel to zoom, Backspace to go back.
+- **Click a reaction** to read what happens, why, how fast, and what comes out in numbers. Press **Try It in a New Tank** to see it in the scene.
+- **Periodic Table** shows all 118 elements. A bright dot marks those that are in chemicals of the library. Click one for its facts and
+  these chemicals. The pane beside a chemical shows the elements that it is made of, and a click leads back to them.
+
+The facts on elements come from the package mendeleev by Lukasz Mentel (MIT license), which takes them from the CRC Handbook of Chemistry
+and Physics and the IUPAC. For elements that decay, the weight is that of the longest lived form.
+The pause button in the header stops the light that moves by itself.
 
 Put two or more chemicals in the glass at the bottom to try them. When the library knows no reaction between them it says
 **Unknown**, and they stay as they are. Nothing is made up.

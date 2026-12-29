@@ -5,6 +5,9 @@ Shapes are collected with their colors and drawn in one go, texts after them.
 """
 import math
 from contextlib import contextmanager
+from itertools import chain
+
+import numpy as np
 
 ROUND = 5       # points in each rounded corner
 _widths = {}
@@ -180,18 +183,17 @@ class Canvas:
     def _draw(self, wide, shadow):
         import blf
         import gpu
-        from gpu_extras.batch import batch_for_shader
         gpu.state.blend_set('ALPHA')
         if self.tris:
             shader = gpu.shader.from_builtin('SMOOTH_COLOR')
             shader.bind()
-            batch_for_shader(shader, 'TRIS', {"pos": [(*p, 0.0) for p in self.tris], "color": self.tones}).draw(shader)
+            _batch('TRIS', self.tris, self.tones).draw(shader)
         if self.ends:
             shader = gpu.shader.from_builtin('POLYLINE_FLAT_COLOR')
             shader.bind()
             shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
             shader.uniform_float("lineWidth", wide * self.ui)
-            batch_for_shader(shader, 'LINES', {"pos": [(*p, 0.0) for p in self.ends], "color": self.end_tones}).draw(shader)
+            _batch('LINES', self.ends, self.end_tones).draw(shader)
         for font in {t[6] for t in self.texts}:
             if shadow:
                 blf.enable(font, blf.SHADOW)
@@ -201,12 +203,28 @@ class Canvas:
                     continue
                 blf.size(font, size)
                 blf.color(font, *color)
-                for step in (0, 0.03, 0.06) if bold else (0,):      # the built-in font has no bold kind
+                for step in (0,) if not bold else (0, 0.05) if size < 14 * self.ui else (0, 0.03, 0.06):      # the built-in font has no bold kind
                     blf.position(font, x + step * size, y, 0)
                     blf.draw(font, text)
             if shadow:
                 blf.disable(font, blf.SHADOW)
         gpu.state.blend_set('NONE')
+
+
+def _batch(kind, spots, tones):
+    """The same as batch_for_shader, but several times as fast, because the numbers go over as whole arrays."""
+    import gpu
+    n = len(spots)
+    pos = np.zeros((n, 3), np.float32)
+    pos[:, :2] = np.fromiter(chain.from_iterable(spots), np.float32, 2 * n).reshape(n, 2)
+    color = np.fromiter(chain.from_iterable(tones), np.float32, 4 * n).reshape(n, 4)
+    look = gpu.types.GPUVertFormat()
+    look.attr_add(id="pos", comp_type='F32', len=3, fetch_mode='FLOAT')
+    look.attr_add(id="color", comp_type='F32', len=4, fetch_mode='FLOAT')
+    held = gpu.types.GPUVertBuf(format=look, len=n)
+    held.attr_fill("pos", pos)
+    held.attr_fill("color", color)
+    return gpu.types.GPUBatch(type=kind, buf=held)
 
 
 @contextmanager

@@ -222,7 +222,7 @@ class FlowPart(bpy.types.PropertyGroup):
     fill: FloatProperty(name="Fill", default=50.0, min=0.0, max=100.0, subtype='PERCENTAGE',
                         description="Level at the start")
     metal: EnumProperty(name="Metal", default='COPPER', items=(
-        ('COPPER', "Copper", ""), ('ALUMINIUM', "Aluminium", ""), ('GOLD', "Gold", ""),
+        ('COPPER', "Copper", ""), ('ALUMINIUM', "Aluminum", ""), ('GOLD', "Gold", ""),
         ('SILVER', "Silver", ""), ('IRON', "Iron", ""), ('STEEL', "Steel", ""),
         ('CUSTOM', "Custom", "Set the resistivity yourself")))
     resistivity: FloatProperty(name="Resistivity (1e-8 ohm m)", default=1.68, min=0.0001)

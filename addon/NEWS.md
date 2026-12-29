@@ -1,5 +1,10 @@
 # What is new
 
+## 0.24.0
+- Chemistry is now a web of glowing hexagons. Click a chemical and its reactions grow out of it, drag to move, zoom with the wheel.
+- A periodic table with all 118 elements. Every element leads to its chemicals, and every chemical to its elements.
+- Parts Guide, Modules, Extensions and Updates share the new holographic look, with see-through panes and moving light.
+
 ## 0.23.0
 - Chemistry: a new tab with 126 chemicals and 108 reactions, how they lead to each other, and a glass to try mixtures in.
 - Tanks and pipes know pH, temperature, gases and solids. Mixtures change color, bubble, turn cloudy and settle.

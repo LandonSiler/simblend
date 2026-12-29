@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Chemistry tab: a map from chemical to reaction to chemical, a page for each, and a glass to try mixtures in."""
+"""The Chemistry tab: webs of hexagons from chemical to reaction to chemical, the periodic table, and a glass to try mixtures in."""
 import math
 import time
 
 import bpy
 
-from . import chemistry, guide, matter, reactor
+from . import chem_web, chemistry, elements, guide, holo, matter, reactor
 from .canvas import Canvas, margins
 from .extend_view import _scroll
-from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _panel, _smooth
+from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _smooth
+from .holo import ROOT3
 
 EDITOR = 'FlowChemistryTree'
 RAIL, SHELF = 196, 124
@@ -16,12 +17,16 @@ GREEN, VIOLET = (0.1, 0.68, 0.5), (0.55, 0.4, 0.95)
 TONES = {'NEUTRAL': (0.2, 0.67, 0.93), 'GAS': (0.35, 0.75, 0.8), 'SOLID': (0.95, 0.68, 0.1), 'DISSOLVE': (0.25, 0.55, 0.95), 'REDOX': (0.92, 0.4, 0.55),
          'METAL': (0.8, 0.5, 0.25), 'DECAY': (0.6, 0.65, 0.72), 'LIFE': GREEN, 'CELL': VIOLET}
 GROUPS = ('ALL', "All Chemicals"), ('ACID', "Acids"), ('BASE', "Bases"), ('SALT', "Salts"), ('METAL', "Metals"), ('GAS', "Gases"), \
-    ('SOLID', "Minerals and Solids"), ('OTHER', "Fuels, Dyes, Others"), ('ALIVE', "Small Life"), ('KINDS', "All Reactions"), ('NATURE', "Cycles of Nature")
+    ('SOLID', "Minerals and Solids"), ('OTHER', "Fuels, Dyes, Others"), ('ALIVE', "Small Life"), ('KINDS', "All Reactions"), ('NATURE', "Cycles of Nature"), ('TABLE', "Periodic Table")
 DOSES = 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200
 
-now = {'page': None, 'group': 'ALL', 'back': [], 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'note': ("", False, 0.0)}
+GROUP_TONES = {'ACID': (0.96, 0.45, 0.42), 'BASE': (0.42, 0.45, 0.96), 'SALT': (0.16, 0.68, 0.92), 'METAL': (0.62, 0.52, 0.42), 'GAS': (0.30, 0.74, 0.76), 'SOLID': (0.90, 0.64, 0.16),
+               'OTHER': (0.72, 0.42, 0.90), 'ALIVE': GREEN}
+
+now = {'web': None, 'view': None, 'aim': None, 'start': None, 'framed': None, 'middle': (0, 0), 'lit': None, 'hub': None, 'drag': None,
+       'page': None, 'group': 'ALL', 'back': [], 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'note': ("", False, 0.0)}
 glass = {}              # {chemical: grams in each liter} that the user puts together
-_ease, _canvas, _tests, _made = {}, {}, {}, {}
+_ease, _canvas, _tests, _made, _last = {}, {}, {}, {}, {}
 
 
 # ---- what the library knows, in the order that the pages need it
@@ -304,55 +309,8 @@ def _button(pen, x, y, text, icon, action, what, ui, color=CYAN, strong=False):
     return guide._button(pen, x, y, text, icon, action, what, ui, color, strong, _lit((action, what)))
 
 
-def _flask(pen, x, y, size, color, ui, solid=False):
-    """A flask with a chemical in its own color, or a heap of it."""
-    a = size
-    if solid:
-        pen.fan([(x + 0.08 * a, y + 0.12 * a), (x + 0.92 * a, y + 0.12 * a), (x + 0.7 * a, y + 0.42 * a), (x + 0.52 * a, y + 0.6 * a), (x + 0.3 * a, y + 0.44 * a)], (*color, 1),
-                low=(*_mix(color, INK, 0.18), 1))
-        pen.line([(x + 0.02 * a, y + 0.1 * a), (x + 0.98 * a, y + 0.1 * a)], (*_mix(SOFT, INK, 0.3), 0.9))
-        return
-    pen.fan([(x + 0.13 * a, y + 0.08 * a), (x + 0.87 * a, y + 0.08 * a), (x + 0.68 * a, y + 0.44 * a), (x + 0.32 * a, y + 0.44 * a)], (*color, 1), low=(*_mix(color, INK, 0.14), 1))
-    pen.line([(x + 0.38 * a, y + 0.96 * a), (x + 0.38 * a, y + 0.58 * a), (x + 0.07 * a, y + 0.05 * a), (x + 0.93 * a, y + 0.05 * a), (x + 0.62 * a, y + 0.58 * a), (x + 0.62 * a, y + 0.96 * a)],
-             (*_mix(SOFT, INK, 0.3), 0.9))
-    pen.line([(x + 0.32 * a, y + 0.96 * a), (x + 0.68 * a, y + 0.96 * a)], (*_mix(SOFT, INK, 0.3), 0.9))
-
-
 def _solid(key):
     return key in matter.CHEMICALS and matter.CHEMICALS[key][2] == matter.S
-
-
-def _chip(under, pen, key, x, y, wide, tall, ui, tone=CYAN, count=0):
-    """A chemical as a small plate. Click it to go there."""
-    lit = _lit(('CHEM', key))
-    out = 2 * ui * lit
-    for k in (3, 2, 1):
-        s = k * 1.4 * ui
-        under.fan(_panel(x - s, y - s - ui, x + wide + s, y + tall + s - ui, 7 * ui + s), (*_mix((0.35, 0.55, 0.7), tone, lit), 0.03 + 0.05 * lit))
-    ring = _panel(x - out, y - out, x + wide + out, y + tall + out, 7 * ui)
-    under.fan(ring, (1, 1, 1, 0.97), low=(*_mix(_mix(WHITE, ICE, 0.4), tone, 0.05 + 0.25 * lit), 0.97))
-    under.line(ring, (*_mix(_mix(ICE, CYAN, 0.45), tone, 0.4 + 0.6 * lit), 0.9), True)
-    size = min(tall - 10 * ui, 26 * ui)
-    _flask(pen, x + 8 * ui, y + (tall - size) / 2, size, paint_of(key), ui, _solid(key))
-    left, room = x + size + 16 * ui, wide - size - 24 * ui
-    top = (f"{count:g} " if count and count != 1 else "") + matter.pretty(key)
-    if tall > 32 * ui:
-        pen.text(left, y + tall / 2 + 2 * ui, pen.fit(top, 12 * ui, room, 0, True), 12 * ui, (*INK, 1), True)
-        pen.text(left, y + tall / 2 - 12 * ui, pen.fit(name_of(key), 9.5 * ui, room), 9.5 * ui, (*SOFT, 1))
-    else:
-        pen.text(left, y + tall / 2 - 4 * ui, pen.fit(top, 11.5 * ui, room, 0, True), 11.5 * ui, (*INK, 1), True)
-    pen.spot(x, y, x + wide, y + tall, 'CHEM', key)
-
-
-def _curve(pen, a, b, color, beat=None, ui=1.0):
-    """A soft line from one plate to the next, with sparks that run along it."""
-    mid = (a[0] + b[0]) / 2
-    at = lambda t: tuple((1 - t) ** 3 * p + 3 * (1 - t) ** 2 * t * q + 3 * (1 - t) * t * t * r + t ** 3 * s for p, q, r, s in ((a[0], mid, mid, b[0]), (a[1], a[1], b[1], b[1])))
-    pen.line([at(k / 18) for k in range(19)], color)
-    if beat is not None:
-        for k in range(2):
-            x, y = at((beat + k / 2) % 1.0)
-            pen.circle(x, y, 3 * ui, color, 12)
 
 
 def _rail(pen, x0, y0, x1, y1, ui):
@@ -361,7 +319,7 @@ def _rail(pen, x0, y0, x1, y1, ui):
     top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "CHEMISTRY", "化学反応", ui)
     tall = min(max((top - y0 - 14 * ui) / len(GROUPS), 20 * ui), 38 * ui)
     a, c = x0 + 14 * ui, x1 - 14 * ui
-    chosen = (now['group'] if now['group'] == 'NATURE' else 'KINDS') if isinstance(now['page'], int) else group_of(now['page']) if now['page'] else now['group']
+    chosen = 'TABLE' if isinstance(now['page'], tuple) else (now['group'] if now['group'] == 'NATURE' else 'KINDS') if isinstance(now['page'], int) else group_of(now['page']) if now['page'] else now['group']
     for n, (key, title) in enumerate(GROUPS):
         high = top - n * tall
         low, on, lit = high - tall + 5 * ui, key == chosen and (now['group'] == key or bool(now['page'])), _lit(('GROUP', key))
@@ -371,7 +329,7 @@ def _rail(pen, x0, y0, x1, y1, ui):
         if k > 0.01:
             pen.fan([(a, low), (c - 8 * ui, low), (c, (low + high) / 2), (c - 8 * ui, high), (a, high)], (*CYAN, 0.26 * k), low=(*CYAN, 0.1 * k))
         pen.box(a, low, a + (3 + 2 * k) * ui, high, (*CYAN, 0.55 + 0.45 * k))
-        count = len(links()) if key == 'KINDS' else len(matter.CYCLES) if key == 'NATURE' else sum(key in ('ALL', group_of(c_)) for c_ in everything())
+        count = len(elements.TABLE) if key == 'TABLE' else len(links()) if key == 'KINDS' else len(matter.CYCLES) if key == 'NATURE' else sum(key in ('ALL', group_of(c_)) for c_ in everything())
         middle = (low + high) / 2 - 4 * ui
         pen.text(a + (14 + 4 * lit) * ui, middle, pen.fit(title, 11.5 * ui, c - a - 54 * ui, 0, on), 11.5 * ui, (*_mix(SOFT, INK, 0.45 + 0.55 * k), 1), on)
         text = str(count)
@@ -416,36 +374,6 @@ def _top(pen, room, ui, title, line, buttons, color=CYAN):
     return bar
 
 
-def _home(under, over, items, room, ui):
-    x0, y0, x1, y1 = room
-    names = dict(GROUPS)
-    rows = _found()
-    lists = now['group'] in {'KINDS', 'NATURE'}
-    line = "Click one to see what it does. The plus puts it into the glass" if not lists else "Click one to see how it works, and to try it"
-    bar = _top(items, room, ui, names[now['group']], line, [])
-    edge, gap, least, tall = 28 * ui, 14 * ui, (300 if lists else 190) * ui, (62 if lists else 54) * ui
-    count = max(int((x1 - x0 - 2 * edge + gap) / (least + gap)), 1)
-    each = (x1 - x0 - 2 * edge - gap * (count - 1)) / count
-    now['most'] = max(math.ceil(len(rows) / count) * (tall + gap) - gap + 2 * edge - (bar - y0), 0.0)
-    for k, key in enumerate(rows):
-        x, y = x0 + edge + (k % count) * (each + gap), bar - edge + 6 * ui - tall - (k // count) * (tall + gap) + now['scroll']
-        if y > bar or y + tall < y0:
-            continue
-        come = _smooth((now['clock'] - now['opened'] - 0.008 * k) / 0.3)
-        under.fade = over.fade = come
-        y -= (1 - come) * 14 * ui
-        if lists:
-            _node(under, over, key, x, y, each, tall, ui)
-        else:
-            _chip(under, over, key, x, y, each, tall, ui)
-            _plus(over, x + each - 30 * ui, y + tall / 2 - 9 * ui, key, ui)
-    under.fade = over.fade = 1.0
-    if not rows:
-        over.text(x0 + edge, (y0 + bar) / 2, "Nothing found. Try another word", 13 * ui, (*SOFT, 1))
-    _scroll(items, x1, y0, bar, ui)
-    return x0, y0, x1, bar
-
-
 def _plus(pen, x, y, key, ui):
     lit, on = _lit(('POUR', key)), key in glass
     tone = GREEN if on else CYAN
@@ -454,30 +382,22 @@ def _plus(pen, x, y, key, ui):
     pen.spot(x - 3 * ui, y - 3 * ui, x + 21 * ui, y + 21 * ui, 'POUR', key)
 
 
-def _node(under, pen, number, x, y, wide, tall, ui):
-    """A reaction as a plate."""
-    one = links()[number][0]
-    tone, lit = TONES[one[1]], _lit(('REACTION', number))
-    out = 2 * ui * lit
-    for k in (3, 2, 1):
-        s = k * 1.4 * ui
-        under.box(x - s, y - s - ui, x + wide + s, y + tall + s - ui, (*_mix((0.35, 0.55, 0.7), tone, lit), 0.03 + 0.05 * lit), 9 * ui + s)
-    under.box(x - out, y - out, x + wide + out, y + tall + out, (*_mix(WHITE, tone, 0.1 + 0.12 * lit), 0.98), 9 * ui, (*tone, 0.55 + 0.45 * lit), low=(*_mix(WHITE, tone, 0.2 + 0.2 * lit), 0.98))
-    under.box(x - out, y + 8 * ui, x - out + 4 * ui, y + tall - 8 * ui, (*tone, 1), 2 * ui)
-    pen.text(x + 14 * ui, y + tall - 17 * ui, pen.fit((matter.CYCLES.get(one[0]) if now['group'] == 'NATURE' and now['page'] is None else matter.KINDS[one[1]]).upper(), 8.5 * ui, wide - 24 * ui, 0, True), 8.5 * ui, (*_mix(tone, INK, 0.35), 1), True)
-    full = line_of(one[0])
-    size = 11 * ui
-    pen.text(x + 14 * ui, y + tall - 33 * ui, pen.fit(full, size, wide - 24 * ui), size, (*INK, 1), True)
-    if tall > 50 * ui:
-        pen.text(x + 14 * ui, y + tall - 49 * ui, pen.fit(one[3], 9.5 * ui, wide - 24 * ui), 9.5 * ui, (*SOFT, 1))
-    pen.spot(x, y, x + wide, y + tall, 'REACTION', number)
+def _known_facts(key):
+    """[(what, value)] for the pane beside a web."""
+    if key not in matter.CHEMICALS:
+        return []
+    made, used = around(key)
+    rows = [("As it is sold or found", matter.CHEMICALS[key][2].capitalize())] + ([("Weight of a mole", f"{_molar(key):.4g} g")] if key not in matter.LOOSE else [])
+    for text in _facts(key)[2:]:
+        rows.append(("In water", text))
+    return rows + [("Reactions", f"{len(made)} make it, {len(used)} use it")]
 
 
 def _facts(key):
     """Short facts on a chemical."""
     out = []
     if key in matter.CHEMICALS:
-        out += [matter.CHEMICALS[key][2], f"{_molar(key):.4g} g/mol"]
+        out += [matter.CHEMICALS[key][2], f"{_molar(key):.4g} g/mol" if key not in matter.LOOSE and chemistry.atoms(key) else ""]
         for solid in matter.CHEMICALS[key][1]:
             if solid in matter.SOLIDS:
                 k = matter.SOLIDS[solid][2]
@@ -485,104 +405,510 @@ def _facts(key):
                 break
         if key in matter.GASES:
             out.append(f"{matter.GASES[key][2] * _molar(key):.2g} g/L dissolves at 1 atm")
-    return [t for t in out if t]
+    return out
 
 
-def _map(under, over, items, key, room, ui):
-    """The chemical in the middle, what makes it at the left, what it leads to at the right."""
-    x0, y0, x1, y1 = room
-    poured = key in glass
-    bar = _top(items, room, ui, f"{matter.pretty(key)}   {name_of(key)}" if name_of(key) != key else key, "   ".join(_facts(key)),
-               [("Back", 'BACK', 'BACK', "", CYAN), ("In the Glass" if poured else "Put in the Glass", 'CHECK' if poured else 'PLUS', 'POUR', key, GREEN if poured else CYAN)])
-    edge = 28 * ui
-    s = min(max((x1 - x0 - 2 * edge) / (1010 * ui), 0.62), 1.25) * ui
-    made, used = around(key)
-    middle = 190 * s
-    sides = [(made, -1)] * bool(made) + [(used, 1)] * bool(used)
-    inner = x1 - x0 - 2 * edge
-    chip, node, gap = 132 * s, 196 * s, 34 * s
-    arm = chip + node + 2 * gap
-    if len(sides) == 2 or not sides:
-        cx = (x0 + x1) / 2
+def _node(under, pen, number, x, y, wide, tall, ui):
+    """A reaction as a pane, with its sign in a hexagon."""
+    one = links()[number][0]
+    tone, lit = TONES[one[1]], _lit(('REACTION', number))
+    r = tall * 0.44
+    hx = x + r * 0.9 + 6 * ui
+    holo.panel(under, x + r * 0.9, y + 2 * ui, x + wide, y + tall - 2 * ui, tone, ui, lit, 9, sweep=(now['clock'] * 0.8) % 1.6 if lit > 0.4 else None, fill=0.10)
+    holo.cell(under, hx, y + tall / 2, r, tone, lit, now['clock'], 0.45, deep=False)
+    size = r * 0.95
+    pen.shape(holo.SIGNS[one[1]], hx - size / 2, y + tall / 2 - size / 2, size, (*_mix(tone, INK, 0.35), 1))
+    left, room = hx + r + 8 * ui, x + wide - hx - r - 20 * ui
+    pen.text(left, y + tall - 18 * ui, pen.fit((matter.CYCLES.get(one[0]) if now['group'] == 'NATURE' and now['page'] is None else matter.KINDS[one[1]]).upper(), 8.5 * ui, room, 0, True), 8.5 * ui, (*_mix(tone, INK, 0.35), 1), True)
+    size = 11 * ui
+    pen.text(left, y + tall - 34 * ui, pen.fit(line_of(one[0]), size, room, 0, True), size, (*INK, 1), True)
+    if tall > 50 * ui:
+        pen.text(left, y + tall - 50 * ui, pen.fit(one[3], 9.5 * ui, room), 9.5 * ui, (*SOFT, 1))
+    pen.spot(x, y, x + wide, y + tall, 'REACTION', number)
+
+
+def _look(key):
+    """How a chemical shows as a small body: 'SOLID', 'GAS', 'LIFE' or 'LIQUID'."""
+    group = group_of(key)
+    return 'LIFE' if group == 'ALIVE' else 'GAS' if group == 'GAS' else 'SOLID' if _solid(key) else 'LIQUID'
+
+
+def _hex(under, over, kind, what, x, y, r, tone, ui, lit=0.0, solid=1.0, count=0, action=None, own=None, more=0):
+    """One hexagon of the web, of a list or of the table, with as much text as fits. Keeps where it is for the next page to start from."""
+    beat = now['clock']
+    _last[(kind, what)] = x, y, r
+    if kind == 'REACTION':
+        one = links()[what][0]
+        tone = TONES[one[1]]
+        holo.cell(under, x, y, r, tone, lit, beat, 0.42, solid)
+        size, high = r * 0.62, y + (0.0 if r > 30 * ui else -0.31 * r)
+        over.shape(holo.SIGNS[one[1]], x - size / 2, high, size, (*_mix(tone, INK, 0.4), solid))
+        if r > 30 * ui:
+            holo.words(over, x, y - r * 0.2, matter.KINDS[one[1]], min(r * 0.17, 12 * ui), r * 1.45, (*_mix(tone, INK, 0.6), solid), True)
+    elif kind == 'ELEMENT':
+        one = elements.FIND[what]
+        tone = elements.KINDS[one.kind][1]
+        held = len(elements.holding(what))
+        holo.cell(under, x, y, r, tone, lit, beat, 0.34 if held else 0.13, solid)
+        size = r * (0.62 if r > 30 * ui else 0.8)
+        big = what + (_low_number(count) if count > 1 else "")
+        over.text(x - over.wide(big, size, 0, True) / 2, y - size * 0.34, big, size, (*_mix(tone, INK, 0.72), solid), True)
+        if r > 30 * ui:
+            small = r * 0.19
+            text = str(one.number)
+            over.text(x - over.wide(text, small) / 2, y + r * 0.52, text, small, (*_mix(tone, INK, 0.45), solid))
+            holo.words(over, x, y - r * 0.44, one.name, r * 0.175, r * 1.4, (*_mix(tone, INK, 0.6), solid), lines=1)
+        if held and action == 'ELEMENT':
+            holo.glow_dot(under, x, y - r * 0.76, r * 0.22, tone, 0.8 * solid)
+            over.circle(x, y - r * 0.76, r * 0.055, (*_mix(tone, WHITE, 0.2), solid), 8)
     else:
-        cx = x1 - edge - middle / 2 - max((inner - arm - middle) / 2, 0) if sides[0][1] < 0 else x0 + edge + middle / 2 + max((inner - arm - middle) / 2, 0)
-    row = 33 * s
-    heights = [sum(max(62 * s, row * max(len(r[2] if d < 0 else r[3]), len(r[3] if d < 0 else r[2]) and 1)) + 14 * s for r in rows) for rows, d in sides]
-    about = over.wrap(nice(text_of(key)), 11 * ui, inner)
-    top = bar - 22 * ui
-    span = top - y0 - 16 * ui * len(about) - 26 * ui
-    now['most'] = max(max(heights, default=0) + 40 * ui - span, 0.0)
-    age = now['clock'] - now['opened']
-    shift = now['scroll']
-    y = top + shift
-    for text in about:
-        y -= 16 * ui
-        over.text(x0 + edge, y, text, 11 * ui, (*_mix(INK, SOFT, 0.35), 1))
-    y -= 14 * ui
-    cy = y - max(min(span, max(heights, default=0)), 120 * s) / 2
-    if now['most'] > 1:         # the center stays in sight
-        cy = min(max(bar - (bar - y0) / 2, y - max(heights) + 60 * s), y - 60 * s)
-    labels = {-1: "MADE BY", 1: "TAKES PART IN"}
-    beat = 0.0 if bpy.context.window_manager.flow_guide_still else (now['clock'] * 0.35) % 1.0
-    for (rows, d), high in zip(sides, heights):
-        come = _smooth((age - 0.08) / 0.35)
+        holo.cell(under, x, y, r, tone, lit, beat, 0.10, solid)
+        big = r > 34 * ui
+        holo.orb(over, x, y + r * (0.45 if big else 0.36), r * (0.22 if big else 0.25), _mix(WHITE, paint_of(what), solid), _look(what), tone)
+        top = (f"{count:g} " if count and count != 1 else "") + matter.pretty(what)
+        size = min(r * 0.29, 21 * ui)
+        size = min(size, size * r * 1.56 / max(over.wide(top, size, 0, True), 1))
+        name = name_of(what)
+        if name == matter.pretty(what):
+            top = ""
+        if top:
+            over.text(x - over.wide(top, size, 0, True) / 2, y - r * (0.10 if big else 0.28), top, size, (*INK, solid), True)
+        if big:
+            small = min(r * 0.168, 12.5 * ui)
+            holo.words(over, x, y - r * (0.31 if top else 0.08), name, small, r * 1.42, (*_mix(SOFT, INK, 0.25), solid), not top)
+        elif not top:
+            holo.words(over, x, y - r * 0.2, name, r * 0.2, r * 1.5, (*INK, solid), True, lines=1)
+        if more > 0 and r > 24 * ui:       # how many reactions wait in it, as marks along its lower edge
+            for k in range(min(more, 8)):
+                over.circle(x + (k - (min(more, 8) - 1) / 2) * r * 0.11, y - r * (0.72 if big else 0.62), r * 0.032, (*_mix(tone, INK, 0.15), 0.9 * solid), 6)
+    if action:
+        wide = r * 0.84
+        over.spot(x - wide, y - r * 0.8, x + wide, y + r * 0.8, action, what if own is None else own)
+
+
+def _low_number(n):
+    return "".join(chr(0x2080 + int(c)) for c in str(n))
+
+
+def _hint(pen, x0, x1, y0, ui, idle):
+    """The line at the foot of a page that says what the mouse is on. Returns its height."""
+    tall = 58 * ui
+    edge = 28 * ui
+    kind, what = _under() or (None, None)
+    tone, small, title, line = CYAN, "", "", idle
+    if kind == 'REACTION':
+        one = links()[what][0]
+        tone, small, title, line = TONES[one[1]], matter.KINDS[one[1]], line_of(one[0]), f"{one[3]}. {nice(one[4])}"
+    elif kind == 'CHEM':
+        made, used = around(what)
+        name = name_of(what)
+        title = name if name == matter.pretty(what) else f"{matter.pretty(what)}   {name}"
+        small, line = f"Made by {len(made)}, takes part in {len(used)}", nice(text_of(what))
+    elif kind == 'ELEMENT':
+        one = elements.FIND[what]
+        tone, small, title, line = elements.KINDS[one.kind][1], f"Element {one.number}", one.name, one.text
+    k = _ease.get('hint', 0.0)
+    a, b, c, d = x0 + edge, y0 + 12 * ui, x1 - edge, y0 + tall - 2 * ui
+    holo.panel(pen, a, b, c, d, tone, ui, 0.35 * k, 9, deep=False, fill=0.05)
+    if title:
+        end = pen.text(a + 16 * ui, d - 18 * ui, pen.fit(title, 12.5 * ui, (c - a) * 0.7, 0, True), 12.5 * ui, (*INK, 1), True)
+        pen.text(end + 14 * ui, d - 17.5 * ui, pen.fit(small.upper(), 8 * ui, c - end - 30 * ui), 8 * ui, (*_mix(tone, INK, 0.3), 1), True, apart=1 * ui)
+        pen.text(a + 16 * ui, b + 9 * ui, pen.fit(line, 10.5 * ui, c - a - 32 * ui), 10.5 * ui, (*_mix(INK, SOFT, 0.4), 1))
+    else:
+        pen.icon('TARGET', a + 15 * ui, (b + d) / 2 - 6 * ui, 12 * ui, (*tone, 1))
+        pen.text(a + 36 * ui, (b + d) / 2 - 4 * ui, pen.fit(line, 11 * ui, c - a - 52 * ui), 11 * ui, (*SOFT, 1))
+    return tall
+
+
+def _under():
+    """(kind, what) of the hexagon below the mouse, or None."""
+    pick = now['pick']
+    if not pick:
+        return None
+    if pick[0] == 'CELL':
+        cell = now['web'].cells.get(pick[1]) if now['web'] else None
+        return (cell.kind, cell.what) if cell else None
+    return pick if pick[0] in {'CHEM', 'REACTION', 'ELEMENT'} else ('CHEM', pick[1]) if pick[0] == 'POUR' else None
+
+
+def _still():
+    return bpy.context.window_manager.flow_guide_still
+
+
+def _beat():
+    """What the pulses in the beams go by, or None while everything should stay still."""
+    return None if _still() else now['clock']
+
+
+def _comb(under, mid, over, room, ui):
+    """All chemicals of a group as a honeycomb. The one below the mouse lights up its links to the others."""
+    x0, y0, x1, bar = room
+    rows, edge = _found(), 28 * ui
+    wide = x1 - x0 - 2 * edge
+    best = None
+    for r in (78, 72, 66, 60, 56, 52):          # as large as fits without scrolling
+        r *= ui
+        count = max(int(wide / (ROOT3 * r) - 0.5), 1)
+        lines = math.ceil(len(rows) / count)
+        tall = (lines * 1.5 + 0.5) * r
+        best = r, count, tall
+        if tall + 2 * edge <= bar - y0:
+            break
+    r, count, tall = best
+    now['most'] = max(tall + 2 * edge - (bar - y0), 0.0)
+    left = x0 + edge + max((wide - (min(count, max(len(rows), 1)) + 0.5) * ROOT3 * r) / 2, 0)
+    age, places_ = now['clock'] - now['opened'], {}
+    for k, key in enumerate(rows):
+        j = k // count
+        places_[key] = left + (k % count + 0.5 + 0.5 * (j % 2)) * ROOT3 * r, bar - edge - r - j * 1.5 * r + now['scroll']
+    hub, hot = _hub('CHEM')
+    kin = {}
+    if hub in places_:
+        for number, one, a, b in sum(around(hub), []):
+            for other in (*a, *b):
+                kin.setdefault(other, TONES[one[1]])
+        for other, tone in kin.items():
+            if other in places_:
+                holo.beam(mid, holo.bow(places_[hub], places_[other], r * 0.8), tone, ui, 0.5 * hot, _beat(), True, 0.85 * hot)
+    for key, (x, y) in places_.items():
+        if y - r > bar or y + r < y0:
+            continue
+        far = math.hypot(x - (x0 + x1) / 2, y - (y0 + bar) / 2) / max(x1 - x0, 1)
+        come = _smooth((age - 0.5 * far) / 0.35)
+        if come <= 0:
+            continue
         under.fade = over.fade = come
-        at = y - max((max(heights) if now['most'] > 1 else min(span, max(heights))) - high, 0) / 2
-        near = cx + d * (middle / 2 + gap) + d * (1 - come) * -20 * s
-        nx = near if d > 0 else near - node
-        cxs = near + d * (node + gap)
-        cx0 = cxs if d > 0 else cxs - chip
-        over.text(nx, at + 1 * s, labels[d], 9 * s, (*_mix(CYAN, INK, 0.25), 1), True, apart=1.4 * s)
-        at -= 10 * s
-        for number, one, left, right in rows:
-            ends = right if d > 0 else left
-            other = left if d > 0 else right
-            block = max(62 * s, row * max(len(ends), 1))
-            ny, tone = at - block / 2, TONES[one[1]]
-            hot = max(_lit(('REACTION', number)), *(0.6 * _lit(('CHEM', n)) for n in ends), 0)
-            line = (*_mix(_mix(ICE, tone, 0.6), tone, hot), 0.65 + 0.35 * hot)
-            a, b = (cx + d * middle / 2, cy), (near, ny)
-            _curve(under, *((a, b) if d > 0 else (b, a)), line, beat if hot > 0.2 else None, s)
-            tall = 62 * s if other else 54 * s
-            _node(under, over, number, nx, ny - tall / 2, node, tall, s)
-            if other:           # what else it takes
-                text = ("with " if d > 0 else "also gives ") + ", ".join(matter.pretty(n) for n in other)
-                under.box(nx + 10 * s, ny - tall / 2 + 5 * s, nx + node - 8 * s, ny - tall / 2 + 20 * s, (*_mix(WHITE, tone, 0.13), 1))
-                over.texts.pop()
-                over.text(nx + 14 * s, ny - tall / 2 + 9 * s, over.fit(text, 9.5 * s, node - 24 * s), 9.5 * s, (*_mix(tone, INK, 0.55), 1))
-            for k, name in enumerate(ends):
-                py = ny + (len(ends) - 1) * row / 2 - k * row
-                a, b = (near + d * node, ny), (cxs, py)
-                _curve(under, *((a, b) if d > 0 else (b, a)), line, beat if hot > 0.2 else None, s)
-                _chip(under, over, name, cx0, py - 14 * s, chip, 28 * s, s, tone)
-            at -= block + 14 * s
-    under.fade = over.fade = _smooth(age / 0.25)
-    _middle(under, over, key, cx, cy, middle, s)
-    if not sides:
-        over.text(cx - middle / 2, cy - 70 * s, "The library has no reaction with it", 11 * s, (*SOFT, 1))
+        lit = max(_lit(('CHEM', key)), 0.8 * _lit(('POUR', key)))
+        solid = 1.0 if key == hub or key in kin else 1 - 0.55 * hot
+        _hex(under, over, 'CHEM', key, x, y, r * (0.7 + 0.3 * come) * 0.955, kin.get(key, GROUP_TONES.get(group_of(key), CYAN)), ui, max(lit, 0.55 * hot if key in kin else 0), solid, action='CHEM')
+        if lit > 0.05 or key in glass:
+            _plus(over, x - 9 * ui, y - r * 0.93, key, ui)
     under.fade = over.fade = 1.0
+    if not rows:
+        over.text(x0 + edge, (y0 + bar) / 2, "Nothing found. Try another word", 13 * ui, (*SOFT, 1))
+
+
+def _hub(kind):
+    """(what the light goes out from in a list, how strong it is)."""
+    found = _under()
+    if found and found[0] == kind:
+        now['hub'] = found
+    hub = now['hub']
+    if not hub or hub[0] != kind:
+        return None, 0.0
+    return hub[1], max(_lit(hub), _lit(('POUR', hub[1])))
+
+
+def _home(under, mid, over, items, room, ui):
+    x0, y0, x1, y1 = room
+    names = dict(GROUPS)
+    if now['group'] == 'TABLE':
+        bar = _top(items, room, ui, "Periodic Table", "All 118 elements. The ones with a bright dot are in chemicals of the library", [])
+        foot = _hint(items, x0, x1, y0, ui, "Point at an element to see what it joins with in the library. Click it to open it")
+        _table(under, mid, over, items, (x0, y0 + foot, x1, bar), ui)
+        return x0, y0 + foot, x1, bar
+    lists = now['group'] in {'KINDS', 'NATURE'}
+    line = "Every hexagon is a chemical. Click one to open its web of reactions. The plus puts it into the glass" if not lists else "Click one to see how it works, and to try it"
+    bar = _top(items, room, ui, names[now['group']], line, [])
+    foot = _hint(items, x0, x1, y0, ui, "Point at a chemical to light up everything that it reacts with or turns into" if not lists else "Point at a reaction to read about it")
+    y0 += foot
+    if not lists:
+        _comb(under, mid, over, (x0, y0, x1, bar), ui)
+        _scroll(items, x1, y0, bar, ui)
+        return x0, y0, x1, bar
+    rows = _found()
+    edge, gap, least, tall = 28 * ui, 16 * ui, 340 * ui, 66 * ui
+    count = max(int((x1 - x0 - 2 * edge + gap) / (least + gap)), 1)
+    each = (x1 - x0 - 2 * edge - gap * (count - 1)) / count
+    now['most'] = max(math.ceil(len(rows) / count) * (tall + gap) - gap + 2 * edge - (bar - y0), 0.0)
+    for k, key in enumerate(rows):
+        x, y = x0 + edge + (k % count) * (each + gap), bar - edge + 6 * ui - tall - (k // count) * (tall + gap) + now['scroll']
+        if y > bar or y + tall < y0:
+            continue
+        come = _smooth((now['clock'] - now['opened'] - 0.012 * k) / 0.3)
+        under.fade = over.fade = come
+        _node(under, over, key, x, y - (1 - come) * 14 * ui, each, tall, ui)
+    under.fade = over.fade = 1.0
+    if not rows:
+        over.text(x0 + edge, (y0 + bar) / 2, "Nothing found. Try another word", 13 * ui, (*SOFT, 1))
     _scroll(items, x1, y0, bar, ui)
     return x0, y0, x1, bar
 
 
-def _middle(under, over, key, cx, cy, wide, s):
-    tall, r = 96 * s, 30 * s
-    x, y = cx - wide / 2, cy - tall / 2
-    for k in range(6, 0, -1):
-        o = k * 1.7 * s
-        under.fan(_panel(x - o, y - o - 2 * s, x + wide + o, y + tall + o - 2 * s, 14 * s + o), (*CYAN, 0.03))
-    ring = _panel(x, y, x + wide, y + tall, 14 * s)
-    under.fan(ring, (1, 1, 1, 1), low=(*_mix(WHITE, CYAN, 0.16), 1))
-    under.line(ring, (*CYAN, 1), True)
-    turn = 0 if bpy.context.window_manager.flow_guide_still else now['clock'] * 25
-    fx, fy = x + 14 * s + r, cy
-    for start in (0, 180):
-        under.line([(fx + r * math.cos(math.radians(start + turn + 4.3 * j)), fy + r * math.sin(math.radians(start + turn + 4.3 * j))) for j in range(31)], (*CYAN, 0.8))
-    _flask(over, fx - 18 * s, fy - 18 * s, 36 * s, paint_of(key), s, _solid(key))
-    left, room = fx + r + 10 * s, x + wide - fx - r - 20 * s
-    over.text(left, cy + 4 * s, over.fit(matter.pretty(key), 17 * s, room, 0, True), 17 * s, (*INK, 1), True)
-    for k, text in enumerate(over.wrap(name_of(key), 10 * s, room)[:2]):
-        over.text(left, cy - (12 + 13 * k) * s, over.fit(text, 10 * s, room), 10 * s, (*SOFT, 1))
+def _table(under, mid, over, items, room, ui):
+    """The periodic table in hexagons, with a readout in the gap at its top."""
+    x0, y0, x1, y1 = room
+    edge = 24 * ui
+    r = min((x1 - x0 - 2 * edge) / (18.5 * ROOT3), (y1 - y0 - 1.4 * edge) / 14.3)
+    now['most'] = 0.0
+    wide = ROOT3 * r
+    left, top = (x0 + x1) / 2 - 18.5 * wide / 2, (y0 + y1) / 2 + 14.3 * r / 2
+    at = lambda column, row: (left + (column - 0.5 + 0.5 * ((row - 1) % 2)) * wide, top - r - (row - 1) * 1.5 * r - (0.8 * r if row > 7 else 0))
+    age = now['clock'] - now['opened']
+    text = getattr(bpy.context.window_manager, 'flow_chem_search', "").lower().split()
+    hub, hot = _hub('ELEMENT')
+    kin = {e.symbol for key in elements.holding(hub) for e, _n in elements.inside(key)} - {hub} if hub else set()
+    spots = {e.symbol: at(e.column, e.row) for e in elements.TABLE}
+    if hub:
+        for other in kin:
+            holo.beam(mid, holo.bow(spots[hub], spots[other], r * 0.8), elements.KINDS[elements.FIND[other].kind][1], ui, 0.5 * hot, _beat(), True, 0.85 * hot)
+    for e in elements.TABLE:
+        x, y = spots[e.symbol]
+        come = _smooth((age - 0.03 * e.column - 0.02 * e.row) / 0.35)
+        if come <= 0:
+            continue
+        under.fade = over.fade = come
+        fits = all(w in f"{e.number} {e.symbol} {e.name} {elements.KINDS[e.kind][0]} {e.text}".lower() for w in text)
+        solid = (1.0 if e.symbol == hub or e.symbol in kin or not hub else 1 - 0.5 * hot) * (1.0 if fits else 0.25)
+        _hex(under, over, 'ELEMENT', e.symbol, x, y, r * 0.95 * (0.7 + 0.3 * come), CYAN, ui, max(_lit(('ELEMENT', e.symbol)), 0.5 * hot if e.symbol in kin else 0.0), solid, action='ELEMENT')
+    under.fade = over.fade = _smooth((age - 0.35) / 0.3)
+    # Where the two rows below belong
+    for row, name in ((6, "57 to 71"), (7, "89 to 103")):
+        x, y = at(3, row)
+        tone = elements.KINDS['LANTHANIDE' if row == 6 else 'ACTINIDE'][1]
+        under.line(holo.hexagon(x, y, r * 0.86), (*tone, 0.5), True)
+        size = r * 0.2
+        holo.words(over, x, y - size * 0.35, name, size, r * 1.6, (*_mix(tone, INK, 0.4), 1), lines=1)
+    # The readout
+    a, c = at(3, 2)[0] - wide * 0.45, at(12, 1)[0] + wide * 0.4
+    d, b = top - r * 0.1, at(4, 4)[1] + r * 1.3
+    if d - b > 74 * ui:
+        items.fade = under.fade
+        _reads(items, items, hub if hot > 0.02 else None, a, b, c, d, ui)
+        items.fade = 1.0
+    under.fade = over.fade = 1.0
+
+
+def _reads(under, over, symbol, x0, y0, x1, y1, ui):
+    """What the table says about the element below the mouse, or else what its colors mean."""
+    tall = y1 - y0
+    s = min(max(tall / (190 * ui), 0.62), 1.35) * ui
+    e = elements.FIND.get(symbol)
+    tone = elements.KINDS[e.kind][1] if e else CYAN
+    holo.panel(under, x0, y0, x1, y1, tone, s, 0.3 if e else 0.0, 14)
+    holo.scale(under, x0 + 20 * s, y1 - 4 * s, x0 + (x1 - x0) * 0.6, tone, s, 0.35)
+    if e is None:
+        over.text(x0 + 22 * s, y1 - 32 * s, "KINDS OF ELEMENTS", 11 * s, (*INK, 1), True, apart=1.4 * s)
+        rows = list(elements.KINDS.items())
+        each, step = (x1 - x0 - 44 * s) / 2, (tall - 58 * s) / 5
+        for k, (key, (name, color)) in enumerate(rows):
+            x, y = x0 + 22 * s + (k // 5) * each, y1 - 46 * s - (k % 5 + 0.5) * step
+            holo.cell(under, x + 9 * s, y, 9 * s, color, 0.0, 0.0, 0.45, deep=False)
+            over.text(x + 26 * s, y - 4 * s, over.fit(name, 11 * s, each - 60 * s), 11 * s, (*_mix(INK, SOFT, 0.2), 1))
+        return
+    q = min(tall * 0.36, (x1 - x0) * 0.16)
+    cx, cy = x0 + q + 24 * s, (y0 + y1) / 2 - 2 * s
+    holo.shells(under, over, cx, cy, q, e.shells, tone, 0.0 if _still() else now['clock'], s)
+    over.text(cx - over.wide(e.symbol, q * 0.42, 0, True) / 2, cy - q * 0.15, e.symbol, q * 0.42, (*INK, 1), True)
+    left, room = cx + q + 24 * s, x1 - cx - q - 42 * s
+    over.text(left, y1 - 36 * s, over.fit(e.name, 19 * s, room, 0, True), 19 * s, (*INK, 1), True)
+    over.text(left, y1 - 52 * s, over.fit(f"{elements.KINDS[e.kind][0].upper()}   NUMBER {e.number}", 8.5 * s, room, 0, True), 8.5 * s, (*_mix(tone, INK, 0.35), 1), True)
+    held, now_ = elements.holding(symbol), elements.state(e)
+    x = left
+    for label, value in (("Weight", elements.weight(e)), ("In a room", (now_ or "not known").capitalize()), ("In the library", f"{len(held)} chemicals" if len(held) != 1 else "1 chemical")):
+        x = holo.readout(over, x, y1 - 84 * s, label, value, tone, s, 12) + 24 * s
+    y = y1 - 100 * s
+    for line in over.wrap(e.text, 10.5 * s, room)[:max(int((y - y0 - 6 * s) / (15 * s)), 0)]:
+        y -= 15 * s
+        over.text(left, y, line, 10.5 * s, (*_mix(INK, SOFT, 0.35), 1))
+
+
+# ---- the web of one chemical, or of one element
+
+def _weave(kind, what):
+    """A new web, or the one of now if the hexagon lies in it."""
+    web = chem_web.Web(kind, what, around, now['clock'])
+    if kind == 'ELEMENT':
+        web.open((0, 0), now['clock'], elements.holding(what))
+    else:
+        web.open((0, 0), now['clock'])
+    old = _last.get((kind, what))
+    now.update(web=web, start=old, aim=None)
+    return web
+
+
+def _frame(room, ui):
+    """Set where the view should go: all of the web while that stays readable, or else what was opened last."""
+    x0, y0, x1, y1 = room
+    web = now['web']
+    fit = lambda box: min((x1 - x0) / (box[2] - box[0]), (y1 - y0) / (box[3] - box[1]))
+    whole, last = web.box(), web.opened[-1] if web.opened else None
+    least = 44 * ui
+    if fit(whole) < least and len(web.opened) > 1:
+        whole = web.box(last)
+    size = min(max(fit(whole), 31 * ui), 76 * ui)
+    cx, cy = (whole[0] + whole[2]) / 2, (whole[1] + whole[3]) / 2
+    if fit(whole) < size:       # more than fits, so the opened one stays in the middle
+        cx, cy = chem_web.spot(last or (0, 0))
+    now['aim'] = cx, cy, size
+    if now['view'] is None or now['start']:
+        old = now['start']
+        if old and x0 < old[0] < x1 and y0 < old[1] < y1:       # it glides from where it was
+            now['view'] = [((x0 + x1) / 2 - old[0]) / old[2], ((y0 + y1) / 2 - old[1]) / old[2], old[2]]
+        else:
+            now['view'] = [cx, cy, size * 0.8]
+        now['start'] = None
+    now['framed'] = web.version, id(web), round(x1 - x0), round(y1 - y0)
+
+
+def _webpage(under, mid, over, items, page, room, ui):
+    """The web: hexagons for chemicals and reactions, and beams between them. At the left what the opened one is."""
+    x0, y0, x1, y1 = room
+    element = page[1] if isinstance(page, tuple) else None
+    if element:
+        e = elements.FIND[element]
+        tone, title, line = elements.KINDS[e.kind][1], f"{e.symbol}   {e.name}", f"Element {e.number}   {elements.weight(e)} g/mol   {elements.KINDS[e.kind][0]}"
+        buttons = [("Back", 'BACK', 'BACK', "", CYAN), ("Periodic Table", 'BOOK', 'GROUP', 'TABLE', CYAN)]
+    else:
+        tone, poured = CYAN, page in glass
+        title, line = f"{matter.pretty(page)}   {name_of(page)}" if name_of(page) != page else page, "   ".join(t for t in _facts(page) if t)
+        buttons = [("Back", 'BACK', 'BACK', "", CYAN), ("In the Glass" if poured else "Put in the Glass", 'CHECK' if poured else 'PLUS', 'POUR', page, GREEN if poured else CYAN)]
+    bar = _top(items, room, ui, title, line, buttons, tone)
+    want = _want(page)
+    web = now['web']
+    if web is None or not any((web.cells[at].kind, web.cells[at].what) == want for at in web.opened if at in web.cells):
+        web = _weave(*want)
+    alone = len(web.cells) == 1
+    foot = _hint(items, x0, x1, y0, ui, ("Click a chemical to see what it does" if element else "Click a chemical to open it outward, a reaction to try it") + ". Drag to move, and zoom with the wheel" if not alone else
+                 "No chemical of the library holds it" if element else "A dye. It only shows the pH" if page in matter.INDICATORS else "The library has no reaction with it")
+    low, side = y0 + foot, 0
+    if x1 - x0 > 820 * ui and bar - low > 250 * ui:
+        side = 268 * ui
+        _side(items, page, x0 + 28 * ui, low + 8 * ui, x0 + 28 * ui + side, bar - 20 * ui, tone, ui)
+        side += 28 * ui
+    box = x0, low, x1, bar         # the web goes on behind the pane
+    inner = x0 + side + 22 * ui, low + 12 * ui, x1 - 22 * ui, bar - 14 * ui
+    if now.get('framed') != (web.version, id(web), round(inner[2] - inner[0]), round(inner[3] - inner[1])):
+        _frame(inner, ui)
+    vx, vy, size = now['view']
+    mx, my = (inner[0] + inner[2]) / 2, (inner[1] + inner[3]) / 2
+    now['middle'] = mx, my
+    clock, where = now['clock'], {}
+    if alone and element:
+        q = min(inner[2] - inner[0], inner[3] - inner[1]) * 0.40
+        holo.dial(under, mx, my, q * 1.08, tone, 0.0 if _still() else clock, ui)
+        holo.shells(under, over, mx, my, q, elements.FIND[element].shells, tone, 0.0 if _still() else clock, ui * 1.4, _smooth((clock - now['opened']) / 0.8))
+        over.text(mx - over.wide(element, q * 0.36, 0, True) / 2, my - q * 0.13, element, q * 0.36, (*INK, 1), True)
+        return box
+
+    def place(at):
+        """Where a hexagon is on the screen, on its way out of the one that it hangs on."""
+        if at not in where:
+            cell = web.cells[at]
+            x, y = chem_web.spot(at)
+            x, y = mx + (x - vx) * size, my + (y - vy) * size
+            come = 1.0
+            if cell.source is not None and cell.source in web.cells:
+                sx, sy, _k = place(cell.source)
+                come = _smooth((clock - cell.born - 0.12 - 0.018 * cell.order - (0.1 if cell.kind == 'CHEM' and cell.number is not None else 0)) / 0.45)
+                x, y = sx + (x - sx) * come, sy + (y - sy) * come
+            where[at] = x, y, come
+        return where[at]
+    chosen = now['pick'][1] if now['pick'] and now['pick'][0] == 'CELL' else None
+    if chosen in web.cells:
+        now['lit'] = chosen
+    lit_at = now['lit'] if now['lit'] in web.cells else None
+    hot = _lit(('CELL', lit_at)) if lit_at is not None else 0.0
+    chain = web.chain(lit_at) if hot > 0 else set()
+    same = web.cells[lit_at].what if hot > 0 and web.cells[lit_at].kind == 'CHEM' else None
+    beat = _beat()
+    opened = set(web.opened)
+    for at, cell in web.cells.items():
+        if cell.source is None or cell.source not in web.cells:
+            continue
+        x, y, come = place(at)
+        sx, sy, _k = place(cell.source)
+        color = TONES[links()[cell.number][0][1]] if cell.number is not None else tone
+        on = hot if at in chain and cell.source in chain else 0.0
+        fade = come * (1.0 if on or not chain else 1 - 0.45 * hot)
+        far = cell.kind == 'REACTION' or cell.number is None
+        points = holo.bent((sx, sy), (x, y), size * 0.86) if far else [(sx, sy), (x, y)]
+        if far:
+            holo.beam(under, points, color, ui, max(on, 0.15), beat if on > 0.2 or len(web.cells) < 60 else None, cell.way > 0, fade)
+    for at, cell in web.cells.items():
+        x, y, come = place(at)
+        if come <= 0.01 or not (box[0] - size < x < box[2] + size and box[1] - size < y < box[3] + size):
+            continue
+        color = TONES[links()[cell.number][0][1]] if cell.number is not None else tone if cell.source is None or cell.kind == 'ELEMENT' else GROUP_TONES.get(group_of(cell.what), CYAN)
+        own = _lit(('CELL', at))
+        lit = max(own, 0.55 * hot if at in chain else 0.0, 0.8 * hot if same and cell.what == same else 0.0, 0.35 if at in opened else 0.0)
+        solid = 1.0 if at in chain or at in opened or not chain or cell.what == same else 1 - 0.45 * hot
+        mid.fade = over.fade = come
+        scale_ = 0.95 * (0.6 + 0.4 * come)
+        if at in opened:
+            holo.dial(mid, x, y, size * 1.24, tone, 0.0 if beat is None else clock, ui, 0.9)
+        _hex(mid, over, cell.kind, cell.what, x, y, size * scale_, color, ui, lit, solid, action='CELL', own=at, more=0 if at in opened else cell.more)
+        if cell.number is not None and cell.kind == 'CHEM' and come > 0.9:
+            sx, sy, _k = place(cell.source)
+            a, b = ((sx, sy), (x, y)) if cell.way > 0 else ((x, y), (sx, sy))
+            holo.chevron(over, a, b, size * 0.13, (*_mix(color, INK, 0.15), 0.95 * solid))
+    mid.fade = over.fade = 1.0
+    return box
+
+
+def _side(pen, page, x0, y0, x1, y1, tone, ui):
+    """The pane beside the web, on what was opened."""
+    age, beat = now['clock'] - now['opened'], 0.0 if _still() else now['clock']
+    come = _smooth(age / 0.35)
+    pen.fade = come
+    x0, x1 = x0 - (1 - come) * 24 * ui, x1 - (1 - come) * 24 * ui
+    floor, tall = y0, y1 - y0
+    q = min(62 * ui, tall * 0.13)
+    room = x1 - x0 - 40 * ui
+    if isinstance(page, tuple):
+        e = elements.FIND[page[1]]
+        text, facts, parts = e.text, elements.facts(e)[3:], []
+    else:
+        text, facts, parts = nice(text_of(page)), _known_facts(page), elements.inside(page)
+    size, step = 11.5 * ui, 16.5 * ui
+    lines, r = pen.wrap(text, size, room), min(31 * ui, room / (max(len(parts), 1) * ROOT3 + 0.2))
+    needs = 26 * ui + 2.24 * q + 14 * ui + (2 * r + 60 * ui if parts else 0) + 14 * ui + step * len(lines) + 32 * ui * len(facts) + 22 * ui
+    y0 = max(floor, y1 - needs)
+    pen.spot(x0, y0, x1, y1, 'PANE')
+    holo.panel(pen, x0, y0, x1, y1, tone, ui, 0.0, 14, sweep=age / 0.9 if age < 0.9 else None)
+    holo.scale(pen, x0 + 22 * ui, y1 - 4 * ui, x1 - 70 * ui, tone, ui, 0.35)
+    left = x0 + 20 * ui
+    cx, cy = (x0 + x1) / 2, y1 - 26 * ui - q * 1.12
+    holo.dial(pen, cx, cy, q, tone, beat, ui)
+    if isinstance(page, tuple):
+        holo.shells(pen, pen, cx, cy, q * 0.86, e.shells, tone, beat, ui, _smooth(age / 0.7))
+        pen.text(cx - pen.wide(e.symbol, q * 0.4, 0, True) / 2, cy - q * 0.14, e.symbol, q * 0.4, (*INK, 1), True)
+    else:
+        holo.orb(pen, cx, cy, q * 0.5, paint_of(page), _look(page), tone)
+    y = cy - q * 1.12 - 14 * ui
+    if parts and y - y0 > 150 * ui:
+        pen.text(left, y - 8 * ui, "MADE OF", 8.5 * ui, (*_mix(tone, INK, 0.3), 1), True, apart=1.2 * ui)
+        y -= 20 * ui + r
+        x = cx - (len(parts) - 1) * ROOT3 * r / 2
+        for e, n in parts:
+            _hex(pen, pen, 'ELEMENT', e.symbol, x, y, r * 0.94, tone, ui, _lit(('ELEMENT', e.symbol)), count=n, action='ELEMENT')
+            x += ROOT3 * r
+        y -= r + 16 * ui
+        share = [(e, n * e.weight) for e, n in parts]
+        total, x = sum(w for _e, w in share), left
+        for e, w in share:          # how much of the weight each one is
+            wide = room * w / total
+            pen.box(x, y, x + max(wide - 1.5 * ui, 1), y + 5 * ui, (*elements.KINDS[e.kind][1], 0.85), low=(*_mix(elements.KINDS[e.kind][1], WHITE, 0.35), 0.85))
+            text_ = f"{e.symbol} {100 * w / total:.0f}%"
+            if pen.wide(text_, 8 * ui) < wide - 5 * ui:
+                pen.text(x, y - 11 * ui, text_, 8 * ui, (*SOFT, 1))
+            x += wide
+        y -= 24 * ui
+    if y - y0 > 40 * ui:
+        pen.line([(left, y), (x1 - 20 * ui, y)], (*tone, 0.4))
+    y -= 6 * ui
+    for line in lines:
+        if y - step < y0 + 12 * ui:
+            break
+        y -= step
+        pen.text(left, y, line, size, (*_mix(INK, SOFT, 0.3), 1))
+    y -= 8 * ui
+    for label, value in facts:
+        if y - 32 * ui < y0 + 8 * ui:
+            break
+        y -= 32 * ui
+        holo.readout(pen, left, y, label, value, tone, ui, 12, room)
+    pen.fade = 1.0
 
 
 def _reaction(under, over, body, front, items, number, room, ui):
@@ -593,31 +919,38 @@ def _reaction(under, over, body, front, items, number, room, ui):
                                                            ("Try It in a New Tank", 'CHEMICAL', 'TRY', number, WARM)] if not cell else
                [("Back", 'BACK', 'BACK', "", CYAN), ("Build It with Electrodes", 'VOLTS', 'TRY', number, WARM)], tone)
     edge, age = 28 * ui, now['clock'] - now['opened']
-    chips = [(k, n) for k, n in left.items()] + [None] + [(k, n) for k, n in right.items()]
-    wide, sign, tall = 150 * ui, 30 * ui, 56 * ui
-    total = (len(chips) - 1) * wide + (len(chips) - 3) * sign + 60 * ui
-    s = min((x1 - x0 - 2 * edge) / total, 1.25)
-    wide, sign, tall = wide * s, sign * s, tall * s
-    x, y = x0 + edge, bar - 30 * ui - tall + now['scroll']
-    for k, one_ in enumerate(chips):
-        come = _smooth((age - 0.06 * k) / 0.3)
+    # The equation as hexagons: what goes in, the reaction with its rings, and what comes out
+    r = 60 * ui
+    apart = 2.55
+    units = (len(left) + len(right) - 2) * apart + 2 * 3.9 + 2 * ROOT3 / 2 + 0.2
+    r = min(r, (x1 - x0 - 2 * edge) / units)
+    tall = 2.6 * r
+    y, beat = bar - 20 * ui - tall / 2 + now['scroll'], _beat()
+    x = (x0 + x1) / 2 - units * r / 2 + ROOT3 / 2 * r + 0.1 * r
+    middle = x + ((len(left) - 1) * apart + 3.9) * r
+    for side, way in ((left, 1), (right, -1)):
+        if way < 0:
+            x = middle + 3.9 * r
+        ends = [x + k * apart * r for k in range(len(side))]
+        come = _smooth((age - (0.05 if way > 0 else 0.4)) / 0.4)
+        near = ends[-1] if way > 0 else ends[0]
+        glide = lambda px: middle + (px - middle) * (0.75 + 0.25 * come)
         under.fade = over.fade = come
-        if one_ is None:
-            mid, a, b = y + tall / 2, x + 8 * ui * s, x + 52 * ui * s
-            flow = 0.0 if bpy.context.window_manager.flow_guide_still else (now['clock'] * 0.6) % 1.0
-            over.box(a, mid - 1.5 * ui * s, b, mid + 1.5 * ui * s, (*tone, 1))
-            over.fan([(b, mid - 8 * ui * s), (b + 9 * ui * s, mid), (b, mid + 8 * ui * s)], (*tone, 1))
-            over.circle(a + (b - a) * flow, mid, 4 * ui * s, (*tone, 1), 14)
-            x += 70 * ui * s
-            continue
-        name, n = one_
-        _chip(under, over, name, x, y, wide, tall, s * ui, tone, n)
-        x += wide
-        if k + 1 < len(chips) and chips[k + 1] is not None:
-            over.text(x + sign / 2 - 5 * ui * s, y + tall / 2 - 6 * ui * s, "+", 17 * ui * s, (*SOFT, 1), True)
-            x += sign
+        points = [(glide(near) + way * r * 0.85, y), (middle - way * r * 1.25, y)]
+        holo.beam(under, points if way > 0 else points[::-1], tone, ui, 0.8, beat)
+        hx = (glide(near) + middle) / 2 - (0.12 * r)
+        for k in range(3):
+            holo.chevron(over, (hx + k * 0.22 * r - r, y), (hx + k * 0.22 * r + r, y), r * 0.13, (*_mix(tone, INK, 0.1), 0.35 + 0.3 * k))
+        for k, ((name, n), px) in enumerate(zip(side.items(), ends)):
+            _hex(under, over, 'CHEM', name, glide(px), y, r, GROUP_TONES.get(group_of(name), CYAN), ui, _lit(('CHEM', name)), count=n, action='CHEM')
+            if k:
+                over.text(glide(px) - apart * r / 2 - over.wide("+", r * 0.4) / 2, y - r * 0.13, "+", r * 0.4, (*SOFT, 1), True)
+    under.fade = over.fade = _smooth(age / 0.3)
+    holo.dial(under, middle, y, r * 1.22, tone, beat or 0.0, ui)
+    _hex(under, over, 'REACTION', number, middle, y, r, tone, ui, 0.35)
     under.fade = over.fade = 1.0
-    blocks, high = [], y - 24 * ui
+    y -= tall / 2
+    blocks, high = [], y - 16 * ui
     count, gap = max(min(int((x1 - x0 - 2 * edge) / (330 * ui)), 3), 1), 18 * ui
     each = (x1 - x0 - 2 * edge - gap * (count - 1)) / count
     inner = each - 32 * ui
@@ -656,11 +989,11 @@ def _reaction(under, over, body, front, items, number, room, ui):
     if after:
         def leads(x, y, right_):
             for k, other in enumerate(after):
-                low = y - 8 * ui - (k + 1) * 46 * ui
-                _node(body, front, other, x, low, right_ - x, 40 * ui, ui)
-        blocks.append(("What the products lead to", "連鎖", 'LINKS', VIOLET, 35 * ui + 46 * ui * len(after) + 20 * ui, leads))
+                low = y - 6 * ui - (k + 1) * 54 * ui
+                _node(body, front, other, x - 4 * ui, low, right_ - x + 4 * ui, 48 * ui, ui)
+        blocks.append(("What the products lead to", "連鎖", 'LINKS', VIOLET, 35 * ui + 54 * ui * len(after) + 22 * ui, leads))
     long = guide.columns(body, front, blocks, x0 + edge, each, gap, min(count, len(blocks)), y0, high, age, 0.0, ui)
-    now['most'] = max(30 * ui + tall + 24 * ui + long + edge - (bar - y0), 0.0)
+    now['most'] = max(20 * ui + tall + 16 * ui + long + edge - (bar - y0), 0.0)
     _scroll(items, x1, y0, bar, ui)
     return x0, y0, x1, bar
 
@@ -765,7 +1098,7 @@ def draw():
         bpy.app.timers.register(_animate, first_interval=0.02)
     ui, region = context.preferences.system.ui_scale, context.region
     x0, y0, x1, y1 = margins(context)
-    back, under, over, items, body, front = (Canvas(ui) for _ in range(6))
+    back, under, mid, over, items, body, front = (Canvas(ui) for _ in range(7))
     guide.backdrop(back, 0, 0, region.width, region.height, now['clock'])
     rail = RAIL * ui if x1 - x0 > 760 * ui else 0
     if rail:
@@ -773,18 +1106,19 @@ def draw():
     low = y0 + SHELF * ui if glass and y1 - y0 > 330 * ui else y0
     room, page = (x0 + rail, low, x1, y1), now['page']
     if page is None:
-        box = _home(under, over, items, room, ui)
+        box = _home(under, mid, over, items, room, ui)
     elif isinstance(page, int):
         box = _reaction(under, over, body, front, items, page, room, ui)
     else:
-        box = _map(under, over, items, page, room, ui)
+        box = _webpage(under, mid, over, items, page, room, ui)
     over.cut(box)
     if low > y0:
         _shelf(items, x0 + rail, x1, y0, ui)
     back.draw(1.0)
     under.draw(1.4, clip=box)
+    mid.draw(1.4, clip=box)
     over.draw(1.4, clip=box)
-    if page is not None:
+    if isinstance(page, int):
         body.draw(1.2, clip=box)
         front.draw(1.4, clip=box)
     items.draw(1.4)
@@ -796,7 +1130,7 @@ def draw():
 # ---- movement
 
 def step(seconds):
-    """Move everything on by that many seconds. Returns whether anything still moves."""
+    """Move everything on by that many seconds. Returns how many pictures a second that takes, fewer while only light runs along the beams."""
     now['clock'] += seconds
     busy, near = False, 1 - math.exp(-seconds * 11)
     if now['pick']:
@@ -814,10 +1148,21 @@ def step(seconds):
     now['goal'] = min(max(now['goal'], 0.0), now['most'])
     move = now['goal'] - now['scroll']
     now['scroll'] = now['goal'] if abs(move) < 0.5 else now['scroll'] + move * (1 - math.exp(-seconds * 16))
+    if now['aim'] and now['view']:
+        size, near = now['view'][2], 1 - math.exp(-seconds * 7)
+        for k, goal in enumerate(now['aim']):
+            apart = goal - now['view'][k]
+            if abs(apart) * (size if k < 2 else 1) > 0.4:
+                now['view'][k] += apart * near
+                busy = True
+            else:
+                now['view'][k] = goal
     still = bpy.context.window_manager.flow_guide_still
     fizzes = bool(glass) and sum(test(glass)['gases'].values()) > 0.02
-    return busy or abs(move) >= 0.5 or now['clock'] - now['opened'] < 1.2 or now['clock'] - now['note'][2] < 8 and bool(now['note'][0]) or \
-        not still and (now['page'] is not None or fizzes)
+    if busy or abs(move) >= 0.5 or now['clock'] - now['opened'] < 1.2 or now['drag']:
+        return 30
+    noted = now['clock'] - now['note'][2] < 8 and bool(now['note'][0])
+    return 15 if noted or not still and (now['page'] is not None or fizzes or _under() is not None) else 0
 
 
 def _animate():
@@ -828,7 +1173,7 @@ def _animate():
     now['tick'] = at
     if busy:
         redraw()
-    return 1 / 30 if busy else 0.25
+    return 1 / busy if busy else 0.25
 
 
 # ---- what the buttons do
@@ -836,10 +1181,42 @@ def _animate():
 def go(page=None, back=True):
     """Open a chemical, a reaction by its number, or with None the list."""
     if back and page is not None and now['page'] != page:
-        now['back'].append(now['page'])
+        now['back'].append((now['page'], now['web'], len(now['web'].opened) if now['web'] else 0))
         del now['back'][:-30]
-    now.update(page=page, scroll=0.0, goal=0.0, pick=None, opened=now['clock'])
+    now.update(page=page, scroll=0.0, goal=0.0, pick=None, drag=None, opened=now['clock'])
     redraw()
+
+
+def _return():
+    """One step back, with the web as it was."""
+    page, web, steps = now['back'].pop() if now['back'] else (None, None, 0)
+    while web and len(web.opened) > max(steps, 1):
+        web.close()
+    go(page, False)
+    now.update(web=web, framed=None, start=None)
+
+
+def _open(at):
+    """A click on a hexagon of the web. A chemical opens outward from its place."""
+    web = now['web']
+    cell = web.cells.get(at) if web else None
+    if cell is None:
+        return
+    if cell.kind == 'REACTION':
+        go(cell.what)
+    elif cell.kind == 'CHEM' and at not in web.opened:
+        go(cell.what)
+        if web.root[0] == 'CHEM' and len(web.cells) < chem_web.FULL:
+            web.open(at, now['clock'])
+        else:
+            _weave('CHEM', cell.what)
+    elif (cell.kind, cell.what) != _want(now['page']):
+        go(cell.what)
+        now['framed'] = None
+
+
+def _want(page):
+    return page if isinstance(page, tuple) else ('CHEM', page)
 
 
 def usual(key):
@@ -909,6 +1286,10 @@ def click(context, action, what):
     try:
         if action == 'CHEM':
             go(what)
+        elif action == 'CELL':
+            _open(what)
+        elif action == 'ELEMENT':
+            go(('ELEMENT', what))
         elif action == 'REACTION':
             go(what)
         elif action == 'GROUP':
@@ -916,7 +1297,7 @@ def click(context, action, what):
             now['back'].clear()
             go()
         elif action == 'BACK':
-            go(now['back'].pop() if now['back'] else None, False)
+            _return()
         elif action == 'POUR':
             if what in glass:
                 del glass[what]
@@ -983,7 +1364,8 @@ class FLOW_OT_chemistry(bpy.types.Operator):
     page: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
 
     def execute(self, context):
-        page = matter.find(self.page) if self.page else None
+        element = elements.find(self.page) if self.page else None
+        page = matter.find(self.page) or (('ELEMENT', element.symbol) if element else None) if self.page else None
         return {'FINISHED'} if show(context, page) else {'CANCELLED'}
 
 
@@ -1025,7 +1407,34 @@ class FLOW_OT_chemistry_watch(bpy.types.Operator):
 
     def cancel(self, _context):
         FLOW_OT_chemistry_watch.seen = -1.0
-        now['pick'] = None
+        now['pick'] = now['drag'] = None
+
+    def _move(self, spot, pick, event):
+        """Drag the web, and zoom it around the mouse. Returns whether the event was for that."""
+        kind, drag = event.type, now['drag']
+        if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE'}:
+            ui = bpy.context.preferences.system.ui_scale
+            x, y, size = now['aim']
+            new = min(max(size * (1.15 if kind == 'WHEELUPMOUSE' else 1 / 1.15), 18 * ui), 130 * ui)
+            dx, dy = (a - b for a, b in zip(spot, now['middle']))
+            now['aim'] = x + dx / size - dx / new, y + dy / size - dy / new, new
+            return True
+        if kind in {'LEFTMOUSE', 'MIDDLEMOUSE'}:
+            if event.value == 'PRESS' and (kind == 'MIDDLEMOUSE' or not pick):
+                now['drag'] = spot
+                return True
+            if event.value == 'RELEASE' and drag:
+                now['drag'] = None
+                return True
+        if drag and kind in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'}:
+            dx, dy = (spot[0] - drag[0]) / now['view'][2], (spot[1] - drag[1]) / now['view'][2]
+            now['view'][0] -= dx
+            now['view'][1] -= dy
+            now['aim'] = now['aim'][0] - dx, now['aim'][1] - dy, now['aim'][2]
+            now['drag'] = spot
+            self.area.tag_redraw()
+            return True
+        return False
 
     def modal(self, context, event):
         spot = self._over(context, event)
@@ -1040,6 +1449,8 @@ class FLOW_OT_chemistry_watch(bpy.types.Operator):
             now['pick'] = pick
             self.area.tag_redraw()
         kind = event.type
+        if now['page'] is not None and not isinstance(now['page'], int) and now['view'] and now['aim'] and self._move(spot, pick, event):
+            return {'RUNNING_MODAL'}
         if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN'}:
             move = 90 * context.preferences.system.ui_scale * (1 if kind == 'WHEELDOWNMOUSE' else -1)
             now['goal'] += event.mouse_y - event.mouse_prev_y if kind == 'TRACKPADPAN' else move
@@ -1076,7 +1487,7 @@ _handles, _keys = [], []
 
 def start():
     bpy.types.WindowManager.flow_chem_search = bpy.props.StringProperty(
-        name="Search", description="Find chemicals by a name, a formula or any word on their page", update=_search, options={'SKIP_SAVE', 'TEXTEDIT_UPDATE'})
+        name="Search", description="Find chemicals, reactions or elements by a name, a formula or any word on their page", update=_search, options={'SKIP_SAVE', 'TEXTEDIT_UPDATE'})
     if not bpy.app.background:
         _handles.append(bpy.types.SpaceNodeEditor.draw_handler_add(draw, (), 'WINDOW', 'POST_PIXEL'))
     keys = bpy.context.window_manager.keyconfigs.addon
@@ -1098,8 +1509,8 @@ def stop():
     for handle in _handles:
         bpy.types.SpaceNodeEditor.draw_handler_remove(handle, 'WINDOW')
     _handles.clear()
-    now.update(page=None, pick=None)
+    now.update(page=None, pick=None, web=None, view=None, aim=None, start=None, framed=None, lit=None, hub=None, drag=None)
     now['back'].clear()
-    for store in (_canvas, _ease, _tests, _made, glass):
+    for store in (_canvas, _ease, _tests, _made, _last, glass, elements._made, holo._combs):
         store.clear()
     del bpy.types.WindowManager.flow_chem_search
