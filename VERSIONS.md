@@ -37,3 +37,4 @@ Oldest first, with UTC times. `tools/build_zip.py --ref` takes the names in the 
 | v0.22.0 | 7575d99c75bb | 2026-12-28 23:48 | SimBlend 0.22.0: updater |
 | v0.23.0 | 7e3a467f8602 | 2026-12-29 02:01 | SimBlend 0.23.0: Chemistry tab |
 | v0.24.0 | 9b9df6b9f71f | 2026-12-29 02:56 | SimBlend 0.24.0: chemistry web and periodic table |
+| v0.25.0 | 1fc20ec0a2f7 | 2026-12-29 04:25 | SimBlend 0.25.0: smoother Live and faster drawing |
