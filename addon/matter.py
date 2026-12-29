@@ -13,16 +13,18 @@ KJ = 4.184      # in one kcal, which is what [W] counts in
 # Every substance in water is a family that trades H+ (and water) within itself at once, and all families are counted whole.
 # (formula, charge, H+ given off since the first one, log K of that, its enthalpy), [W]. The first has the most H+.
 FAMILIES = {
-    'Na+': [('Na+', 1, 0, 0, 0)], 'K+': [('K+', 1, 0, 0, 0)], 'Ca2+': [('Ca2+', 2, 0, 0, 0)], 'Mg2+': [('Mg2+', 2, 0, 0, 0)],
-    'Ba2+': [('Ba2+', 2, 0, 0, 0)], 'Mn2+': [('Mn2+', 2, 0, 0, 0)], 'Ag+': [('Ag+', 1, 0, 0, 0)],
+    'Na+': [('Na+', 1, 0, 0, 0)], 'K+': [('K+', 1, 0, 0, 0)],
+    'Ca2+': [('Ca2+', 2, 0, 0, 0), ('CaOH+', 1, 1, -12.78, 64.0)], 'Mg2+': [('Mg2+', 2, 0, 0, 0), ('MgOH+', 1, 1, -11.44, 15.952 * KJ)],
+    'Ba2+': [('Ba2+', 2, 0, 0, 0), ('BaOH+', 1, 1, -13.47, 60.0)], 'Mn2+': [('Mn2+', 2, 0, 0, 0), ('MnOH+', 1, 1, -10.59, 14.4 * KJ)], 'Ag+': [('Ag+', 1, 0, 0, 0)],
     'Fe2+': [('Fe2+', 2, 0, 0, 0), ('FeOH+', 1, 1, -9.5, 13.2 * KJ)],
     'Fe3+': [('Fe3+', 3, 0, 0, 0), ('FeOH2+', 2, 1, -2.19, 10.4 * KJ), ('Fe(OH)2+', 1, 2, -5.67, 17.1 * KJ),
-             ('Fe(OH)4-', -1, 4, -21.6, 31.9 * KJ)],
+             ('Fe(OH)3', 0, 3, -12.56, 24.8 * KJ), ('Fe(OH)4-', -1, 4, -21.6, 31.9 * KJ)],
     'Al3+': [('Al3+', 3, 0, 0, 0), ('AlOH2+', 2, 1, -5.0, 11.49 * KJ), ('Al(OH)2+', 1, 2, -10.1, 26.9 * KJ),
-             ('Al(OH)4-', -1, 4, -22.7, 42.3 * KJ)],
-    'Cu2+': [('Cu2+', 2, 0, 0, 0), ('CuOH+', 1, 1, -8.0, 40.0), ('Cu(OH)42-', -2, 4, -39.6, 160.0)],
-    'Zn2+': [('Zn2+', 2, 0, 0, 0), ('ZnOH+', 1, 1, -8.96, 13.4 * KJ), ('Zn(OH)3-', -1, 3, -28.4, 125.0), ('Zn(OH)42-', -2, 4, -41.2, 170.0)],
-    'Pb2+': [('Pb2+', 2, 0, 0, 0), ('PbOH+', 1, 1, -7.71, 50.0), ('Pb(OH)3-', -1, 3, -28.06, 120.0)],
+             ('Al(OH)3', 0, 3, -16.9, 39.89 * KJ), ('Al(OH)4-', -1, 4, -22.7, 42.3 * KJ)],
+    'Cu2+': [('Cu2+', 2, 0, 0, 0), ('CuOH+', 1, 1, -8.0, 40.0), ('Cu(OH)2', 0, 2, -13.68, 80.0), ('Cu(OH)3-', -1, 3, -26.9, 120.0), ('Cu(OH)42-', -2, 4, -39.6, 160.0)],
+    'Zn2+': [('Zn2+', 2, 0, 0, 0), ('ZnOH+', 1, 1, -8.96, 13.4 * KJ), ('Zn(OH)2', 0, 2, -16.9, 90.0), ('Zn(OH)3-', -1, 3, -28.4, 125.0),
+              ('Zn(OH)42-', -2, 4, -41.2, 170.0)],
+    'Pb2+': [('Pb2+', 2, 0, 0, 0), ('PbOH+', 1, 1, -7.71, 50.0), ('Pb(OH)2', 0, 2, -17.12, 90.0), ('Pb(OH)3-', -1, 3, -28.06, 120.0)],
     'Cl-': [('Cl-', -1, 0, 0, 0)], 'Br-': [('Br-', -1, 0, 0, 0)], 'I-': [('I-', -1, 0, 0, 0)], 'NO3-': [('NO3-', -1, 0, 0, 0)],
     'MnO4-': [('MnO4-', -1, 0, 0, 0)], 'S2O32-': [('S2O32-', -2, 0, 0, 0)], 'S4O62-': [('S4O62-', -2, 0, 0, 0)],
     'Carbonate': [('CO2', 0, 0, 0, 0), ('HCO3-', -1, 1, -6.352, 2.177 * KJ), ('CO32-', -2, 2, -16.681, 5.738 * KJ)],
@@ -34,6 +36,23 @@ FAMILIES = {
     'Hypochlorite': [('HClO', 0, 0, 0, 0), ('ClO-', -1, 1, -7.53, 13.8)],
     **{name: [(name, 0, 0, 0, 0)] for name in ('O2', 'H2', 'Cl2', 'H2O2', 'I2', 'C6H12O6', 'C2H5OH', 'CH4N2O')},
 }
+# Ions that hold on to each other in water: (log K of the pair forming, its enthalpy), [W]. A pair of opposite charges of the same
+# size conducts nothing, and it leaves room for more of the solid to dissolve.
+PAIRS = {(plus, minus): (k, heat * KJ) for plus, rows in {
+    'Na+': (('CO32-', 1.27, 8.91), ('HCO3-', -0.25, -1.0), ('SO42-', 0.7, 1.12), ('HPO42-', 0.29, 0)),
+    'K+': (('SO42-', 0.85, 2.25), ('HPO42-', 0.29, 0)), 'NH4+': (('SO42-', 1.11, 0),),
+    'Ca2+': (('CO32-', 3.224, 3.545), ('HCO3-', 1.106, 2.69), ('SO42-', 2.25, 1.325), ('PO43-', 6.459, 3.1), ('HPO42-', 2.739, 3.3),
+             ('H2PO4-', 1.408, 3.4)),
+    'Mg2+': (('CO32-', 2.98, 2.713), ('HCO3-', 1.07, 0.79), ('SO42-', 2.37, 4.55), ('PO43-', 6.589, 3.1), ('HPO42-', 2.87, 3.3),
+             ('H2PO4-', 1.513, 3.4)),
+    'Ba2+': (('CO32-', 2.71, 3.55), ('HCO3-', 0.982, 5.56), ('SO42-', 2.7, 0)),
+    'Mn2+': (('Cl-', 0.61, 0), ('CO32-', 4.9, 0), ('HCO3-', 1.95, 0), ('SO42-', 2.25, 3.37)),
+    'Fe2+': (('Cl-', 0.14, 0), ('CO32-', 4.38, 0), ('HCO3-', 2.0, 0), ('SO42-', 2.25, 3.23), ('HPO42-', 3.6, 0), ('H2PO4-', 2.7, 0)),
+    'Fe3+': (('Cl-', 1.48, 5.6), ('SO42-', 4.04, 3.91), ('HPO42-', 5.43, 5.76), ('H2PO4-', 5.43, 0)), 'Al3+': (('SO42-', 3.5, 2.29),),
+    'Cu2+': (('CO32-', 6.73, 0), ('HCO3-', 2.7, 0), ('Cl-', 0.43, 8.65), ('SO42-', 2.31, 1.22)),
+    'Zn2+': (('CO32-', 5.3, 0), ('HCO3-', 2.1, 0), ('Cl-', 0.43, 7.79), ('SO42-', 2.37, 1.36)),
+    'Pb2+': (('CO32-', 7.24, 0), ('HCO3-', 2.9, 0), ('Cl-', 1.6, 4.38), ('SO42-', 2.75, 0)),
+    'Ag+': (('Cl-', 3.27, -2.68), ('SO42-', 1.29, 1.49))}.items() for minus, k, heat in rows}
 # Formation enthalpy of the first of each family in water, [C]
 HEAT = {'Na+': -240.1, 'K+': -252.4, 'Ca2+': -542.8, 'Mg2+': -466.9, 'Ba2+': -537.6, 'Mn2+': -220.8, 'Ag+': 105.6, 'Fe2+': -89.1,
         'Fe3+': -48.5, 'Al3+': -531.0, 'Cu2+': 64.8, 'Zn2+': -153.9, 'Pb2+': -1.7, 'Cl-': -167.2, 'Br-': -121.6, 'I-': -55.2,
@@ -68,8 +87,12 @@ SOLIDS = {
 METALS = ('Mg', 'Al', 'Zn', 'Fe', 'Cu', 'Ag')       # pieces that lie on the bottom
 DENSE = {'Mg': 1.74, 'Al': 2.7, 'Zn': 7.14, 'Fe': 7.87, 'Cu': 8.96, 'Ag': 10.5, 'MnO2': 5.0, 'CaO': 3.3, 'AgCl': 5.6, 'BaSO4': 4.5, 'PbI2': 6.2}
 
-# Gases: (family, member, mol/L at 1 atm, how fast that falls with warmth in K), [S]. The share of each in air.
-GASES = {'CO2': ('Carbonate', 'CO2', 3.4e-2, 2400), 'O2': ('O2', 'O2', 1.3e-3, 1500), 'H2': ('H2', 'H2', 7.8e-4, 500),
+# How much the enthalpy of a reaction grows with each degree, kJ/mol/K. Fitted to the curves of [W], within 0.015 of the log of K up to 95 C.
+BEND = {'HCO3-': -0.331, 'CO32-': -0.618, 'H2O': -0.167, 'CaCO3': -0.357, 'CaSO4(H2O)2': -0.208}
+
+# Gases: (family, member, mol/L at 1 atm, how fast that falls with warmth in K, how that bends), [S]. Oxygen after Benson and Krause,
+# as in the tables of the USGS, carbon dioxide after Plummer and Busenberg. The share of each in air.
+GASES = {'CO2': ('Carbonate', 'CO2', 3.417e-2, 2413, 19.5), 'O2': ('O2', 'O2', 1.272e-3, 1475, 22.9), 'H2': ('H2', 'H2', 7.8e-4, 500),
          'Cl2': ('Cl2', 'Cl2', 9.3e-2, 2300), 'NH3': ('Ammonia', 'NH3', 59.0, 4200)}
 AIR = {'O2': 0.2095, 'CO2': 4.2e-4}
 
@@ -117,7 +140,7 @@ CHEMICALS = {k: (n, _salt(w), s, h, t) for k, n, w, s, h, t in (
     ('NaHCO3', "Sodium bicarbonate", "Na+ Carbonate", S, -950.8, "Baking soda. A mild base that fizzes with every acid."),
     ('CaCO3', "Calcium carbonate", "CaCO3", S, None, "Chalk, limestone, eggshell and kettle scale. Hardly dissolves in water, but fizzes away in acid."),
     ('NaCl', "Sodium chloride", "Na+ Cl-", S, -411.2, "Table salt. Its ions make water conduct electricity."),
-    ('KCl', "Potassium chloride", "K+ Cl-", S, -436.5, "A salt used as fertilizer and in salt substitutes."),
+    ('KCl', "Potassium chloride", "K+ Cl-", S, -436.8, "A salt used as fertilizer and in salt substitutes."),
     ('CaCl2', "Calcium chloride", "Ca2+ 2*Cl-", S, -795.4, "Road salt and desiccant. Gives off much heat when it dissolves."),
     ('MgCl2', "Magnesium chloride", "Mg2+ 2*Cl-", S, -641.3, "The salt that makes sea water bitter. Very warm when it dissolves."),
     ('MgSO4', "Magnesium sulfate", "Mg2+ Sulfate", S, -1284.9, "Epsom salt, without the water in its crystals."),
@@ -127,7 +150,7 @@ CHEMICALS = {k: (n, _salt(w), s, h, t) for k, n, w, s, h, t in (
     ('KNO3', "Potassium nitrate", "K+ NO3-", S, -494.6, "A fertilizer. Hot water holds far more of it than cold water, so it forms crystals on cooling."),
     ('NH4Cl', "Ammonium chloride", "Ammonia Cl-", S, -314.4, "The electrolyte of old dry cells. Gets cold when it dissolves."),
     ('Ca(NO3)2', "Calcium nitrate", "Ca2+ 2*NO3-", S, -938.2, "A fertilizer that gives calcium and nitrate."),
-    ('BaCl2', "Barium chloride", "Ba2+ 2*Cl-", S, -855.0, "Shows sulfate, because it makes a white solid with it. Toxic."),
+    ('BaCl2', "Barium chloride", "Ba2+ 2*Cl-", S, -858.6, "Shows sulfate, because it makes a white solid with it. Toxic."),
     ('AgNO3', "Silver nitrate", "Ag+ NO3-", S, -124.4, "Shows chloride, because it makes a white solid with it. Stains the skin."),
     ('CuSO4', "Copper sulfate", "Cu2+ Sulfate", S, -771.4, "Bright blue in water. Used for copper plating and against algae. Harms fish."),
     ('CuCl2', "Copper chloride", "Cu2+ 2*Cl-", S, -220.1, "A blue-green copper salt."),
@@ -152,7 +175,7 @@ CHEMICALS = {k: (n, _salt(w), s, h, t) for k, n, w, s, h, t in (
     ('Cl2', "Chlorine", "Cl2", G, 0.0, "Kills germs in water at a few mg/L. The gas is toxic."),
     ('C6H12O6', "Glucose", "C6H12O6", S, -1273.3, "A sugar. Yeast turns it into alcohol and CO2."),
     ('C2H5OH', "Ethanol", "C2H5OH", L, -277.0, "Drinking alcohol, what yeast makes from sugar."),
-    ('CH4N2O', "Urea", "CH4N2O", S, -333.1, "A fertilizer and the main waste in urine. Gets cold when it dissolves."),
+    ('CH4N2O', "Urea", "CH4N2O", S, -334.2, "A fertilizer and the main waste in urine. Gets cold when it dissolves."),
     ('Mg', "Magnesium", "Mg", S, 0.0, "A light metal that gives away its electrons most easily of those here."),
     ('Al', "Aluminum", "Al", S, 0.0, "A metal that its oxide skin protects, until acid or lye takes the skin away."),
     ('Zn', "Zinc", "Zn", S, 0.0, "The metal that protects galvanized steel, and the negative side of many batteries."),

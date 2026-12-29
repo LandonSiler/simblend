@@ -89,30 +89,51 @@ class Water:
         self.sum[np.arange(len(rows)), self.of] = 1
         self.at = {label: k for k, label in enumerate(self.labels)}
         self.conduct = np.array([matter.CONDUCT.get(label, 0.0) for label in self.labels])
+        self.bend = np.array([matter.BEND.get(label, 0.0) for label in self.labels])
+        pairs = [(self.at[a], self.at[b], *v) for (a, b), v in matter.PAIRS.items() if a in self.at and b in self.at]
+        self.plus, self.minus = (np.array([p[k] for p in pairs], int) for k in (0, 1))
+        self.hold, self.warmth = (np.array([p[k] for p in pairs], float) for k in (2, 3))
+        self.zz = self.z[self.plus] + self.z[self.minus]        # charge of each pair
+        self.first_of = self.z[self.first][self.of] ** 2 - self.z ** 2
+        self.gave2 = self.gave ** 2
+        # Every member, pair, H+ and OH- has a log that is a sum of the logs of the first members and of the pH: these are the sums
+        n = len(names)
+        self.sums = np.zeros((len(rows) + len(pairs) + 2, n + 1))
+        self.sums[:len(rows), :n], self.sums[:len(rows), n] = self.sum, self.gave
+        self.sums[len(rows):-2] = self.sums[self.plus] + self.sums[self.minus]
+        self.sums[-2:, n] = -1, 1
+        self.cross = np.einsum('si,sj->sij', self.sums, self.sums).reshape(len(self.sums), -1)
+        self.to_plus, self.to_minus = (np.eye(len(rows))[k] for k in (self.plus, self.minus))
 
     def setup(self, celsius):
         """Constants at the temperature of every cell."""
         kelvin = np.clip(celsius, 0, 100) + 273.15
         self.shift = (1 / 298.15 - 1 / kelvin) * 1000 / GASR
         self.lnk = self.logk * LN10 + self.heat * self.shift[:, None]
-        self.lnw = matter.WATER[1] * LN10 + matter.WATER[2] * self.shift
+        self.curve = (np.log(kelvin / 298.15) + 298.15 / kelvin - 1) * 1000 / GASR
+        self.lnk += self.bend * self.curve[:, None]
+        self.lnw = matter.WATER[1] * LN10 + matter.WATER[2] * self.shift + matter.BEND['H2O'] * self.curve
+        self.lnp = self.hold * LN10 + self.warmth * self.shift[:, None]
+        self.tied = np.zeros((len(celsius), len(self.z)))       # log of all of a member over what of it is alone
         self.strength(np.zeros(len(celsius)))
 
     def strength(self, ionic):
         root = np.sqrt(np.clip(ionic, 0, 0.7))
         self.lng = -0.509 * LN10 * (root / (1 + root) - 0.3 * np.clip(ionic, 0, 0.7))      # Davies, for charge 1
         z = self.z
-        self.base = self.lnk + self.lng[:, None] * (z[self.first][self.of] ** 2 - z ** 2)
+        self.base = self.lnk + self.lng[:, None] * self.first_of
+        self.grip = self.lnp + self.lng[:, None] * (z[self.plus] ** 2 + z[self.minus] ** 2 - self.zz ** 2)
 
     def pick(self, rows):
         """The same for some of the cells."""
         out = object.__new__(Water)
-        out.__dict__.update(self.__dict__, shift=self.shift[rows], lnk=self.lnk[rows], lnw=self.lnw[rows], lng=self.lng[rows], base=self.base[rows])
+        out.__dict__.update(self.__dict__, shift=self.shift[rows], curve=self.curve[rows], lnk=self.lnk[rows], lnw=self.lnw[rows], lng=self.lng[rows], base=self.base[rows],
+                            lnp=self.lnp[rows], grip=self.grip[rows], tied=self.tied[rows])
         return out
 
     def share(self, total, ph):
-        """mol/L of every member."""
-        w = self.base + LN10 * ph[:, None] * self.gave
+        """mol/L of every member, with what of it is in pairs."""
+        w = self.base + LN10 * ph[:, None] * self.gave + self.tied
         w = np.exp(w - np.maximum.reduceat(w, self.first, axis=1)[:, self.of])
         return total[:, self.of] * w / np.add.reduceat(w, self.first, axis=1)[:, self.of]
 
@@ -121,8 +142,44 @@ class Water:
         ln = -LN10 * ph - self.lng
         return np.exp(ln), np.exp(self.lnw + LN10 * ph - self.lng)
 
+    def pairs(self, c):
+        """mol/L of every pair of ions."""
+        alone = c * np.exp(-self.tied)
+        return np.exp(self.grip) * alone[:, self.plus] * alone[:, self.minus]
+
     def balance(self, total, guess=None):
-        """The pH at which the charges cancel out, and mol/L of every member."""
+        """The pH at which the charges cancel out, and mol/L of every member. A pair counts half with either ion, as their charges add up."""
+        if not len(self.hold):
+            return self._charges(total, guess)
+        most, force = total[:, self.of], np.exp(self.grip)
+        if (force * np.maximum(most[:, self.plus], most[:, self.minus])).max(initial=0) < 1e-5:
+            self.tied[:] = 0
+            return self._charges(total, guess)
+        # Newton on the logs of the first members and the pH together. What is looked for is the lowest point of a bowl, so it can't miss it.
+        n = total.shape[1]
+        ph = np.full(len(total), 7.0) if guess is None else np.clip(guess, -1.4, 15.4)
+        whole, spot = np.maximum(total, 1e-30), np.arange(n + 1)
+        w = self.base + LN10 * ph[:, None] * self.gave + self.tied
+        top = np.maximum.reduceat(w, self.first, axis=1)
+        logs = np.empty((len(total), n + 1))
+        logs[:, :n] = np.log(whole) - top - np.log(np.add.reduceat(np.exp(w - top[:, self.of]), self.first, axis=1))
+        logs[:, n] = LN10 * ph
+        start = np.concatenate((self.base, self.grip + self.base[:, self.plus] + self.base[:, self.minus], -self.lng[:, None], (self.lnw - self.lng)[:, None]), axis=1)
+        goal = np.concatenate((whole, (total @ self.z[self.first])[:, None]), axis=1)
+        for _ in range(80):
+            c = np.exp(np.minimum(start + logs @ self.sums.T, 50))
+            slope = (c @ self.cross).reshape(-1, n + 1, n + 1)
+            size = 1 / np.sqrt(slope[:, spot, spot])
+            step = size * np.linalg.solve(slope * size[:, :, None] * size[:, None, :], ((goal - c @ self.sums) * size)[..., None])[..., 0]
+            most = np.abs(step).max(axis=1)
+            logs += step * np.minimum(1, 3 / np.maximum(most, 1e-30))[:, None]
+            if most.max(initial=0) < 1e-6:
+                break
+        ph, alone = logs[:, n] / LN10, np.exp(self.base + logs @ self.sums[:len(self.of)].T)
+        self.tied = np.log1p((force * alone[:, self.minus]) @ self.to_plus + (force * alone[:, self.plus]) @ self.to_minus)
+        return ph, alone * np.exp(self.tied)
+
+    def _charges(self, total, guess=None):
         n = len(total)
         low, high = np.full(n, -1.5), np.full(n, 15.5)
         ph = np.full(n, 7.0) if guess is None else np.clip(guess, -1.4, 15.4)
@@ -132,12 +189,12 @@ class Water:
             off = c @ self.z + h - oh
             low, high = np.where(off > 0, ph, low), np.where(off > 0, high, ph)
             mean = np.add.reduceat(c * self.gave, self.first, axis=1)
-            spread = np.add.reduceat(c * self.gave ** 2, self.first, axis=1) - mean ** 2 / np.maximum(total, 1e-300)
+            spread = np.add.reduceat(c * self.gave2, self.first, axis=1) - mean ** 2 / np.maximum(total, 1e-300)
             # Newton on a scale that flattens the curve far from the answer
             slope = LN10 * (spread.sum(axis=1) + h + oh)
             step = np.clip(off / np.maximum(slope, 1e-300), -2, 2)
             new = ph + step
-            new = np.where((new > low) & (new < high), new, (low + high) / 2)
+            new = np.where((new >= low) & (new <= high), new, (low + high) / 2)
             near = np.abs(new - ph).max(initial=0) < 1e-6
             ph = new
             if near:
@@ -146,7 +203,10 @@ class Water:
 
     def ionic(self, c, ph):
         h, oh = self.plain(ph)
-        return 0.5 * (c @ self.z ** 2 + h + oh)
+        out = c @ self.z ** 2 + h + oh
+        if len(self.hold):
+            out = out + self.pairs(c) @ (self.zz ** 2 - self.z[self.plus] ** 2 - self.z[self.minus] ** 2)
+        return 0.5 * out
 
     def solve(self, total, guess=None, ionic=None):
         """The balance with the ionic strength that follows from it. ionic: about what it was before."""
@@ -165,7 +225,7 @@ class Water:
 
     def inner(self, c, ph):
         """kJ/L that the sharing out holds."""
-        return c @ self.heat + self.plain(ph)[1] * matter.WATER[2]
+        return c @ self.heat + self.pairs(c) @ self.warmth + self.plain(ph)[1] * matter.WATER[2]
 
 
 class Reactor:
@@ -300,13 +360,13 @@ class Reactor:
         else:
             plain = False
         out, heat = _solid_heat(name)
-        return dict(id=name, solid=self.at[name] - self.nf, change=self._change({**out, name: -1}), heat=heat, lnk=k * LN10, warm=SOLIDS[name][3],
+        return dict(id=name, solid=self.at[name] - self.nf, change=self._change({**out, name: -1}), heat=heat, lnk=k * LN10, warm=SOLIDS[name][3], bend=matter.BEND.get(name, 0.0),
                     ions=[(self.water.at[i], n) for i, n in what.items()], h=h, plain=plain, tau=SPEED.get(name, 1.0), start=SLOW.get(name, 0.0) * LN10)
 
     def _hydrolysis(self):
         """Cl2 + H2O <-> HClO + H+ + Cl-."""
         change = {'Cl2': -1, 'Hypochlorite': 1, 'Cl-': 1}
-        return dict(id='chlorine_water', solid=None, change=self._change(change), heat=reaction_heat(change), lnk=math.log(4.0e-4), warm=20.0,
+        return dict(id='chlorine_water', solid=None, change=self._change(change), heat=reaction_heat(change), lnk=math.log(4.0e-4), warm=20.0, bend=0.0,
                     ions=[(self.water.at['HClO'], 1), (self.water.at['Cl-'], 1), (self.water.at['Cl2'], -1)], h=-1, plain=False, tau=0.1, start=0.0)
 
     # ---- the start, and what is added
@@ -332,7 +392,7 @@ class Reactor:
         for gas in AIR:
             family = GASES[gas][0]
             if gas != 'CO2' and family in self.at and not row[self.at[family]]:
-                row[self.at[family]] = self._holds(gas, cold) * AIR[gas]
+                row[self.at[family]] = self._holds(gas, cold) * AIR[gas] * (1 - self._steam(cold))
         self.water.setup(np.array([cold]))
         ph, c = self.water.solve(row[None, :self.nf])
         apart = self._apart(part, cold)
@@ -366,7 +426,7 @@ class Reactor:
         row = np.zeros(len(self.names))
         for gas in AIR:
             if gas != 'CO2' and GASES[gas][0] in self.at:
-                row[self.at[GASES[gas][0]]] = self._holds(gas, ROOM) * AIR[gas]
+                row[self.at[GASES[gas][0]]] = self._holds(gas, ROOM) * AIR[gas] * (1 - self._steam(ROOM))
         row[self.at['~E']], row[self.at['~C']], row[self.at['~pH']] = CP * ROOM + 1e-7 * matter.WATER[2], ROOM, 7.0
         row[self.at['~R']:self.at['~B'] + 1] = 0.55, 0.78, 0.92
         return row
@@ -389,8 +449,14 @@ class Reactor:
     @staticmethod
     def _holds(gas, celsius):
         """mol/L that water holds of a gas at 1 atm."""
-        _f, _m, most, fall = GASES[gas]
-        return most * np.exp(fall * (1 / (celsius + 273.15) - 1 / 298.15))
+        most, fall, bend = (*GASES[gas][2:], 0.0)[:3]
+        kelvin = celsius + 273.15
+        return most * np.exp(fall * (1 / kelvin - 1 / 298.15) + bend * (np.log(kelvin / 298.15) + 298.15 / kelvin - 1))
+
+    @staticmethod
+    def _steam(celsius):
+        """Part of 1 atm that the vapor of water takes up (Magnus formula)."""
+        return min(6.112e-3 / 1.01325 * math.exp(17.62 * celsius / (243.12 + celsius)), 1.0)
 
     # ---- one step
 
@@ -556,9 +622,9 @@ class Reactor:
     def _excess(self, item, water, total, ph=None):
         """Log of how far the ions are beyond (above 0) or below what the water holds, and the pH."""
         ph, c = water.balance(total, ph)
-        out = -item['lnk'] - item['warm'] * water.shift + item['h'] * LN10 * ph
+        out = -item['lnk'] - item['warm'] * water.shift - item['bend'] * water.curve + item['h'] * LN10 * ph
         for k, n in item['ions']:
-            out = out + n * (np.log(np.maximum(c[:, k], 1e-30)) + (0 if item['plain'] else water.lng * water.z[k] ** 2))
+            out = out + n * (np.log(np.maximum(c[:, k], 1e-30)) - water.tied[:, k] + (0 if item['plain'] else water.lng * water.z[k] ** 2))
         return out, ph
 
     def _settle(self, whole, ph, dt):
@@ -613,6 +679,7 @@ class Reactor:
         room = max(part.capacity - litres / 1000, 0.002 * part.capacity)
         kelvin = warm + 273.15
         above = self.pressure(part) / ATM if sealed else 1.0
+        steam = self._steam(warm)
         speed = 4e-5 if not s.stirred else 2e-4      # m/s, how fast a surface trades gas [E]
         trade = 1 - math.exp(-dt * speed * part.footprint / (litres / 1000))
         turns, burst = min(max(int(dt / 1.0), 1), 5), 1 - math.exp(-dt / 1.5)
@@ -621,16 +688,16 @@ class Reactor:
             pushes = {}
             at_ph, c = water.balance(row[None, :self.nf], ph[cell:cell + 1])
             ph[cell] = at_ph[0]
-            for gas, (family, member, _m, _f) in GASES.items():
+            for gas, (family, member, *_k) in GASES.items():
                 if family in self.families:
                     have = float(c[0, water.at[member]])
                     if have > 1e-12 or gas in AIR or sealed:
                         pushes[gas] = have, have / float(self._holds(gas, warm))
-            push = sum(p for _have, p in pushes.values())
+            push = steam + sum(p for _have, p in pushes.values())
             for gas, (have, p) in pushes.items():
                 family = GASES[gas][0]
                 outside = (part.still.get('gas ' + gas, 0.0) + AIR.get(gas, 0.0) * part.still.get('gas air', 0.0)) * GASR * kelvin / room / ATM \
-                    if sealed else AIR.get(gas, 0.0)
+                    if sealed else AIR.get(gas, 0.0) * (1 - steam)
                 lost = 0.0
                 if push > above * 1.02:
                     lost = have * (1 - above / push) * burst
@@ -690,14 +757,25 @@ class Reactor:
         return float(self.conducting([cell])[0])
 
     def conducting(self, cells):
-        """mS/cm in some cells. Strong solutions conduct less than their ions would one by one [E]."""
+        """mS/cm in some cells. Ions slow each other down, after Debye, Hueckel and Onsager with the size of the ions (Falkenhagen)."""
         rows, water = self.sim.conc[cells], self.water
         water.setup(rows[:, self.at['~C']])
         strong = self.strong[cells] if self.strong is not None and len(self.strong) == len(self.sim.conc) else None
         ph, c = water.solve(rows[:, :self.nf], rows[:, self.at['~pH']], strong)
         h, oh = water.plain(ph)
-        full = c @ water.conduct + h * matter.CONDUCT['H+'] + oh * matter.CONDUCT['OH-']
-        return full * np.exp(-0.75 * np.sqrt(np.minimum(water.ionic(c, ph), 4.0))) * (1 + 0.02 * (rows[:, self.at['~C']] - 25))
+        kelvin, pair = np.clip(rows[:, self.at['~C']], 0, 100) + 273.15, water.pairs(c)
+        alone = c - pair @ (water.to_plus + water.to_minus)
+        thin = _viscosity(298.15) / _viscosity(kelvin)      # thinner when warm, so that ions move faster
+        amount = np.concatenate((alone, pair, h[:, None], oh[:, None]), axis=1)
+        z = np.abs(np.concatenate((water.z, water.zz, (1, 1))))
+        single = np.concatenate((water.conduct, 40.0 * water.zz ** 2, (matter.CONDUCT['H+'], matter.CONDUCT['OH-'])))
+        power = np.concatenate((np.full(len(single) - 2, 0.88), (0.62, 0.82)))      # fitted to CRC values at 0 to 100 C
+        full = single * thin[:, None] ** power
+        ionic = 0.5 * (amount @ z ** 2)
+        mean = amount @ z ** 3 / np.maximum(amount @ z ** 2, 1e-30)
+        root = np.sqrt(ionic)
+        slow = (30.1 * thin[:, None] * z ** 2 + 0.229 * full * z * mean[:, None]) * (root / (1 + 1.4 * mean * root))[:, None]
+        return (amount * np.maximum(full - slow, 0.1 * full)).sum(axis=1)
 
     def species(self, cell):
         """{ion or molecule: mol/L} in one cell, the pH and the temperature."""
@@ -742,6 +820,11 @@ class Reactor:
 
     def alerts(self):
         return [f"{name}: {text}" for (name, _kind), (_clock, text) in sorted(self.seen.items(), key=lambda x: x[1][0])]
+
+
+def _viscosity(kelvin):
+    """Pa s of water, within 2.5% from 0 to 370 C (Likhachev and others use the same form)."""
+    return 2.414e-5 * 10 ** (247.8 / (kelvin - 140))
 
 
 def sample(grams, seconds=None, celsius=ROOM):

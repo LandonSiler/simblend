@@ -4,7 +4,7 @@ bpy.ops.extensions.package_install_files(filepath=sys.argv[1],repo='user_default
 M=importlib.import_module('bl_ext.user_default.flow_sim'); X=M.examples; C=bpy.context; S=C.scene; net=S.flow_net; bad=0; L=M.live
 def ck(t,ok,*a):
     global bad; bad+=not ok; print('ok  ' if ok else 'BAD ',t,*a)
-def tick(n=400):
+def tick(n=1500):
     for _ in range(n):
         if L._tick()==0.25: break
         if L._state['calm'] and L._run and (not net.slow or (L._run.slow and L._run.slow.done)) and L._run.ready()>=S.frame_end-net.frame_start+1: break

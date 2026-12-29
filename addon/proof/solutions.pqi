@@ -1,0 +1,528 @@
+# SimBlend accuracy check. Run it with PHREEQC and its phreeqc.dat (free, usgs.gov/software/phreeqc-version-3). Every block is one solution.
+TITLE HCl 10 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 2 charge
+ Cl 0.01
+END
+TITLE HCl 100 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 2 charge
+ Cl 0.1
+END
+TITLE NaOH 10 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 0.01
+END
+TITLE NaOH 100 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 0.1
+END
+TITLE H2SO4 5 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 2 charge
+ S(6) 0.005
+END
+TITLE H2SO4 50 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 2 charge
+ S(6) 0.05
+END
+TITLE HNO3 1 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 2 charge
+ N(5) 0.001
+END
+TITLE NH3 100 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ N(-3) 0.1
+END
+TITLE NH3 1 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ N(-3) 0.001
+END
+TITLE NaHCO3 10 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 0.01
+ C(4) 0.01
+END
+TITLE NaHCO3 100 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 0.1
+ C(4) 0.1
+END
+TITLE Na2CO3 10 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 0.02
+ C(4) 0.01
+END
+TITLE Na2CO3 100 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 0.2
+ C(4) 0.1
+END
+TITLE H3PO4 10 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 2 charge
+ P 0.01
+END
+TITLE H3PO4 100 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 2 charge
+ P 0.1
+END
+TITLE KH2PO4 50 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ K 0.05
+ P 0.05
+END
+TITLE Na2HPO4 50 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 0.1
+ P 0.05
+END
+TITLE Na3PO4 10 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 0.03
+ P 0.01
+END
+TITLE NH4Cl 100 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ N(-3) 0.1
+ Cl 0.1
+END
+TITLE FeSO4 5 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Fe(2) 0.005
+ S(6) 0.005
+END
+TITLE ZnSO4 10 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Zn 0.01
+ S(6) 0.01
+END
+TITLE CuSO4 0.02 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Cu(2) 2e-05
+ S(6) 2e-05
+END
+TITLE AlCl3 1 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Al 0.001
+ Cl 0.003
+END
+TITLE MgSO4 50 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Mg 0.05
+ S(6) 0.05
+END
+TITLE CaCl2 50 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Ca 0.05
+ Cl 0.1
+END
+TITLE NaCl 10 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 0.01
+ Cl 0.01
+END
+TITLE NaCl 100 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 0.1
+ Cl 0.1
+END
+TITLE NaCl 500 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 0.5
+ Cl 0.5
+END
+TITLE NaCl 1000 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 1
+ Cl 1
+END
+TITLE KCl 1 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ K 0.001
+ Cl 0.001
+END
+TITLE KCl 10 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ K 0.01
+ Cl 0.01
+END
+TITLE KCl 100 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ K 0.1
+ Cl 0.1
+END
+TITLE KCl 1000 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ K 1
+ Cl 1
+END
+TITLE Na2SO4 50 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 0.1
+ S(6) 0.05
+END
+TITLE KNO3 100 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ K 0.1
+ N(5) 0.1
+END
+TITLE MgCl2 100 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Mg 0.1
+ Cl 0.2
+END
+TITLE KOH 10 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ K 0.01
+END
+TITLE KH2PO4 25+Na2HPO4 25 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ K 0.025
+ P 0.05
+ Na 0.05
+END
+TITLE NaHCO3 25+Na2CO3 25 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ Na 0.075
+ C(4) 0.05
+END
+TITLE NH3 50+NH4Cl 50 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 9 charge
+ N(-3) 0.1
+ Cl 0.05
+END
+TITLE HCl 10+NaOH 9 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 2 charge
+ Cl 0.01
+ Na 0.009
+END
+TITLE HCl 20+Na2CO3 10 mmol/kg at 20 C
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 2 charge
+ Cl 0.02
+ Na 0.02
+ C(4) 0.01
+END
+TITLE NaHCO3 10 5C mmol/kg at 5 C
+SOLUTION 1
+ temp 5
+ units mol/kgw
+ pH 9 charge
+ Na 0.01
+ C(4) 0.01
+END
+TITLE NH3 10 5C mmol/kg at 5 C
+SOLUTION 1
+ temp 5
+ units mol/kgw
+ pH 9 charge
+ N(-3) 0.01
+END
+TITLE KCl 10 5C mmol/kg at 5 C
+SOLUTION 1
+ temp 5
+ units mol/kgw
+ pH 9 charge
+ K 0.01
+ Cl 0.01
+END
+TITLE KH2PO4 25+Na2HPO4 25 5C mmol/kg at 5 C
+SOLUTION 1
+ temp 5
+ units mol/kgw
+ pH 9 charge
+ K 0.025
+ P 0.05
+ Na 0.05
+END
+TITLE NaOH 10 5C mmol/kg at 5 C
+SOLUTION 1
+ temp 5
+ units mol/kgw
+ pH 9 charge
+ Na 0.01
+END
+TITLE NaHCO3 10 40C mmol/kg at 40 C
+SOLUTION 1
+ temp 40
+ units mol/kgw
+ pH 9 charge
+ Na 0.01
+ C(4) 0.01
+END
+TITLE NH3 10 40C mmol/kg at 40 C
+SOLUTION 1
+ temp 40
+ units mol/kgw
+ pH 9 charge
+ N(-3) 0.01
+END
+TITLE KCl 10 40C mmol/kg at 40 C
+SOLUTION 1
+ temp 40
+ units mol/kgw
+ pH 9 charge
+ K 0.01
+ Cl 0.01
+END
+TITLE KH2PO4 25+Na2HPO4 25 40C mmol/kg at 40 C
+SOLUTION 1
+ temp 40
+ units mol/kgw
+ pH 9 charge
+ K 0.025
+ P 0.05
+ Na 0.05
+END
+TITLE NaOH 10 40C mmol/kg at 40 C
+SOLUTION 1
+ temp 40
+ units mol/kgw
+ pH 9 charge
+ Na 0.01
+END
+TITLE NaHCO3 10 60C mmol/kg at 60 C
+SOLUTION 1
+ temp 60
+ units mol/kgw
+ pH 9 charge
+ Na 0.01
+ C(4) 0.01
+END
+TITLE NH3 10 60C mmol/kg at 60 C
+SOLUTION 1
+ temp 60
+ units mol/kgw
+ pH 9 charge
+ N(-3) 0.01
+END
+TITLE KCl 10 60C mmol/kg at 60 C
+SOLUTION 1
+ temp 60
+ units mol/kgw
+ pH 9 charge
+ K 0.01
+ Cl 0.01
+END
+TITLE KH2PO4 25+Na2HPO4 25 60C mmol/kg at 60 C
+SOLUTION 1
+ temp 60
+ units mol/kgw
+ pH 9 charge
+ K 0.025
+ P 0.05
+ Na 0.05
+END
+TITLE NaOH 10 60C mmol/kg at 60 C
+SOLUTION 1
+ temp 60
+ units mol/kgw
+ pH 9 charge
+ Na 0.01
+END
+TITLE calcite closed 20
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 7 charge
+EQUILIBRIUM_PHASES 1
+ Calcite 0 1
+END
+TITLE calcite air 20
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 7 charge
+EQUILIBRIUM_PHASES 1
+ Calcite 0 1
+ CO2(g) -3.3768 10
+END
+TITLE gypsum 20
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 7 charge
+EQUILIBRIUM_PHASES 1
+ Gypsum 0 1
+END
+TITLE calcite closed 60
+SOLUTION 1
+ temp 60
+ units mol/kgw
+ pH 7 charge
+EQUILIBRIUM_PHASES 1
+ Calcite 0 1
+END
+TITLE gypsum 60
+SOLUTION 1
+ temp 60
+ units mol/kgw
+ pH 7 charge
+EQUILIBRIUM_PHASES 1
+ Gypsum 0 1
+END
+TITLE gypsum in 0.1 NaCl
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 7 charge
+ Na 0.1
+ Cl 0.1
+EQUILIBRIUM_PHASES 1
+ Gypsum 0 1
+END
+TITLE water in air
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 7 charge
+EQUILIBRIUM_PHASES 1
+ CO2(g) -3.3768 10
+END
+TITLE co2 1 atm
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 7 charge
+EQUILIBRIUM_PHASES 1
+ CO2(g) 0 10
+END
+TITLE apatite
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 7 charge
+EQUILIBRIUM_PHASES 1
+ Hydroxyapatite 0 1
+END
+TITLE dolomite air
+SOLUTION 1
+ temp 20
+ units mol/kgw
+ pH 7 charge
+EQUILIBRIUM_PHASES 1
+ Dolomite 0 1
+ CO2(g) -3.3768 10
+END

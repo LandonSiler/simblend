@@ -1247,7 +1247,7 @@ def _summary(sim, frames, series, points):
     out = {'seconds': _round(frames * sim.step_seconds), 'step': _round(sim.dt), 'parts': {}, 'pins': {}, 'findings': _findings(sim)}
     when = np.unique(np.linspace(0, frames - 1, min(max(int(points), 2), frames)).round().astype(int))
     if series:
-        out['series'] = {'seconds': [_round(float(k * sim.step_seconds)) for k in when]}
+        out['series'] = {'seconds': [_round(float(k * sim.step_seconds + sim.dt)) for k in when]}
     for d, parts in sim.parts.items():
         table = np.array(sim.record[d]['table'])
         if not len(table):

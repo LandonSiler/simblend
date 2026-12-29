@@ -18,14 +18,16 @@ FLOOR = {'ELECTRIC': 1e-9, 'FLUID': 1e3}    # smallest slope used in a step
 
 
 def pipe_drop(q, length, dia, rough, density, viscosity):
-    """Darcy-Weisbach pressure drop. Swamee-Jain friction when turbulent."""
+    """Darcy-Weisbach pressure drop. Friction after Colebrook when turbulent."""
     area = math.pi * dia ** 2 / 4
     size = np.abs(q)
     re = np.maximum(density * size / area * dia / viscosity, 1e-12)
     laminar = 128 * viscosity * length / (math.pi * dia ** 4) * size
     ret = np.maximum(re, 4000.0)
-    f = 0.25 / np.log10(rough / (3.7 * dia) + 5.74 / ret ** 0.9) ** 2
-    turbulent = f * length / dia * density / 2 * (size / area) ** 2
+    x = -2 * np.log10(rough / (3.7 * dia) + 5.74 / ret ** 0.9)      # 1 / sqrt(f) after Swamee and Jain, a close start
+    for _ in range(3):
+        x = -2 * np.log10(rough / (3.7 * dia) + 2.51 * x / ret)
+    turbulent = x ** -2 * length / dia * density / 2 * (size / area) ** 2
     # Between Re 2000 and 4000 real flow is erratic, so blend smoothly.
     mix = np.clip((re - 2000) / 2000, 0, 1)
     return np.sign(q) * ((1 - mix) * laminar + mix * turbulent)

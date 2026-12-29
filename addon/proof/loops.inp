@@ -1,0 +1,42 @@
+[TITLE]
+SimBlend accuracy check: two loops of steel pipe. Open it in EPANET 2.2 (free, epa.gov/water-research/epanet)
+
+[JUNCTIONS]
+;ID  Elevation  Demand
+B    0    0
+C    0    0
+D    0    0
+E    0    0
+
+[RESERVOIRS]
+;ID  Head in m
+A    31.7014
+X    0
+
+[PIPES]
+;ID  From  To  Length m  Diameter mm  Roughness mm  Loss K
+P1   A   B   300   150   0.045   0
+P2   B   C   200   100   0.045   0
+P3   B   D   250   100   0.045   0
+P4   D   E   200   80    0.045   0
+P5   C   E   250   80    0.045   0
+P6   C   D   350   60    0.045   0
+;The open end is a sharp hole of 40 mm: K = 1 / 0.62^2
+O    E   X   0.001 40    0.000001 2.601457
+
+[OPTIONS]
+Units      LPS
+Headloss   D-W
+Viscosity  0.98050
+Accuracy   0.00000001
+Trials     200
+
+[COORDINATES]
+A  -10  0
+B  0    0
+C  20   0
+D  0    20
+E  20   20
+X  30   20
+
+[END]

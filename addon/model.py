@@ -28,14 +28,15 @@ LINKED = {'CONVERTER', 'INVERTER', 'RECTIFIER', 'PWM'}      # take power on one 
 RATED = {'RESISTOR', 'CAPACITOR', 'SOLAR', 'CONVERTER', 'INVERTER', 'MOTOR'}
 AXES = {'+X': (1, 0, 0), '-X': (-1, 0, 0), '+Y': (0, 1, 0),
         '-Y': (0, -1, 0), '+Z': (0, 0, 1), '-Z': (0, 0, -1)}
-RESISTIVITY = {'COPPER': 1.68e-8, 'ALUMINIUM': 2.65e-8, 'GOLD': 2.44e-8, 'SILVER': 1.59e-8,
-               'IRON': 9.7e-8, 'STEEL': 1.43e-7}
+RESISTIVITY = {'COPPER': 1.7241e-8, 'ALUMINIUM': 2.8264e-8, 'GOLD': 2.44e-8, 'SILVER': 1.59e-8,
+               'IRON': 9.7e-8, 'STEEL': 1.43e-7}       # ohm m at 20 C. Wire of copper has the IACS standard, wire of aluminium 61% of that
 ROUGHNESS = {'PLASTIC': 1.5e-6, 'COPPER': 1.5e-6, 'STEEL': 4.5e-5, 'IRON': 2.6e-4,
              'CONCRETE': 1e-3}
 LIQUIDS = {'WATER': (998.0, 1.0e-3), 'SEAWATER': (1025.0, 1.07e-3), 'GLYCOL': (1070.0, 5.0e-3),
            'OIL': (870.0, 0.05), 'HONEY': (1420.0, 10.0)}
 COLUMNS = ('pot', 'flow', 'watts', 'loss', 'fill', 'store', 'speed', 'across', 'hertz', 'state', 'coil', 'ripple',
            'warmth', 'push', 'light', 'azimuth', 'elevation', 'entry', 'exit')
+HALF = 1 - math.sqrt(0.5)       # share of a step that each half of it is solved over
 PUSH_EVERY = 10     # frames between two looks at where a charging battery ends up
 STATE = ('charge', 'amps', 'turn', 'heat', 'blown', 'pulled', 'want', 'limit', 'load', 'supply')
 KEPT = STATE + ('energy', 'volume', 'speed', 'alive', 'seen', 'aim', 'chop', 'now')      # carried from one frame to the next
@@ -76,6 +77,8 @@ class Part:
         self.hertz, self.off = 0.0, False
         # What a component remembers from one step to the next
         self.charge = self.amps = self.turn = self.heat = 0.0
+        self.humming, self.hummers = None, []       # the rectifier whose bare humps feed it, and the other way round
+        self.top = 0.0          # the most that one of the first three has been, slowly forgotten
         self.blown = self.pulled = False
         self.want, self.limit, self.load = 0.0, math.inf, 1e9
         self.wider = 1.0        # times thicker than its mesh, only in a draft
@@ -112,6 +115,14 @@ def safe_amps(section, rho):
     and 230 A at 107 mm2 (4/0 AWG). Other metals follow from equal heat.
     """
     return 11.6 * (section * 1e6) ** 0.64 * math.sqrt(RESISTIVITY['COPPER'] / rho)
+
+
+def valve_loss(share):
+    """The loss coefficient K of a gate valve that is open by this share, from measured values as in the handbooks."""
+    share = min(max(share, 1e-3), 1.0)
+    if share < 0.125:       # a slit, whose loss goes on growing as measured between 1/4 and 1/8
+        return 98.0 * (0.125 / share) ** 2.5
+    return math.exp(np.interp(share, (0.125, 0.25, 0.5, 0.75, 1.0), np.log((98.0, 17.0, 2.1, 0.26, 0.15))))
 
 
 def connect_mode(obj, net):
@@ -328,6 +339,11 @@ class Simulation:
                             part.smooth = math.inf
                         elif p.role == 'CAPACITOR' and not p.through:
                             part.smooth += p.rating.farads
+                # Without that, what is hot by its current gets more than the average tells
+                for other, p in electric.items() if not part.smooth else ():
+                    if p.role in {'RESISTOR', 'LOAD'} and not p.through and not p.off and found.group(other) == group:
+                        p.humming = part
+                        part.hummers.append(p)
             if part.role in {'CONVERTER', 'INVERTER'}:
                 part.floor = self._floor(part, found, electric)
                 # A battery takes whatever comes, so then a shortage is nothing special.
@@ -438,6 +454,8 @@ class Simulation:
             stops = []
             for spot in part.spots:
                 t = geometry.project(part.path, spot['point']) / total
+                if not part.bench and min(t, 1 - t) * total < 1.5 * dia:     # what meets the last bit of a tube meets its end
+                    t = round(t)
                 near = next((k for k, x in enumerate(stops) if abs(x - t) < 0.01), None)
                 if near is None:
                     stops.append(t)
@@ -771,7 +789,7 @@ class Simulation:
                                         if part in (j[0], j[2]) and p.role == 'PIPE'),
                                        default=0.05)
                 open_ = s.opened / 100
-                k = 0.2 / max(open_, 1e-3) ** 2
+                k = valve_loss(open_)
                 shut = 0.0 if open_ < 1e-3 else np.inf
                 part.main = network.branch(here, part.nodes[1], a=1e2, most=shut, least=-shut,
                                            b=k * self.rho / 2 / (math.pi * size ** 2 / 4) ** 2)
@@ -1079,6 +1097,21 @@ class Simulation:
         elif part.splits and part.role == 'RECTIFIER' and part.smooth:
             part.held = float(head[part.nodes[1]])
 
+    def _hum(self, part):
+        """How much hotter the humps of a bare rectifier make a resistance than their average would: the form factor, squared."""
+        one = part.humming
+        if one is None or self.instant is not None:
+            return 1.0
+        drop, both = self._bridge(one, one.obj.flow_part)
+        peak = math.sqrt(2) * one.supply
+        if peak <= drop * 1.001:
+            return 1.0
+        early = math.asin(drop / peak)      # from here to pi - early the diodes conduct
+        long, high = math.pi - 2 * early, 2 * math.cos(early)
+        mean = peak * high - drop * long
+        square = peak ** 2 * (long + math.sin(2 * early)) / 2 - 2 * peak * drop * high + drop ** 2 * long
+        return square * math.pi * (1 if both else 2) / mean ** 2
+
     def _power(self, network, head, q, node, branch):
         """Real power that a branch carries at a node, positive along the branch."""
         if node in network.alternating:
@@ -1136,6 +1169,8 @@ class Simulation:
             taken = watts + (1 - part.share) * components.diode_drop(s) * part.amps + PWM_OHMS * amps ** 2
         else:
             taken = watts + self._bridge(part, s)[0] * max(amps, 0)
+            for p in part.hummers:
+                taken += (self._hum(p) - 1) * abs(float(q[p.main]) * float(head[p.nodes[0]] - head[p.back]))
         old, supply = part.load, part.supply
         if part.search is None:
             part.supply = volts
@@ -1376,11 +1411,13 @@ class Simulation:
         self.lit = self.next = net.frame_start      # the frame whose sunlight counts
         self.first = net.frame_start        # the frame that the records begin with
         self.unsettled, self.clock = 0, 0.0
+        self.pace, self.reached, self.mean = 1.0, None, None
         self.past = 0       # frames of earlier rounds, when playback loops and the simulation goes on
         for part in self.parts['FLUID'].values():
             part.speed = 0.0
 
-    minds = None
+    minds = reached = mean = None
+    pace = 1.0
 
     def step(self, f):
         """Work out frame f, counted from 0, and move on to the state that the next one starts with."""
@@ -1406,7 +1443,7 @@ class Simulation:
                             bench.decide(part, self.clock)
                             if step == 0:
                                 self.minds.setdefault(part.obj.name, []).append(bench.mind(part))
-                head, q, network = yield from self._settle(d, self.flows[d], self.dt)
+                head, q, network = yield from (self._along(self.flows[d], self.dt) if d == 'ELECTRIC' else self._settle(d, self.flows[d], self.dt))
                 yield
                 if d == 'FLUID' and self.conc is None:
                     self.node_count = len(network.fixed)
@@ -1538,6 +1575,84 @@ class Simulation:
             network.ok = False
         return head, q, network
 
+    def _lasting(self):
+        """What carries over from one moment to the next: (part, name of its value)."""
+        key = {'CAPACITOR': 'charge', 'INDUCTOR': 'amps', 'MOTOR': 'turn'}
+        return [(p, key[p.role]) for p in self.parts['ELECTRIC'].values()
+                if p.role in key and not p.off and not (p.role != 'MOTOR' and self._swings(p)) and not (p.role == 'MOTOR' and not p.obj.flow_part.running)]
+
+    def _ends(self, lasting, q, dt):
+        """Those values at the end of a step that was just solved."""
+        out = []
+        for part, key in lasting:
+            amps, now = float(q[part.main]), getattr(part, key)
+            if key == 'charge':
+                now += amps * dt / part.rating.farads
+            elif key == 'amps':
+                now = amps
+            else:
+                s = part.obj.flow_part
+                step = dt / s.spin_up
+                now = max((now + step * amps / part.full) / (1 + step * s.motor_load / 100), 0.0)
+            out.append(now)
+        return np.array(out)
+
+    def _along(self, q, dt):
+        """The electric network from one moment to the next.
+
+        Where capacitors, coils or motors are on their way to somewhere else, the step is split as finely as that takes
+        (method of Alexander, 1977: second order, and it never swings on its own). At rest it is one plain step.
+        """
+        self.reached = self.mean = None
+        head, now, network = yield from self._settle('ELECTRIC', q, dt)
+        lasting = self._lasting()
+        if not lasting:
+            return head, now, network
+        first = np.array([getattr(p, key) for p, key in lasting], float)
+        goal = self._ends(lasting, now, dt)
+        for (part, _key), a, b in zip(lasting, first, goal):
+            part.top = max(part.top * 0.998, abs(a), abs(b))
+        size = np.array([max(p.top, 1e-6) for p, _key in lasting])
+        if (np.abs(goal - first) / size).max() < 2e-3:
+            return head, now, network
+
+        def put(values):
+            for (part, key), value in zip(lasting, values):
+                setattr(part, key, max(float(value), 0.0) if key == 'turn' else float(value))
+
+        counted, gone, x, flow = dict(self.starved), 0.0, first, now
+        plain, square = 0.0, 0.0        # sums of the flows and of their squares, over time
+        h, least, ok = min(self.pace, 1.0), 1 / 64, network.ok
+        while gone < 1 - 1e-9:
+            h = min(h, 1 - gone)
+            put(x)
+            head, one, network = yield from self._settle('ELECTRIC', flow, HALF * h * dt)
+            yield
+            there = self._ends(lasting, one, HALF * h * dt)
+            put(x + (1 - HALF) / HALF * (there - x))
+            head, two, network = yield from self._settle('ELECTRIC', one, HALF * h * dt)
+            yield
+            end = self._ends(lasting, two, HALF * h * dt)
+            off = (np.abs(end - x - (there - x) / HALF) / size).max()
+            if off > 0.02:
+                if h > least:
+                    h = max(h / (4 if off > 0.3 else 2), least)
+                    continue
+                put(x)          # faster than can be followed, so go straight to where it ends up
+                head, two, network = yield from self._settle('ELECTRIC', flow, h * dt)
+                one, end = two, self._ends(lasting, two, h * dt)
+            gone, x, flow, ok = gone + h, end, two, ok and network.ok
+            plain = plain + h * ((1 - HALF) * one + HALF * two)
+            square = square + h * ((1 - HALF) * one ** 2 + HALF * two ** 2)
+            self.pace = h
+            if off < 0.005:
+                h *= 2
+        self.starved = counted
+        network.ok = ok
+        put(first)
+        self.reached, self.mean = {p: v for (p, _key), v in zip(lasting, x)}, (plain, square)
+        return head, two, network
+
     @staticmethod
     def _battery_flow(part, amps):
         """Watts out of the store (below 0 while charging) and watts wasted in it."""
@@ -1552,7 +1667,7 @@ class Simulation:
             for part in self.parts[domain].values():
                 s = part.obj.flow_part
                 if part.role == 'BATTERY':
-                    out, wasted = self._battery_flow(part, q[part.main])
+                    out, wasted = self._battery_flow(part, q[part.main] if self.mean is None else self.mean[0][part.main])
                     part.energy = float(np.clip(part.energy - (out + wasted) * dt, 0,
                                                 part.limits.wh * 3600))
                 elif part.role == 'PUMP':
@@ -1564,6 +1679,7 @@ class Simulation:
                 elif (part.role in COMPONENTS or part.role == 'MCU') and not part.off:
                     self._remember(part, s, network, head, q, dt)
             self._warm(network, head, q)
+            self.reached = self.mean = None
             return
         before = {}
         for name, part in self.parts[domain].items():
@@ -1583,7 +1699,7 @@ class Simulation:
             watts = 0.0
             if not part.off and part.main is not None:
                 across = head[part.nodes[0]] - (head[part.nodes[1]] if part.through else head[part.back])
-                watts = float(across * q[part.main])
+                watts = float(across * q[part.main]) * self._hum(part)
                 if part.nodes[0] in network.alternating:
                     row = network.wave_head[part.nodes[0]] - (network.wave_head[part.nodes[1]] if part.through else 0)
                     watts = float((row * np.conj(network.wave_q[part.main])).real)
@@ -1611,7 +1727,9 @@ class Simulation:
     def _remember(self, part, s, network, head, q, dt):
         """Carry a component's own state on to the next step."""
         role, amps = part.role, float(q[part.main])
-        if role == 'CAPACITOR' and not self._swings(part):
+        if self.reached and part in self.reached:
+            setattr(part, {'CAPACITOR': 'charge', 'INDUCTOR': 'amps', 'MOTOR': 'turn'}[role], float(self.reached[part]))
+        elif role == 'CAPACITOR' and not self._swings(part):
             part.charge += amps * dt / part.rating.farads
         elif role == 'INDUCTOR' and not self._swings(part):
             part.amps = amps
@@ -1623,7 +1741,7 @@ class Simulation:
                 part.charge += float(q[part.second]) * dt / (s.smoothing * 1e-6)
         elif role == 'FUSE' and not part.blown:
             goal = sum(share * float(now[part.main]) ** 2 for share, _n, _h, now in self.pulses) \
-                or amps ** 2        # pulses heat more than their average
+                or (amps ** 2 if self.mean is None else float(self.mean[1][part.main]))     # pulses heat more than their average
             goal /= s.fuse_amps ** 2
             part.heat = goal + (part.heat - goal) * math.exp(
                 -dt / components.FUSES[s.fuse_speed][1])
@@ -1653,7 +1771,7 @@ class Simulation:
         if part.nodes[0] in network.alternating:
             return part.obj.flow_part.resistance * float(q[part.main]) ** 2
         there = part.nodes[1] if part.through else part.back
-        return float((head[part.nodes[0]] - head[there]) * q[part.main])
+        return float((head[part.nodes[0]] - head[there]) * q[part.main]) * self._hum(part)
 
     def _frame(self, clock=None):
         clock = self.clock if clock is None else clock
@@ -1704,7 +1822,7 @@ class Simulation:
                 taken += self._power(network, head, q, part.nodes[0], part.main) if part.coil is None \
                     or self.phase is not None else 0.0
             return volts, abs(amps), max(watts, 0.0), max(taken - watts, 0.0), 0.0, 0.0
-        lost = volts * amps
+        lost = volts * amps * (self._hum(part) if role == 'RESISTOR' else 1.0)
         if role == 'TRANSISTOR':    # with the current into its base as what it holds
             return volts, amps, lost, lost, 0.0, abs(q[part.coil])
         return volts, amps, lost, lost, 0.0, 0.0
@@ -1749,7 +1867,7 @@ class Simulation:
                 watts = pot * q[part.main]
                 lost = q[part.main] ** 2 * s.inner_ohms
             elif role in {'LOAD', 'PUMP'}:
-                watts = pot * q[part.main]
+                watts = pot * q[part.main] * self._hum(part)
             elif role == 'SWITCH':
                 lost = loss[part.main]
             if part.kinds[0] == 'AC' and role in {'GENERATOR', 'LOAD', 'PUMP'} and not part.off:

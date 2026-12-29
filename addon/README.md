@@ -1,4 +1,4 @@
-# SimBlend 0.25.0
+# SimBlend 0.26.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.25.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.26.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -786,14 +786,15 @@ changes and you see what it is. Scripts and add-ons can also build, change, simu
 
 - Electricity uses Ohm's law and conservation of current. The return path is assumed, so one cable per
   connection is enough. A load acts as a fixed resistor.
-- Capacitors, inductors and motors remember their state from step to step, with a method that stays stable
-  at any time scale. Changes much faster than a frame show as one jump.
+- Capacitors, inductors and motors remember their state from step to step. While they change, a step is split
+  into up to 64 parts with a second order method (Alexander, 1977). What is faster than that shows as one jump.
 - AC is worked out with complex numbers, so capacitors and inductors shift the current as they should.
   Rectifiers use the average of their output, and Waves uses real diodes and real waves.
 - PWM switches are worked out as an average for each frame. The add-on solves the circuit once with the switch
   on and once with it off, so heat and current are those of the real pulses. Waves
   follows every pulse. In my tests the two agreed within about 1%, and the ripple within about 12%.
-- Pipes use Darcy-Weisbach friction (Swamee-Jain, and laminar flow at low speed). Pumps
+- Pipes use Darcy-Weisbach friction (Colebrook, and laminar flow at low speed). A valve has the loss of a
+  gate valve from the handbooks: K is 0.15 open, 2.1 half open and 17 a quarter open. Pumps
   follow a curve from top pressure at no flow to no pressure at top flow.
 - The network solver is the kind used for water supply networks.
 - The numbers are worked out on the processor, and the graphics card draws them. A usual network takes one to five
@@ -801,13 +802,37 @@ changes and you see what it is. Scripts and add-ons can also build, change, simu
   digits. With that precision, a test chain of 1,500 parts was up to 0.5 V off. The Aquaponics pack
   needs about 80 milliseconds per frame, because of its chemistry.
 
+- In water, ions trade H+ and hold on to each other as pairs, with constants of the USGS. What they conduct follows
+  from Debye, Hueckel and Onsager, with the size of the ions.
+
+## Check the accuracy yourself
+
+In the Sim tab, open **Accuracy Check** and press **Check the Numbers**. A hidden Blender builds over 200 small circuits,
+pipes and mixtures and compares them with independent answers. That takes under a minute, and your scene is not
+touched. **Open Report** then shows every number, what was expected, how far off it is and where to look it up.
+
+The expected values come from handbooks, from laws that you can work out by hand, or from three free programs. Their input
+files are in the `proof` folder of the add-on, so you can run them too:
+
+| File | Program |
+|---|---|
+| `circuits.cir` | [ngspice](https://ngspice.sourceforge.io): `ngspice -b circuits.cir` |
+| `loops.inp` | [EPANET](https://www.epa.gov/water-research/epanet) of the US EPA |
+| `solutions.pqi` | [PHREEQC](https://www.usgs.gov/software/phreeqc-version-3) of the USGS, with `phreeqc.dat` |
+
+Known to be off: solutions above about 1% of salts whose ions have two charges conduct up to 35% too little
+(the report marks these as known limits), and trisodium phosphate 20 to 50% too much. The ripple of a
+rectifier comes out up to 10% too high.
+
 ## What is simplified
 
 - Pipes are always full, so they do not fill up or run dry. A pipe can show a negative pressure.
 - Battery voltage stays the same from full to empty, also for supercapacitors, and batteries do not
   age, heat up or lose charge over time.
 - One fluid per scene, at one temperature. Chemicals do not change its density or thickness.
-- Reactions give no heat. Gases and solids they make stay in the fluid.
+- A generator only gives current and never takes it back, like most power supplies. For a coil and a capacitor that swing
+  freely, use a battery.
+- Behind a rectifier without a capacitor, only resistors and loads that lead straight to ground get the extra heat of the humps.
 - AC has one phase, and all AC sources in a network swing together. AC motors draw current in step with the
   voltage. There are no transformers.
 - PWM switches lose power in their resistance and diode, but not from the switching itself.

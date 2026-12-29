@@ -1,5 +1,11 @@
 # What is new
 
+## 0.26.0
+- Every simulation was compared with handbooks and with three independent programs: ngspice, EPANET and PHREEQC. What was off is fixed.
+- New in the Sim page: Accuracy Check compares over 200 results with their sources on your PC and opens a report with links.
+- More exact: capacitors and coils that change fast, valves that are partly open, wire, heat behind a bare rectifier, pH with calcium, magnesium and copper, gypsum, oxygen in water, and how well solutions conduct.
+- Partly closed valves now let much less through than before, as real ones do. Chemistry also runs about twice as fast.
+
 ## 0.25.0
 - The interface runs much more smoothly, above all with many parts. Results and look are the same as before.
 - Live works in short steps, so changing a setting no longer freezes the window. While the mouse moves, the simulation gives way to it.

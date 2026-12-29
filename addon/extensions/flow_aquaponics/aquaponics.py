@@ -194,7 +194,9 @@ class Library:
         """Oxygen (mg/L) and CO2 (mol/L) that water holds in balance with air."""
         t = temp_c + 273.15
         dry = max(pressure - 0.006112 * math.exp(17.62 * temp_c / (243.12 + temp_c)) / 1.01325, 0.0)
-        o2 = 10 ** (-7.5001 + 7.8981e-3 * t + 2.0027e5 / t ** 2) * 0.2095 * dry * 31998
+        # Benson and Krause, as in the tables of the USGS. The vapor of the water takes its own share of the pressure.
+        o2 = math.exp(-139.34411 + 1.575701e5 / t - 6.642308e7 / t ** 2 + 1.2438e10 / t ** 3 - 8.621949e11 / t ** 4)
+        o2 *= dry / max(1 - 0.006112 * math.exp(17.62 * temp_c / (243.12 + temp_c)) / 1.01325, 1e-6)
         co2 = 10 ** (10.5624 - 2.3547e-2 * t - 3972.8 / t + 5.8746e5 / t ** 2 + 1.9194e-5 * t * t)
         return o2, co2 * co2_ppm * 1e-6 * dry
 

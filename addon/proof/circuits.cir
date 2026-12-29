@@ -1,0 +1,56 @@
+* SimBlend accuracy check. Run it with: ngspice -b circuits.cir   (free, ngspice.sourceforge.io)
+* The diodes are the makers' models of a 1N4001 and of a red LED.
+.model DS D(IS=2.52e-9 RS=0.0342 N=1.752 BV=1000)
+.model D4001 D(IS=29.5E-9 RS=73.5E-3 N=1.96 CJO=34.6E-12 BV=60 TT=3.48E-6)
+.model LEDR D(IS=93.2P RS=42M N=3.73 BV=4)
+V1 a1 a2 SIN(0 16.9706 60)
+D1 a1 p D4001
+D2 a2 p D4001
+D3 0 a1 D4001
+D4 0 a2 D4001
+C1 p 0 1000u
+R1 p 0 100
+V2 h 0 SIN(0 16.9706 60)
+D5 h hp D4001
+C2 hp 0 1000u
+R2 hp 0 100
+V3 b1 b2 SIN(0 16.9706 60)
+D6 b1 u D4001
+D7 b2 u D4001
+D8 0 b1 D4001
+D9 0 b2 D4001
+R3 u 0 100
+V4 v5 0 5
+R4 v5 l1 220
+D10 l1 0 LEDR
+V5 w5 0 5
+D11 w5 w1 D4001
+R5 w1 0 100
+* A coil and a capacitor that ring at 1 Hz, switched onto 10 V at the start
+V6 r0 0 10
+R6 r0 r1 1.2566371
+L6 r1 r2 1 IC=0
+C6 r2 0 25330.296u IC=0
+* A capacitor of 1000 uF that charges through 1000 ohm
+V7 s0 0 10
+R7 s0 s1 1000
+C7 s1 0 1000u IC=0
+.tran 20u 4 0 100u UIC
+.control
+run
+meas tran full_avg AVG v(p) from=3.6 to=4
+meas tran full_pp PP v(p) from=3.6 to=4
+meas tran half_avg AVG v(hp) from=3.6 to=4
+meas tran half_pp PP v(hp) from=3.6 to=4
+meas tran uns_avg AVG v(u) from=3.6 to=4
+meas tran uns_rms RMS v(u) from=3.6 to=4
+meas tran led AVG v(l1) from=3.6 to=4
+meas tran dio AVG v(w1) from=3.6 to=4
+meas tran ring_top MAX v(r2)
+meas tran ring_at1 FIND v(r2) AT=1.0
+meas tran ring_at2 FIND v(r2) AT=2.0
+meas tran charge_at1 FIND v(s1) AT=1.0
+meas tran charge_at3 FIND v(s1) AT=3.0
+quit
+.endc
+.end

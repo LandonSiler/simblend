@@ -3,6 +3,7 @@
 import csv
 import json
 import math
+import pathlib
 import random
 import textwrap
 import time
@@ -13,7 +14,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
 from mathutils import Matrix, Vector
 
 from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_view, chemistry, components, display, examples, extend, extend_view, field, fix, geometry, grow, leads, live, look, matter, mend, \
-    model, models, modules_view, nodes, pace, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, stepdown, styles, tags, guide, \
+    model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, stepdown, styles, tags, guide, \
     workspace
 from .pace import timed
 
@@ -226,7 +227,7 @@ class FlowPart(bpy.types.PropertyGroup):
         ('COPPER', "Copper", ""), ('ALUMINIUM', "Aluminum", ""), ('GOLD', "Gold", ""),
         ('SILVER', "Silver", ""), ('IRON', "Iron", ""), ('STEEL', "Steel", ""),
         ('CUSTOM', "Custom", "Set the resistivity yourself")))
-    resistivity: FloatProperty(name="Resistivity (1e-8 ohm m)", default=1.68, min=0.0001)
+    resistivity: FloatProperty(name="Resistivity (1e-8 ohm m)", default=1.72, min=0.0001)
     ohms: FloatProperty(name="Set Resistance", default=0.0, min=0.0, precision=4,
                         description="Total resistance. 0 works it out")
     diameter: FloatProperty(name="Diameter (mm)", default=0.0, min=0.0,
@@ -792,6 +793,28 @@ class FLOW_OT_restart(ObjectMode, bpy.types.Operator):
 
     def execute(self, context):
         live.restart(context.scene)
+        return {'FINISHED'}
+
+
+class FLOW_OT_proof(bpy.types.Operator):
+    bl_idname = "flow_sim.proof"
+    bl_label = "Check the Numbers"
+    bl_description = "Compare over 200 results with handbooks and other programs. It runs in a hidden Blender for about a minute, and your scene is not touched"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, _context):
+        proof.begin()
+        return {'FINISHED'}
+
+
+class FLOW_OT_proof_open(bpy.types.Operator):
+    bl_idname = "flow_sim.proof_open"
+    bl_label = "Open Report"
+    bl_description = "Show every number, what was expected and where to look it up, in your web browser"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, _context):
+        bpy.ops.wm.url_open(url=pathlib.Path(proof.now['path']).as_uri())
         return {'FINISHED'}
 
 
@@ -1436,6 +1459,10 @@ class FLOW_PT_network(FlowPanel, bpy.types.Panel):
         head.label(text="Speed")
         if body:
             _speed(body)
+        head, body = layout.panel("flow_proof", default_closed=True)
+        head.label(text="Accuracy Check")
+        if body:
+            proof.draw(body)
         row = layout.row(align=True)
         row.scale_y = 1.4
         row.prop(net, "live", icon='PLAY', toggle=True)
@@ -2190,7 +2217,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
 
 CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
            *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, *modules_view.CLASSES, *extend_view.CLASSES, *chem_view.CLASSES, FlowNet,
-           FLOW_OT_run, FLOW_OT_restart,
+           FLOW_OT_run, FLOW_OT_restart, FLOW_OT_proof, FLOW_OT_proof_open,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
            FLOW_OT_example, FLOW_OT_export, FLOW_OT_save_plan, FLOW_OT_load_plan, FLOW_OT_measure, FLOW_OT_add_model, FLOW_OT_use_model,
