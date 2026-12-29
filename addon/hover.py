@@ -9,7 +9,8 @@ import time
 import bpy
 import numpy as np
 
-from . import geometry, model, signals, tags
+from . import geometry, model, pace, signals, tags
+from .pace import timed
 
 PACE = 0.03         # seconds between two looks for a part under the mouse
 now = {'name': None, 'trace': None, 'where': None, 'mouse': None, 'pick': None, 'looked': 0.0, 'tick': 0.0}
@@ -62,6 +63,7 @@ def step(seconds):
     return busy
 
 
+@timed("Glow timer")
 def _animate():
     from . import bench_view, scope
     at = time.perf_counter()
@@ -135,6 +137,7 @@ class FLOW_OT_hover(bpy.types.Operator):
 
     def invoke(self, context, event):
         from . import bench_view, nodes, scenery, scope, scope_view
+        pace.touch()
         net, x, y = context.scene.flow_net, event.mouse_x, event.mouse_y
         area = next((a for a in context.window.screen.areas if a.x <= x < a.x + a.width and a.y <= y < a.y + a.height), None)
         region = area and next((r for r in area.regions if r.type == 'WINDOW' and _inside(r, x, y)), None)
@@ -228,6 +231,7 @@ def _body(obj):
     return _bodies[obj.name][1:]
 
 
+@timed("Glow in 3D")
 def draw():
     """Light up what the mouse points at, over a 3D view."""
     context = bpy.context

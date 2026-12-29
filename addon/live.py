@@ -6,18 +6,21 @@ works out frames ahead of the playhead, so playback only has to show them. After
 goes back to the state of the current frame and continues from there with the new settings.
 """
 import math
+import operator
 import time
 
 import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from . import bench, brain, build, display, fix, geometry, look, model, nodes, packs, scope, slow, sun, workspace
+from . import bench, brain, build, display, fix, geometry, look, model, nodes, pace, packs, scope, slow, sun, workspace
+from .pace import timed
 
 KEYS = {'ELECTRIC': "electric", 'FLUID': "fluid"}
 # Steps per frame, chemistry steps, steps per wave and settling waves of the oscilloscope
 ACCURACY = {'FAST': (1, 4, 80, 2), 'BALANCED': (2, 10, 160, 3), 'PRECISE': (8, 40, 320, 4)}
-IDLE, LATE = 0.012, 0.04    # seconds of work at a time, while paused and while a frame is late
+CHANGE = 0.03, 0.014      # the same for taking over a change of a setting, which the user waits for: at rest, and while the mouse is moving
+IDLE, HAND, LATE = 0.012, 0.004, 0.04      # seconds of work at a time: while paused, while the mouse is moving, and while a frame is late
 BAKED_POINT, BAKED_ROUTE = 40, 60      # bytes per frame in the file
 CHECK = 48                  # frames between two states that are kept
 SHARE = 0.25                # of the time that work ahead may take during playback
@@ -28,7 +31,8 @@ OURS = {'measured', 'tie_a', 'tie_b', 'panel_most', 'panel_watts'}         # wri
 HOLDING = ("TRANSFORM_OT_", "NODE_OT_", "FLOW_SIM_OT_", "VIEW3D_OT_")
 
 _run = None                 # the Run of the scene in use
-_state = dict(moved=True, busy=False, quiet=False, calm=0.0, at=0.0,
+_state = dict(moved=True, lazy=not bpy.app.background, touched=True, checked=0.0, programs=None,       # lazy: read the settings only after something has changed
+              busy=False, quiet=False, calm=0.0, at=0.0,
               loop=False, least=48)        # least: frames of the shortest timeline that is fitted; loop: treat every jump back as playback that loops, for tests
 
 
@@ -45,18 +49,40 @@ def _plain(value):
     return value if isinstance(value, (bool, int, float, str)) else tuple(value) if value else None
 
 
+_readers = {}               # {(type of group, left out): (reads all plain settings at once, the other settings)}
+_PLAIN = (bpy.props.BoolProperty, bpy.props.IntProperty, bpy.props.FloatProperty, bpy.props.StringProperty, bpy.props.EnumProperty)
+
+
 def _group(group, but=()):
-    return tuple(_plain(getattr(group, key)) for key in type(group).__annotations__ if key not in but)
+    kind = type(group), frozenset(but)
+    if kind not in _readers:
+        plain, more = [], []
+        for key, made in kind[0].__annotations__.items():
+            if key not in but:
+                how = getattr(made, 'keywords', {})
+                easy = getattr(made, 'function', None) in _PLAIN and 'ENUM_FLAG' not in how.get('options', ())
+                (plain if easy else more).append(key)
+        if len(_readers) > 200:
+            _readers.clear()
+        _readers[kind] = operator.attrgetter(*plain) if plain else lambda _group: (), tuple(more)
+    read, more = _readers[kind]
+    return read(group), *[_plain(getattr(group, key)) for key in more]
+
+
+_extras = {}                # {type: names of the settings that packs added}, for one reading, as extensions come and go
 
 
 def _extra(owner, skip):
     """Settings that packs added to objects or scenes, but for the paths in skip."""
     if not packs.packs():
         return ()
-    names = [p.identifier for p in owner.bl_rna.properties if p.is_runtime
-             and p.identifier.startswith("flow_") and p.identifier not in {'flow_part', 'flow_net', 'flow_bench'}]
+    kind = type(owner)
+    if kind not in _extras:
+        for one in (bpy.types.Object, bpy.types.Scene):
+            _extras[one] = [p.identifier for p in one.bl_rna.properties if p.is_runtime
+                                     and p.identifier.startswith("flow_") and p.identifier not in {'flow_part', 'flow_net', 'flow_bench'}]
     out = []
-    for name in names:
+    for name in _extras[kind]:
         value = getattr(owner, name)
         if isinstance(value, bpy.types.PropertyGroup):
             value = _group(value, {p.partition('.')[2] for p in skip if p.startswith(f"{name}.")})
@@ -85,6 +111,7 @@ class Setup:
     """All settings that the numbers depend on, as they are now."""
 
     def __init__(self, scene):
+        _extras.clear()
         net = scene.flow_net
         self.scene, self.objs = scene, model.parts_in(scene)
         self.keyed, self.driven, keys, parts = [], False, [], {}
@@ -181,6 +208,8 @@ class Run:
         self.past = 0               # frames of the rounds before this one, when playback loops
         self.onward, self.said = {}, []     # where the pieces were at the end of the last round, and its warnings
         self.saved = {}             # {frame: state} now and then, to get back to frames that were dropped
+        self.half = None            # (state before it, the rest of the work, what the state leaves out) of a frame that is being worked out
+        self.next = None            # the rest of the work of taking over a change
         self.redo = None            # the frame from which all has to be worked out again
         self.weight, self.full = 0.0, False     # bytes of a frame, and whether there is no room to work ahead
 
@@ -192,6 +221,12 @@ class Run:
 
     def rebuild(self, scene, frame, setup, create=True):
         """Take over the scene as it is now, and go on from the state at a frame."""
+        for _pause in self.rebuilding(scene, frame, setup, create):
+            pass
+
+    def rebuilding(self, scene, frame, setup, create=True):
+        """The same with pauses. Everything stays as it was until the first frame of the new simulation is done."""
+        self.next = None
         old, before = self.setup, None
         if frame > 0 and frame >= self.base and self.states:
             before = self.states[min(frame - self.base, len(self.states) - 1)]
@@ -199,6 +234,7 @@ class Run:
         try:
             sim = model.Simulation(bpy.context)
         except ValueError as err:
+            self.half = None
             self.setup, self.error, self.stale = setup, str(err), False
             self.sim, self.told = None, None
             _hide(scene, True)
@@ -207,18 +243,32 @@ class Run:
                  if old and old.starts.get(name, now) != now]
         steps = ACCURACY[scene.flow_net.live_accuracy][:2]
         sim.begin(*steps)
-        self.first_notes, sim.notes = sim.notes, []
-        self.said, self.lasting = [], False
+        first_notes, sim.notes = sim.notes, []
         if before:
             sim.past = self.past
             sim.adopt(before, fresh)
+        state, old = sim.state(), setup.pose(scene.flow_net.frame_start + frame) if setup.keyed else ()
+        try:
+            for _pause in sim.stepping(frame):
+                if not old:         # animated settings hold their value for a whole frame
+                    yield
+        finally:
+            _put_back(old)
+        self.half = None        # its simulation is not needed any more
+        self.first_notes = first_notes
+        self.said, self.lasting = [], False
+        if before:
             self.edited = True
             self.cut(frame)
+            if self.ready() != frame:       # meanwhile there was no room for it any more
+                self.cut(0)
+                self.base = frame
         else:
             self.edited = False
             self.cut(0)
             self.base, self.past, self.onward = frame, 0, {}
         self.setup, self.sim, self.error, self.stale = setup, sim, "", False
+        self.half = state, iter(()), (None, None)
         self.legs()
         self.start = scene.flow_net.frame_start
         self.probe = self.shown = None
@@ -228,6 +278,7 @@ class Run:
 
     def cut(self, frame):
         """Forget what was worked out from a frame on."""
+        self.leave()
         keep = max(frame - self.base, 0)
         for rec in self.records.values():
             for rows in rec.values():
@@ -290,6 +341,7 @@ class Run:
 
     def wrap(self, frame):
         """Playback is back at a frame, but the simulation goes on from the last one that was seen."""
+        self.leave()
         seen = self.last + 1 - self.base        # what was worked out beyond that happens again
         if 0 <= seen < len(self.states):
             state = self.states[seen]
@@ -332,22 +384,52 @@ class Run:
         return self.cache['legs'][1]
 
     def compute(self, count=1, seconds=None):
-        """Work out frames after the last one. At least one, then until the time is up."""
+        """Work out frames after the last one, all of them or until the time is up. A frame that is not done by then goes on the next time."""
         sim, end = self.sim, time.perf_counter() + (seconds or 1e9)
         for _ in range(count):
             f = self.ready()
-            self.states.append(sim.state())
+            if self.half is None:
+                self.half = sim.state(), sim.stepping(f), (None if sim.conc is None else sim.conc.copy(), getattr(sim.engine, 'wait', None))
+            state, work, _more = self.half
             old = self.setup.pose(self.start + f) if self.setup.keyed else ()
             try:
-                sim.step(f)
+                for _pause in work:
+                    if time.perf_counter() > end and not old:       # animated settings hold their value for a whole frame
+                        return
+            except BaseException:
+                self.half = None
+                raise
             finally:
                 _put_back(old)
+            self.half = None
+            self.states.append(state)
             self.notes.append(sim.notes)
             sim.notes, sim.minds = [], None
             self._keep()
             self._remember(f)
             if time.perf_counter() > end:
                 break
+
+    def leave(self):
+        """Forget a frame that is only half done. The simulation is back at the state before it."""
+        if self.half is None:
+            return
+        (state, work, (conc, wait)), self.half = self.half, None
+        work.close()
+        sim = self.sim
+        if sim is None:
+            return
+        for rec in sim.record.values():
+            for rows in rec.values():
+                rows.clear()
+        for part in sim.parts['FLUID'].values():
+            if getattr(part, 'still', None):
+                part.still = {}         # what settled in the half frame
+        sim.adopt(state)
+        sim.conc = conc
+        if wait is not None:
+            sim.engine.wait = wait
+        sim.notes, sim.minds = [], None
 
     def _keep(self):
         """Move the newest frame of the simulation into the records."""
@@ -540,7 +622,8 @@ class Run:
         if part is None or not hasattr(part, 'brain') or not 0 <= i < len(self.states):
             return {}, None, 0.0
         # A state holds what was true just before its frame
-        later = self.states[i + 1]['parts'].get(('ELECTRIC', name)) if i + 1 < len(self.states) else None
+        after = self.states[i + 1] if i + 1 < len(self.states) else self.half[0] if self.half else None
+        later = after['parts'].get(('ELECTRIC', name)) if after else None
         now = later[1].get('now', {}) if later else part.now
         return now, part.brain, (self.past + i + self.base + 1) * self.sim.step_seconds
 
@@ -560,12 +643,13 @@ class Run:
         for notes in self.notes:
             out += notes
         if self.sim:
+            held = {d: (self.sim.record[d]['table'], self.sim.record[d]['pins']) for d in self.records}      # of a frame that is half done
             for d, rec in self.records.items():     # the ratings look at the whole run
                 self.sim.record[d].update(table=rec['table'], pins=rec['pins'])
             self.sim.first = self.start + self.base
             out += self.sim.late_notes()
-            for d in self.records:
-                self.sim.record[d].update(table=[], pins=[])
+            for d, (table, pins) in held.items():
+                self.sim.record[d].update(table=table, pins=pins)
             if self.sim.unsettled > 0.01 * len(self.states) * self.sim.steps:
                 out.append(f"{self.sim.unsettled} steps did not fully settle, so treat those numbers "
                            "with care")
@@ -719,12 +803,32 @@ def _place(obj, depsgraph):
     return shape.serial
 
 
-def refresh(scene, create=True):
-    """Bring the run up to date with the scene. Returns whether anything changed."""
+def _due(scene):
+    """Whether the settings may have changed since they were read last. Blender tells of most changes. For the others, such as in a text,
+    programs are asked every time, and all is read again now and then."""
+    now = time.perf_counter()
+    programs = [brain.key_of(o) for o in bench.items(scene) if o.flow_bench.brain]
+    if _state['lazy'] and not _state['touched'] and not _state['moved'] and programs == _state['programs'] \
+            and now - _state['checked'] < (0.5 if pace.rests() > 0.5 else 2.0):
+        return False
+    _state.update(touched=False, checked=now, programs=programs)
+    return True
+
+
+def refresh(scene, create=True, seconds=None):
+    """Bring the run up to date with the scene. Returns whether anything changed. With seconds a change may take several calls,
+    and the run stays as it was until then."""
     global _run
     if _run is None or _run.scene_name != scene.name:
         _run = Run(scene)
-    run, setup = _run, Setup(scene)
+    run = _run
+    if run.next and seconds and not run.stale:
+        return _take_over(scene, run, create, seconds)
+    if run.next:
+        run.next, _state['touched'] = None, True
+    if run.setup and not run.stale and run.redo is None and not _due(scene):
+        return False
+    setup = Setup(scene)
     if not run.stale and run.setup and run.setup.numbers == setup.numbers:
         if not _state['moved']:
             return False
@@ -739,11 +843,33 @@ def refresh(scene, create=True):
     first, spot = run.setup is None, _spot(scene)
     if run.redo is not None:        # an input counts from its own moment, also when the playhead has moved on since
         spot, run.redo = max(min(spot, run.redo), run.base), None
-    run.rebuild(scene, spot, setup, create)
     _state['moved'] = False
+    work = run.rebuilding(scene, spot, setup, create)
+    if seconds and run.sim and run.states and not run.stale:
+        run.next = work
+        return _take_over(scene, run, create, seconds)
+    for _pause in work:
+        pass
+    _taken(scene, run, create, first)
+    return True
+
+
+def _take_over(scene, run, create, seconds):
+    """Go on with a change of the scene for a moment. Returns whether it is done."""
+    work, end = run.next, time.perf_counter() + seconds
+    for _pause in work:
+        run.next = work
+        if time.perf_counter() > end:
+            return False
+    run.next = None
+    _taken(scene, run, create, False)
+    return True
+
+
+def _taken(scene, run, create, first):
     depsgraph = bpy.context.evaluated_depsgraph_get()
     try:
-        run.places = [_place(obj, depsgraph) for obj in setup.objs]
+        run.places = [_place(obj, depsgraph) for obj in run.setup.objs]
     except ValueError:
         run.places = None
     if create:
@@ -751,7 +877,6 @@ def refresh(scene, create=True):
         if first and run.sim:
             _open(scene, run)
     _show(scene, True)
-    return True
 
 
 def _dress(scene, run):
@@ -820,6 +945,7 @@ def _restart(scene):
     run.rebuild(scene, 0, Setup(scene), False)
 
 
+@timed("Live simulation")
 def tick():
     """Runs again and again while Blender waits for the user."""
     try:
@@ -844,18 +970,19 @@ def _tick():
     if _held() and (_run is None or not _run.points or _missing(net)):
         return 0.1      # making objects now could upset what the user is doing
     now, playing = time.perf_counter(), _playing()
-    spare = min(max(SHARE * (now - _state['at']), 0.004), 0.06) if playing else IDLE
+    hand = pace.rests() < 0.4 or _held()       # then the window has to follow the mouse, and this can wait
+    spare = min(max(SHARE * (now - _state['at']), 0.004), 0.06) if playing else HAND if hand else IDLE
     _state.update(busy=True, at=now)
     try:
-        changed = refresh(scene)
+        changed = refresh(scene, seconds=max(spare, CHANGE[hand]))
         run = _run
         if run.sim is None:
             _tell(net, run)
             return 0.1
         _follow(scene, spare)
-        more = False
+        more = bool(run.next)
         end = _goal(scene, run)
-        if run.ready() < end and not run.setup.driven and run.make_room(scene):
+        if not more and run.ready() < end and not run.setup.driven and run.make_room(scene):
             run.compute(end - run.ready(), spare)
             more = run.ready() < end
             if net.run_length == 'FIT':
@@ -863,8 +990,8 @@ def _tick():
             if not more and not playing:
                 _show(scene, True)     # with the final range of colours
                 nodes.redraw()
-        closer = run.look_closer(scene, _spot(scene), spare)
-        if _slow(scene, spare):
+        closer = not run.next and run.look_closer(scene, _spot(scene), spare)
+        if not run.next and _slow(scene, spare):
             closer = True
             if run.slow.done:
                 _show(scene, True)
@@ -874,11 +1001,11 @@ def _tick():
         if changed:
             nodes.redraw()
         if not (changed or playing or more or closer or _held()):
-            closer = fix.work(bpy.context, IDLE)
+            closer = fix.work(bpy.context, spare)
         if changed or playing or more or closer:
             _state['calm'] = time.perf_counter()
         calm = time.perf_counter() - _state['calm'] > 1
-        return 0.02 if playing else 0.0 if more or closer else 0.1 if calm else 0.05
+        return 0.02 if playing else (0.012 if hand else 0.0) if more or closer else 0.1 if calm else 0.05
     finally:
         _state['busy'] = False
 
@@ -1012,7 +1139,7 @@ def drop():
     fix.forget()
     sun.look_again()
     _run = None
-    _state['moved'] = True
+    _state['moved'] = _state['touched'] = True
     display.live.clear()
 
 
@@ -1026,6 +1153,7 @@ def repaint(scene):
 # ---- handlers
 
 @persistent
+@timed("Live on frame")
 def _on_frame(scene, _depsgraph=None):
     if not wanted(scene) or _state['busy'] or stored(scene.flow_net):
         return
@@ -1042,17 +1170,28 @@ def _on_frame(scene, _depsgraph=None):
 
 
 @persistent
+@timed("Live on change")
 def _on_change(_scene, depsgraph):
     sun.changed(depsgraph.updates)
+    if not _state['touched'] and any(_ours(u.id) for u in depsgraph.updates):
+        _state['touched'] = True
     if not _state['moved'] and any(u.is_updated_transform or u.is_updated_geometry for u in depsgraph.updates
                                    if isinstance(u.id, bpy.types.Object) and u.id.type == 'MESH'
                                    and u.id.original.flow_part.role != 'NONE'):
         _state['moved'] = True
 
 
+def _ours(thing):
+    """Whether a change of this may change the numbers. The objects that show the network change at every frame."""
+    if isinstance(thing, (bpy.types.Mesh, bpy.types.Material, bpy.types.NodeTree, bpy.types.Image)):
+        return False
+    return 'flow_kind' not in thing if isinstance(thing, bpy.types.Object) else True
+
+
 @persistent
 def _before_swap(*_):
     if _run:
+        _run.half = _run.next = None
         _run.stale, _run.sim, _run.probe, _run.shapes = True, None, None, None
         display.live.clear()
 

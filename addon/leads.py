@@ -10,6 +10,7 @@ from bpy.app.handlers import persistent
 from mathutils import Vector
 
 from . import bench, components, model
+from .pace import timed
 
 SUITS = {'LEVEL': ('TANK',), 'PH': ('TANK',), 'PROBE': ('TANK',), 'SALT': ('TANK',), 'FLOW': ('PIPE', 'PUMP', 'VALVE'), 'PRESSURE': ('TANK', 'PIPE', 'PUMP')}     # what a sensor picks by itself
 SIDES = (('AUTO', "Best Fit", "The coil or gate of a part that has one, otherwise its In side"),
@@ -181,6 +182,7 @@ _busy = [False]
 
 
 @persistent
+@timed("Leads on change")
 def _on_change(scene, depsgraph):
     if _busy[0] or not depsgraph.id_type_updated('OBJECT') or bpy.context.mode.startswith('EDIT'):
         return
@@ -192,6 +194,7 @@ def _on_change(scene, depsgraph):
 
 
 @persistent
+@timed("Leads on frame")
 def _on_frame(scene, depsgraph=None):
     if not _busy[0]:
         _busy[0] = True

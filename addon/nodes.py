@@ -20,6 +20,7 @@ from bpy.props import BoolProperty, EnumProperty, FloatVectorProperty, PointerPr
 from mathutils import Euler, Vector
 
 from . import check, grow, model, power
+from .pace import timed
 
 TREE = 'FlowNodeTree'
 COLORS = {'ELECTRIC': (1.0, 0.72, 0.18, 1.0), 'FLUID': (0.25, 0.6, 1.0, 1.0)}
@@ -711,6 +712,7 @@ def schedule(survey=False):
         bpy.app.timers.register(_refresh, first_interval=0.05)
 
 
+@timed("Network update")
 def _refresh():
     _state['timer'] = False
     measure, _state['survey'] = _state['survey'], False
@@ -785,6 +787,7 @@ def _things(scene):
 
 
 @persistent
+@timed("Network on change")
 def _on_change(scene, depsgraph):
     if _state['busy'] or _state['timer'] or scene.flow_net.tree is None:
         return
@@ -806,6 +809,7 @@ def _on_load(*_):
     _state.update(survey=False, timer=False, node=None, object=None, slow=False)
 
 
+@timed("Network")
 def _on_draw():
     """Runs when a node editor draws, which is also when a node was just selected."""
     context = bpy.context

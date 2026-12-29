@@ -1,4 +1,4 @@
-# SimBlend 0.24.0
+# SimBlend 0.25.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.24.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.25.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -236,6 +236,10 @@ back to them. None of it is saved in the .blend file. Only the result of Calcula
 **Accuracy and Detail** in the Sim page trades speed for quality. Fast, Balanced and Precise take 1, 2 or 8
 steps per frame, and set how finely the oscilloscope draws. Low, Medium and High detail set the number
 of dots and moving pieces.
+
+**Speed** in the Sim page shows how long each part of SimBlend has kept Blender busy in the last three seconds, and how much
+of Blender's time that is. While you change something or move the mouse, Live works in shorter steps, so that the window follows.
+With many parts a change can take a moment to show, and the old numbers stay until the new ones are ready.
 
 **Calculate** turns Live off, works out every frame of Length with its own number of steps, and stores the
 result in the file. Use it for a final result, for the point data described at the end, or to render on a computer

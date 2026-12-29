@@ -7,8 +7,10 @@ import time
 import bpy
 
 from . import extend, field, guide, guide_text, holo, updater
-from .canvas import ICONS, Canvas, margins
+from .canvas import ICONS, Canvas, margins, stencil
+from .canvas import step as step_of
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _smooth
+from .pace import timed, touch
 
 EDITOR = 'FlowExtensionTree'
 RED, GREEN, GREY = (0.88, 0.22, 0.24), (0.1, 0.68, 0.5), (0.6, 0.68, 0.76)
@@ -123,13 +125,21 @@ def _note(pen, x, y, room, ui):
 
 def _card(under, over, row, x0, y0, wide, tall, ui, fade):
     key, color, state = row['id'], color_of(row), extend.state(row)
-    lit, on = max(_lit(('PAGE', key)), _lit(('SWITCH', key))), state in {'ON', 'SEPARATE'}
+    lit, turn = max(_lit(('PAGE', key)), _lit(('SWITCH', key))), round((x0 + y0) * 0.0007 % 1.0, 2)
+    look = 'EXTENSION', key, row['name'], row['version'], row['line'], row['about'], color, state, wide, tall, ui, turn, _ease.get(('AT', 'SWITCH', key))
+    stencil((under, over), None if lit > 0.01 else look, x0, y0, lambda low, high, x, y: _extension(low, high, row, x, y, wide, tall, ui, lit, turn), fade)
+    held, under.fade = under.fade, fade      # light runs down the hexagon of one that is on
+    on = state in {'ON', 'SEPARATE'}
+    holo.cell(under, x0 + 50 * ui, y0 + tall - 54 * ui, 30 * ui, color, max(lit, 0.25 if on else 0.0), now['clock'], 0.3 if on else 0.1)
+    under.fade = held
+
+
+def _extension(under, over, row, x0, y0, wide, tall, ui, lit, turn):
+    key, color, state = row['id'], color_of(row), extend.state(row)
     out = 3 * ui * lit
     x1, y1 = x0 + wide, y0 + tall
-    under.fade = over.fade = fade
-    holo.card(under, x0 - out, y0 - out, x1 + out, y1 + out, color, ui, lit, now['clock'])
-    cx, cy, r = x0 + 50 * ui, y1 - 54 * ui, 30 * ui
-    holo.cell(under, cx, cy, r, color, max(lit, 0.25 if on else 0.0), now['clock'], 0.3 if on else 0.1)
+    holo.card(under, x0 - out, y0 - out, x1 + out, y1 + out, color, ui, lit, now['clock'], turn)
+    cx, cy = x0 + 50 * ui, y1 - 54 * ui
     _sign(over, row, cx - 14 * ui, cy - 14 * ui, 28 * ui, (*_mix(INK, color, 0.55), 1))
     left, room = x0 + 98 * ui, wide - 98 * ui - 20 * ui
     version = over.wide(row['version'], 9 * ui) + 14 * ui
@@ -151,7 +161,6 @@ def _card(under, over, row, x0, y0, wide, tall, ui, fade):
         text = "Move Over" if state == 'SEPARATE' else "Look at It"
         size = over.wide(text, 11.5 * ui, 0, True) + 40 * ui
         _button(over, x1 - 18 * ui - size, y0 + 8.5 * ui, text, 'NEXT', 'PAGE', key, ui, WARM, True)
-    under.fade = over.fade = 1.0
 
 
 def _home(under, over, items, room, ui):
@@ -430,6 +439,7 @@ def _shown(own, prop):
     return str(value) if prop.type in {'STRING', 'INT'} else ", ".join(f"{v:g}" for v in value) if getattr(prop, 'is_array', False) else str(value)
 
 
+@timed("Extensions")
 def draw():
     context = bpy.context
     if context.space_data.tree_type != EDITOR:
@@ -497,6 +507,7 @@ def step(seconds):
         or not still and bool(now['page'] or now['pick'] and now['pick'][0] == 'PAGE')
 
 
+@timed("Extensions timer")
 def _animate():
     if not places():
         return None
@@ -736,6 +747,7 @@ class FLOW_OT_extensions_watch(bpy.types.Operator):
         return space and space.type == 'NODE_EDITOR' and space.tree_type == EDITOR and context.region.type == 'WINDOW'
 
     def invoke(self, context, event):
+        touch()
         cls = FLOW_OT_extensions_watch
         if time.perf_counter() - cls.seen < 0.5:
             return {'PASS_THROUGH'}

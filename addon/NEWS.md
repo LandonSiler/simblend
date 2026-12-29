@@ -1,5 +1,11 @@
 # What is new
 
+## 0.25.0
+- The interface runs much more smoothly, above all with many parts. Results and look are the same as before.
+- Live works in short steps, so changing a setting no longer freezes the window. While the mouse moves, the simulation gives way to it.
+- All tabs draw faster, as they reuse what has not changed.
+- New in the Sim page: Speed shows how much of Blender's time SimBlend uses.
+
 ## 0.24.0
 - Chemistry is now a web of glowing hexagons. Click a chemical and its reactions grow out of it, drag to move, zoom with the wheel.
 - A periodic table with all 118 elements. Every element leads to its chemicals, and every chemical to its elements.

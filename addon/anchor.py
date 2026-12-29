@@ -12,6 +12,7 @@ from bpy.app.handlers import persistent
 from mathutils import Vector
 
 from . import geometry, model
+from .pace import timed
 
 REST = "flow_rest"          # places of the vertices when the ends were tied
 LINE = "flow_line"          # the centre line at that time
@@ -314,6 +315,7 @@ def thicken(obj, times):
 # ---- handlers
 
 @persistent
+@timed("Cable ends on change")
 def _on_change(scene, depsgraph):
     if _state['busy']:
         return
@@ -355,6 +357,7 @@ def _later():
 
 
 @persistent
+@timed("Cable ends on frame")
 def _on_frame(scene, _depsgraph=None):
     follow(scene)
 

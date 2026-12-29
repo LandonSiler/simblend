@@ -8,8 +8,10 @@ import bpy
 import numpy as np
 
 from . import api, bench, field, guide, guide_text, holo, modules
-from .canvas import Canvas, margins
+from .canvas import Canvas, margins, stencil
+from .canvas import step as step_of
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _smooth
+from .pace import timed, touch
 
 EDITOR = 'FlowModuleTree'
 CHAPTERS = (('ALL', "All Modules", CYAN), ('OWN', "My Modules", WARM), ('ELECTRIC', "Electrical", (0.95, 0.68, 0.1)),
@@ -99,6 +101,7 @@ def _have(key):
     return True
 
 
+@timed("Modules pictures")
 def _make_missing():
     """Make one picture that is missing. Returns whether there was something to do."""
     key = next((k for k, why in _failed.items() if why is None), None)
@@ -153,13 +156,26 @@ def _note(pen, x, y, room, ui):
 
 
 def _card(under, over, key, module, x, y, wide, tall, ui, fade):
-    color, lit = color_of(key, module), _lit(('CARD', key))
+    lit, turn = step_of(_lit(('CARD', key))), round((x + y) * 0.0007 % 1.0, 2)
+    words = module['name'], module['line'] or module['about'].split("\n")[0] or ", ".join(row[0] for row in modules.contents(module)[:4])
+    stencil((under, over), None if lit > 0.02 else ('MODULE', key, *words, wide, tall, ui, turn), x, y,
+            lambda low, high, x, y: _module(low, high, key, module, *words, x, y, wide, tall, ui, lit, turn), fade)
+    size, (cx, cy) = min(tall - 58 * ui, wide - 24 * ui), _core(x, y, wide, tall, ui, lit)
+    grow = _grown("%" + key, wide - 24 * ui, size) * (1 + 0.1 * lit)
+    return cx - grow / 2, cy - grow / 2 + 2 * ui * lit, grow
+
+
+def _core(x, y, wide, tall, ui, lit):
+    """The middle of the picture on a card."""
     out = 4 * ui * lit
+    return x + wide / 2, y - out + 52 * ui + (tall + 2 * out - 58 * ui) / 2
+
+
+def _module(under, over, key, module, name, line, x, y, wide, tall, ui, lit, turn):
+    color, out = color_of(key, module), 4 * ui * lit
     x0, y0, x1, y1 = x - out, y - out, x + wide + out, y + tall + out
-    under.fade = over.fade = fade
-    holo.card(under, x0, y0, x1, y1, color, ui, lit, now['clock'])
-    size = min(tall - 58 * ui, wide - 24 * ui)
-    cx, cy = (x0 + x1) / 2, y0 + 52 * ui + (y1 - y0 - 58 * ui) / 2
+    holo.card(under, x0, y0, x1, y1, color, ui, lit, now['clock'], turn)
+    size, (cx, cy) = min(tall - 58 * ui, wide - 24 * ui), _core(x, y, wide, tall, ui, lit)
     holo.stand(under, cx, cy - size * 0.2, size * 0.66, color, lit, now['clock'])
     if lit > 0.02:
         guide._brackets(over, x0, y0, x1, y1, 5 * ui * lit, 12 * ui, (*color, lit))
@@ -167,13 +183,9 @@ def _card(under, over, key, module, x, y, wide, tall, ui, fade):
         text = "MINE"
         over.box(x0 + 14 * ui, y1 - 27 * ui, x0 + 24 * ui + over.wide(text, 8 * ui, 0, True), y1 - 13 * ui, (*WARM, 0.9), 7 * ui)
         over.text(x0 + 19 * ui, y1 - 23 * ui, text, 8 * ui, (*WHITE, 1), True)
-    over.text(x0 + 16 * ui, y0 + 32 * ui, over.fit(module['name'], 13 * ui, wide - 36 * ui, 0, True), 13 * ui, (*INK, 1), True)
-    line = module['line'] or module['about'].split("\n")[0] or ", ".join(row[0] for row in modules.contents(module)[:4])
+    over.text(x0 + 16 * ui, y0 + 32 * ui, over.fit(name, 13 * ui, wide - 36 * ui, 0, True), 13 * ui, (*INK, 1), True)
     over.text(x0 + 16 * ui, y0 + 15 * ui, over.fit(line, 9.5 * ui, x1 - x0 - 32 * ui), 9.5 * ui, (*SOFT, 1))
     over.spot(x, y, x + wide, y + tall, 'CARD', key)
-    under.fade = over.fade = 1.0
-    grow = _grown("%" + key, wide - 24 * ui, size) * (1 + 0.1 * lit)
-    return cx - grow / 2, cy - grow / 2 + 2 * ui * lit, grow
 
 
 def _grown(role, wide, tall):
@@ -409,6 +421,7 @@ def _form(under, over, body, front, room, region, ui):
     return pictures, box
 
 
+@timed("Modules")
 def draw():
     context = bpy.context
     space = context.space_data
@@ -512,6 +525,7 @@ def step(seconds):
     return busy or abs(move) >= 0.5 or now['clock'] - now['opened'] < 1.8 or now['clock'] - now['note'][2] < 9 and bool(now['note'][0])
 
 
+@timed("Modules timer")
 def _animate():
     found = places()
     if not found:
@@ -849,6 +863,7 @@ class FLOW_OT_modules_watch(bpy.types.Operator):
         return space and space.type == 'NODE_EDITOR' and space.tree_type == EDITOR and context.region.type == 'WINDOW'
 
     def invoke(self, context, event):
+        touch()
         cls = FLOW_OT_modules_watch
         if time.perf_counter() - cls.seen < 0.5:
             return {'PASS_THROUGH'}

@@ -2,6 +2,8 @@
 """The holographic look: see-through hexagons and panels with lit rims, beams of light, scales and scans. Drawn on a Canvas. No bpy."""
 import math
 
+import numpy as np
+
 WHITE, ICE = (1.0, 1.0, 1.0), (0.84, 0.925, 0.98)          # the same as in guide.py
 CYAN, INK, SOFT = (0.16, 0.68, 0.92), (0.1, 0.19, 0.3), (0.4, 0.5, 0.61)
 ROOT3 = math.sqrt(3)
@@ -10,6 +12,8 @@ STEP = [(math.cos(math.radians(30 + 60 * k)), math.sin(math.radians(30 + 60 * k)
 
 
 def mix(a, b, k):
+    if len(a) == len(b) == 3:       # most of them, and this is asked for very often
+        return a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k
     return tuple(x + (y - x) * k for x, y in zip(a, b))
 
 
@@ -247,9 +251,9 @@ def panel(pen, x0, y0, x1, y1, tone, ui, lit=0.0, cut=12, beat=0.0, solid=1.0, d
         scan(pen, ring, 1 - sweep, tone, 0.20)
 
 
-def card(pen, x0, y0, x1, y1, tone, ui, lit, beat):
+def card(pen, x0, y0, x1, y1, tone, ui, lit, beat, turn=None):
     """A pane to click on. Below the mouse it glows, and light runs down it."""
-    panel(pen, x0, y0, x1, y1, tone, ui, lit, 14, sweep=(beat * 0.7) % 1.7 if lit > 0.3 else None, fill=0.10)
+    panel(pen, x0, y0, x1, y1, tone, ui, lit, 14, sweep=(beat * 0.7) % 1.7 if lit > 0.3 else None, fill=0.10, turn=turn)
     scale(pen, x0 + 20 * ui, y1 - 4 * ui, x0 + (x1 - x0) * 0.42, tone, ui, 0.22 + 0.4 * lit)
 
 
@@ -306,14 +310,24 @@ def comb(pen, x0, y0, x1, y1, ui, beat):
                 here = math.sin(3.1 * u + 1.3) * math.sin(4.3 * v + 2.1 * u) + 0.5 * math.sin(9 * u - 5 * v) + 0.5 * abs(u - 0.5)
                 if here > 0.35:
                     rows.append((x, y, min((here - 0.35) * 0.9, 0.5), u + v))
-        _combs[key] = r, rows
-    r, rows = _combs[key]
-    for x, y, strong, far in rows:
-        wave = max(1 - abs((beat * 0.10 - far) % 1.4 - 0.2) * 7, 0.0)
-        ring = hexagon(x0 + x, y0 + y, r)
-        pen.line(ring[:4], (*mix(CYAN, foil(far), 0.4), 0.16 * strong + 0.30 * strong * wave))
-        if wave > 0.05:
-            pen.fan(hexagon(x0 + x, y0 + y, r * 0.93), (*foil(far + 0.2), 0.10 * wave * strong), (x0 + x, y0 + y))
+        ends = np.array([p for x, y, _strong, _far in rows for p in _three(hexagon(x, y, r))], np.float32).reshape(-1, 2)
+        tones = np.array([(*mix(CYAN, foil(far), 0.4), 0.0) for *_at, far in rows], np.float32).reshape(-1, 4)
+        _combs[key] = r, rows, ends, tones, np.array([row[2] for row in rows]), np.array([row[3] for row in rows])
+    r, rows, ends, tones, strong, far = _combs[key]
+    if not rows:
+        return
+    wave = np.maximum(1 - np.abs((beat * 0.10 - far) % 1.4 - 0.2) * 7, 0.0)
+    tones = tones.copy()
+    tones[:, 3] = 0.16 * strong + 0.30 * strong * wave
+    pen.lay_lines(ends + np.array((x0, y0), np.float32), np.repeat(tones, 6, 0))
+    for k in np.nonzero(wave > 0.05)[0]:
+        x, y, much, away = rows[k]
+        pen.fan(hexagon(x0 + x, y0 + y, r * 0.93), (*foil(away + 0.2), 0.10 * float(wave[k]) * much), (x0 + x, y0 + y))
+
+
+def _three(ring):
+    """Three sides of a hexagon, as pairs of points."""
+    return ring[0], ring[1], ring[1], ring[2], ring[2], ring[3]
 
 
 def orb(pen, x, y, r, color, kind='LIQUID', tone=CYAN):

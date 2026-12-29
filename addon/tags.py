@@ -11,7 +11,9 @@ from bpy.props import (BoolProperty, EnumProperty, FloatProperty, FloatVectorPro
 from mathutils import Vector
 
 from . import check, display, live, look, model, nodes, styles
-from .canvas import Canvas, margins
+from .canvas import Canvas, margins, stencil
+from .canvas import step as step_of
+from .pace import timed
 
 FLASH = 1.4         # seconds that a click keeps glowing
 KINDS = ('VOLTS', 'AMPS', 'WATTS', 'HEAT', 'STORE', 'FLUID', 'OTHER')
@@ -231,6 +233,7 @@ def glow(name):
     return max(1.0 - (time.perf_counter() - _flash['at']) / FLASH, 0.0)
 
 
+@timed("Labels timer")
 def _fade():
     _redraw()
     return 0.03 if time.perf_counter() - _flash['at'] < FLASH + 0.05 else None
@@ -272,18 +275,30 @@ def _curve_of(rows, at):
     return share, at, float((rows[min(int(at * (len(rows) - 1)), len(rows) - 1)] - low) / (high - low))
 
 
-def _measure(pen, tags, name, lines, curve, ui):
+_sizes = {}         # {(style, name, lines, whether it has a curve, size of the interface): what _measured gives}
+
+
+def _measure(pen, tags, name, lines, curve, ui, style):
+    key = style, name, tuple(lines), curve is not None, ui
+    if key not in _sizes:
+        if len(_sizes) > 3000:
+            _sizes.clear()
+        _sizes[key] = _measured(pen, tags, name, lines, curve, ui)
+    return _sizes[key]
+
+
+def _measured(pen, tags, name, lines, curve, ui):
     """(width, height, rows) of a label. A row is (text pieces, kind, icon)."""
     size, font = tags.size * ui, 1 if tags.mono else 0
     title = tags.title_size * size
     rows, wide = [], pen.wide(name, title, font, tags.bold)
     for line in lines:
         kind, icon = kind_of(line)
-        parts = pieces(line)
+        parts = tuple(pieces(line))
         rows.append((parts, kind, icon))
         wide = max(wide, sum(pen.wide(t, size, font) for t, _v in parts) + (size * 1.35 if tags.icons else 0))
     tall = title * 1.25 + len(rows) * size * 1.38 + (size * 0.25 if rows else 0) + (size * 2.2 if curve else 0)
-    return (max(wide, size * 9) if curve else wide), tall, rows
+    return (max(wide, size * 9) if curve else wide), tall, tuple(rows)
 
 
 def _paint(pen, tags, name, x, y, wide, tall, rows, curve, state, chosen, lit, ui):
@@ -406,7 +421,7 @@ def draw(readout, gauge):
         depth = (context.region_data.view_matrix @ middle).z
         found.append((not (now and now.swing(obj.name) or chosen or glow(obj.name)), -state,
                       obj.flow_part.role in model.TUBES, -depth, obj.name, obj, spot, state, chosen, bare, charge))
-    taken, pad = [], tags.padding * ui
+    taken, pad, style = [], tags.padding * ui, live._group(tags)
     for *_order, name, obj, spot, state, chosen, bare, charge in sorted(found, key=lambda f: f[:5]):
         if bare:
             x, y = spot.x + 12 * ui, spot.y
@@ -426,7 +441,7 @@ def draw(readout, gauge):
             tries += [(lines[:min(1, most)], None), ([], None)]
         done = False
         for some, graph in tries:
-            wide, tall, shown = _measure(pen, tags, head, some, graph, ui)
+            wide, tall, shown = _measure(pen, tags, head, some, graph, ui, style)
             wide += 2.5 * ui if tags.bar != 'NONE' else 0
             w, h = wide + 2 * pad + side, tall + 2 * pad
             for sx, sy in SPOTS if chosen or some == tries[0][0] else SPOTS[:2]:
@@ -447,8 +462,9 @@ def draw(readout, gauge):
                 if side:
                     _battery(pen, x, y, h, charge, not net.charge_text or not some, ui)
                 x, w = x + side, w - side
-                _paint(pen, tags, head, x, y, wide - (2.5 * ui if tags.bar != 'NONE' else 0), tall, shown, graph, state,
-                       chosen, glow(name), ui)
+                look_ = head, wide - (2.5 * ui if tags.bar != 'NONE' else 0), tall, shown, state, chosen, step_of(glow(name))
+                stencil((pen,), None if graph else ('LABEL', style, *look_), x, y,
+                        lambda pen, x, y: _paint(pen, tags, head, x, y, *look_[1:4], graph, *look_[4:], ui))
                 pen.spot(x, y, x + w, y + h, 'SELECT', name)
                 if now and now.swing(name) and obj.flow_part.role == 'CAPACITOR':
                     hands.append((x - 16 * ui, y, max(h, 60 * ui), now.swing(name)))

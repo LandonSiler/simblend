@@ -13,8 +13,9 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
 from mathutils import Matrix, Vector
 
 from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_view, chemistry, components, display, examples, extend, extend_view, field, fix, geometry, grow, leads, live, look, matter, mend, \
-    model, models, modules_view, nodes, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, stepdown, styles, tags, guide, \
+    model, models, modules_view, nodes, pace, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, stepdown, styles, tags, guide, \
     workspace
+from .pace import timed
 
 ROLES = (
     ('NONE', "Not a Part", "This mesh takes no part in the network"),
@@ -1366,6 +1367,20 @@ def readout(context, obj):
     return out
 
 
+def _speed(layout):
+    """What SimBlend has cost Blender in the last seconds, the largest first."""
+    rows = sorted(pace.lately().items(), key=lambda row: -row[1][0] * row[1][1])[:6]
+    grid = layout.column(align=True)
+    for name, (often, mean, longest) in rows:
+        row = grid.split(factor=0.5)
+        row.label(text=name)
+        row.label(text=f"{mean:.1f} ms, longest {longest:.0f}")
+    if rows:
+        layout.label(text=f"Uses {sum(often * mean for _, (often, mean, _) in rows) / 10:.0f}% of Blender's time")
+    else:
+        layout.label(text="Nothing has run in the last seconds")
+
+
 class FlowPanel:
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
@@ -1417,6 +1432,10 @@ class FLOW_PT_network(FlowPanel, bpy.types.Panel):
             col.label(text="For Calculate")
             col.prop(net, "substeps", text="Steps")
             col.prop(net, "chem_steps", text="Chemistry")
+        head, body = layout.panel("flow_speed", default_closed=True)
+        head.label(text="Speed")
+        if body:
+            _speed(body)
         row = layout.row(align=True)
         row.scale_y = 1.4
         row.prop(net, "live", icon='PLAY', toggle=True)
@@ -1843,6 +1862,7 @@ def draw_banner(context, text):
     gpu.state.blend_set('NONE')
 
 
+@timed("Labels in 3D")
 def draw_labels():
     """Write each part's values next to it in the 3D view."""
     import blf
@@ -2212,6 +2232,7 @@ def register():
     mend.start()
     fix.start()
     live.start()
+    pace.start()
     scope.start()
     scope_view.start()
     hover.start()
@@ -2247,6 +2268,7 @@ def unregister():
     mend.stop()
     anchor.stop()
     api.stop()
+    pace.stop()
     leads.stop()
     nodes.stop()
     bpy.types.NODE_HT_header.remove(draw_header)

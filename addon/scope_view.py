@@ -9,6 +9,7 @@ from bpy.app.handlers import persistent
 from . import display, guide, hover, model, scope, signals, slow
 from .canvas import Canvas, margins
 from .guide import CYAN, ICE, INK, SOFT, WHITE, _mix, _panel
+from .pace import timed
 
 PEN = 0.93          # where on the screen the pen writes
 MOST = 1500         # points in a trace
@@ -431,6 +432,7 @@ def _lane(back, lines, front, lane, picture, lights, box, ui):
     return spots
 
 
+@timed("Oscilloscope")
 def draw():
     """Draw the scope over its whole editor."""
     context = bpy.context
@@ -625,6 +627,7 @@ class FLOW_OT_scope_click(bpy.types.Operator):
 # ---- handlers
 
 @persistent
+@timed("Oscilloscope on frame")
 def _on_frame(_scene, _depsgraph=None):
     scope.redraw()
 

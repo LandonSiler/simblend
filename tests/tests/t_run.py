@@ -32,7 +32,7 @@ R=None; L.drop(); N.run_length='FIT'; N.fit_most=10; S.frame_end=50; S.frame_set
 def ticks(n=400):
     for k in range(n):
         bpy.context.scene.frame_current; L._tick()
-        if L._run and L._run.sim and L._run.ready()>=L._goal(S,L._run): break
+        if L._run and L._run.sim and not L._run.next and L._run.ready()>=L._goal(S,L._run): break
     L._tick(); return S.frame_end
 print('fit endless',ticks()); ck('fit most',S.frame_end==240,S.frame_end)
 A.build(led('micropython','from machine import Pin\nimport time\np=Pin(13,Pin.OUT)\np.on(); time.sleep(3); p.off()\nprint("end")\n'),clear=True); K.upload(S.objects['Uno']); S.frame_end=50; L._state['moved']=True

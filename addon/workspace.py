@@ -5,6 +5,8 @@ import os
 import bpy
 from bpy.app.handlers import persistent
 
+from .pace import timed
+
 NAME = "Sim"
 READY = "flow_ready"
 FILE = os.path.join(os.path.dirname(__file__), "sim_workspace.blend")
@@ -48,6 +50,7 @@ def _open_sidebars():
     return None
 
 
+@timed("Workspace")
 def _on_draw():
     tab = bpy.context.workspace
     if tab and tab.name == NAME and not tab.get(READY) \

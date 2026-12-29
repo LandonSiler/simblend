@@ -13,8 +13,10 @@ from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, StringProperty
 
 from . import bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, hover, leads, live, components, model, models, nodes, pin_label, pin_menu, pinout, scenery, signals
-from .canvas import Canvas, clipped, margins
+from .canvas import Canvas, clipped, margins, stencil
+from .canvas import step as step_of
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix
+from .pace import timed
 
 EDITOR = 'FlowBenchTree'
 LOOSE = {'SUPPLY', 'BLOCK9V', 'FOURAA', 'LIPO', 'MOTOR', 'BOARD'}      # these lie beside the breadboard
@@ -288,13 +290,12 @@ def _ribbon(pen, points, wide, color, low=None):
     """A thick line with round ends."""
     pts = np.array(points, float)
     way = np.gradient(pts, axis=0)
-    way /= np.maximum(np.linalg.norm(way, axis=1), 1e-9)[:, None]
+    way /= np.maximum(np.sqrt((way * way).sum(1)), 1e-9)[:, None]
     side = np.stack((-way[:, 1], way[:, 0]), 1) * wide / 2
-    left, right, color = pts + side, pts - side, pen._dim(color)
-    for k in range(len(pts) - 1):
-        a, b, c, d = (tuple(p) for p in (left[k], right[k], left[k + 1], right[k + 1]))
+    left, right, tone = (pts + side).tolist(), (pts - side).tolist(), pen._dim(color)
+    for a, b, c, d in zip(left, right, left[1:], right[1:]):
         pen.tris += [a, b, c, b, d, c]
-        pen.tones += [color] * 6
+    pen.tones += [tone] * (6 * (len(pts) - 1))
     for p in (pts[0], pts[-1]):
         pen.circle(*p, wide / 2, color, 10)
 
@@ -319,21 +320,22 @@ def _tilted(rows):
     blf.disable(0, blf.ROTATION)
 
 
-def _prints(eye, pen, obj):
+def _prints(pen, left, low, z):
     """The letters and numbers on a breadboard."""
-    b, size = obj.flow_bench, min(eye.z * 0.62, 13 * eye.ui)
-    if eye.z < 7 * eye.ui:
-        size = 0
+    size = min(z * 0.62, 13 * pen.ui) if z >= 7 * pen.ui else 0
+
+    def to(x, y):
+        return left + x * z, low + y * z
     for y, tone in ((-0.72, (0.2, 0.45, 0.9)), (1.68, (0.9, 0.25, 0.25)), (15.3, (0.2, 0.45, 0.9)), (17.7, (0.9, 0.25, 0.25))):
-        pen.line([eye.to(b.x, b.y + y), eye.to(b.x + 61, b.y + y)], (*tone, 0.75))
+        pen.line([to(0, y), to(61, y)], (*tone, 0.75))
     if size:
         for y, letter in bench.LETTERS.items():
             for x in (-0.75, 62.75):
-                px, py = eye.to(b.x + x, b.y + y)
+                px, py = to(x, y)
                 pen.text(px - size * 0.3, py - size * 0.36, letter, size, (*SOFT, 0.9))
         for x in (0, *range(4, 63, 5)):
             for y in (2.35, 14.65):
-                px, py = eye.to(b.x + x, b.y + y)
+                px, py = to(x, y)
                 text = str(x + 1)
                 pen.text(px - pen.wide(text, size * 0.8) / 2, py - size * 0.3, text, size * 0.8, (*SOFT, 0.9))
 
@@ -471,25 +473,44 @@ def _wires(eye, pen, found, pins, scene, picked):
     order = sorted((o for o in found if o.flow_bench.kind == 'WIRE'), key=lambda o: (o.select_get(), o.name == picked))
     for obj in order:
         b = obj.flow_bench
-        path = [eye.to(x, y) for x, y, _z in bench_make.wire_path(b)[1:-1]]
-        color, lit = bench_make.WIRES[b.tint][2], max(hover.lit(obj.name), 0.8 * obj.select_get())
-        if lit > 0.02:
-            _ribbon(pen, path, eye.z * 0.6 + 8 * eye.ui * lit, (*CYAN, 0.35 * lit))
-        _ribbon(pen, path, eye.z * 0.62, (*_mix(color, INK, 0.45), 0.95))
-        _ribbon(pen, path, eye.z * 0.44, (*color, 1))
-        for p in (path[0], path[-1]):
-            pen.circle(*p, eye.z * 0.42, (*_mix(color, INK, 0.55), 1), 12)
-            pen.circle(*p, eye.z * 0.2, (0.85, 0.88, 0.92, 1), 10)
+        lit, at = step_of(max(hover.lit(obj.name), 0.8 * obj.select_get())), eye.to(b.x, b.y)
+        ends = b.x2 - b.x, b.y2 - b.y
+        stencil((pen,), ('WIRE', ends, b.tint, lit, eye.z), *at, lambda pen, x, y: _wire(pen, x, y, ends, b.tint, lit, eye.z))
         amps = pins.get((obj.name, 0), (0, 0, 0))[1]
         if abs(amps) > 1e-5:
-            pts = np.array(path)
-            far = np.concatenate(([0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))))
-            gap = 1.7 * eye.z
+            pts, far = _way(ends)
             tone = signals.tone(tones[obj.name][0]) if obj.name in tones else CYAN
-            for at in np.arange((_rides.get(obj.name, 0.0) * eye.z) % gap, far[-1], gap):
-                p = np.interp(at, far, pts[:, 0]), np.interp(at, far, pts[:, 1])
-                pen.circle(*p, eye.z * 0.24, (1, 1, 1, 0.95), 10)
-                pen.circle(*p, eye.z * 0.15, (*tone, 1), 8)
+            along = np.arange(_rides.get(obj.name, 0.0) % 1.7, far[-1], 1.7)
+            for x, y in zip((at[0] + np.interp(along, far, pts[:, 0]) * eye.z).tolist(), (at[1] + np.interp(along, far, pts[:, 1]) * eye.z).tolist()):
+                stencil((pen,), ('DOT', tone, eye.z), x, y, lambda pen, x, y: _dot(pen, x, y, tone, eye.z))
+
+
+_ways = {}          # {where a wire goes: (points along it, how far each is from its start)}, in steps
+
+
+def _way(ends):
+    if ends not in _ways:
+        if len(_ways) > 1000:
+            _ways.clear()
+        pts = bench_make.wire_path(SimpleNamespace(x=0.0, y=0.0, x2=ends[0], y2=ends[1]))[1:-1, :2]
+        _ways[ends] = pts, np.concatenate(([0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))))
+    return _ways[ends]
+
+
+def _wire(pen, x, y, ends, tint, lit, z):
+    color, path = bench_make.WIRES[tint][2], [(x + a * z, y + b * z) for a, b in _way(ends)[0].tolist()]
+    if lit > 0.02:
+        _ribbon(pen, path, z * 0.6 + 8 * pen.ui * lit, (*CYAN, 0.35 * lit))
+    _ribbon(pen, path, z * 0.62, (*_mix(color, INK, 0.45), 0.95))
+    _ribbon(pen, path, z * 0.44, (*color, 1))
+    for p in (path[0], path[-1]):
+        pen.circle(*p, z * 0.42, (*_mix(color, INK, 0.55), 1), 12)
+        pen.circle(*p, z * 0.2, (0.85, 0.88, 0.92, 1), 10)
+
+
+def _dot(pen, x, y, tone, z):
+    pen.circle(x, y, z * 0.24, (1, 1, 1, 0.95), 10)
+    pen.circle(x, y, z * 0.15, (*tone, 1), 8)
 
 
 def pace(amps):
@@ -789,6 +810,7 @@ def _palette(pen, room, ui):
     return (menu, rail), (under, pictures, over, box)
 
 
+@timed("Breadboard timer")
 def _turning():
     """Turns the model under the mouse in the grid, and the others back."""
     pick, at = now['pick'], time.perf_counter()
@@ -958,6 +980,7 @@ def _landing(pen, eye, ui):
             pen.box(a[0] + 10 * ui, a[1] + (b[1] - a[1]) * low, b[0] - 10 * ui, a[1] + (b[1] - a[1]) * high, (*CYAN, 0.1), 6 * ui)
 
 
+@timed("Breadboard")
 def draw():
     context = bpy.context
     space = context.space_data
@@ -990,7 +1013,7 @@ def draw():
     gpu.state.blend_set('ALPHA')
     for obj in kinds.get('BOARD', ()):
         _stamp(eye, obj)
-        _prints(eye, low, obj)
+        stencil((low,), ('PRINTS', eye.z), *eye.to(obj.flow_bench.x, obj.flow_bench.y), lambda pen, x, y: _prints(pen, x, y, eye.z))
     if now['pick'] and now['pick'][0] in {'HOLE', 'END'}:
         spot = now['pick'][2] if now['pick'][0] == 'HOLE' else None
         if spot is None:
@@ -2163,11 +2186,13 @@ _handle, _keys, _stale = None, [], set()
 
 
 @persistent
+@timed("Breadboard on frame")
 def _on_frame(*_):
     redraw()
 
 
 @persistent
+@timed("Breadboard on change")
 def _on_change(_scene, depsgraph):
     """Models follow settings that change their looks, such as the ohms of a resistor."""
     if not depsgraph.id_type_updated('OBJECT'):
@@ -2181,6 +2206,7 @@ def _on_change(_scene, depsgraph):
     redraw()
 
 
+@timed("Breadboard models")
 def _freshen():
     names = set(_stale)
     _stale.clear()

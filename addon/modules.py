@@ -122,9 +122,21 @@ def broken():
 
 # ---- what a module is made of
 
+_kinds = {}         # {id of a circuit: (the circuit, its chapters)}, as the pages ask for them at every redraw
+
+
 def kinds(module):
     """The chapters that it belongs to."""
     circuit = module['circuit']
+    held = _kinds.get(id(circuit))
+    if held is None or held[0] is not circuit:
+        if len(_kinds) > 500:
+            _kinds.clear()
+        held = _kinds[id(circuit)] = circuit, _kinds_of(circuit)
+    return held[1]
+
+
+def _kinds_of(circuit):
     roles = {str(r.get('type', "")).upper() for r in circuit.get('parts', ())}
     out = set()
     if roles & (set(model.FLUID) | {'PUMP'}):

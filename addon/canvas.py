@@ -1,16 +1,68 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Flat drawing for the labels and for the pages that the add-on draws itself.
 
-Shapes are collected with their colors and drawn in one go, texts after them.
+Shapes are collected with their colors and drawn in one go, texts after them. What looks the same as before is not
+worked out again: see stencil().
 """
 import math
 from contextlib import contextmanager
-from itertools import chain
+from itertools import chain, islice
 
 import numpy as np
 
 ROUND = 5       # points in each rounded corner
 _widths = {}
+_stencils = {}          # {what: [what it put on each canvas]}, the ones used last at the end
+STENCILS = 5000         # so many are kept
+_circles = {}           # {number of corners: the points of a circle}
+
+
+def around(count):
+    """[(cosine, sine)] of the corners of a circle."""
+    if count not in _circles:
+        _circles[count] = [(math.cos(2 * math.pi * k / count), math.sin(2 * math.pi * k / count)) for k in range(count)]
+    return _circles[count]
+
+
+def stencil(pens, key, x, y, paint, fade=1.0):
+    """Put something onto one or more canvases that often looks the same. paint(*pens, x, y) draws it.
+
+    key must name everything that its look depends on, except for its place. What was drawn for the same key before is only
+    moved to its place. With None it is drawn anew.
+    """
+    held = [pen.fade for pen in pens]
+    for pen in pens:
+        pen.fade *= fade
+    _put(pens, key, x, y, paint)
+    for pen, old in zip(pens, held):
+        pen.fade = old
+
+
+def _put(pens, key, x, y, paint):
+    if key is None:
+        paint(*pens, x, y)
+        return
+    key = key, *[(pen.ui, pen.fade) for pen in pens]
+    kept = _stencils.pop(key, None)
+    if kept is None:
+        drafts = {id(pen): Canvas(pen.ui, pen.fade) for pen in pens}
+        paint(*[drafts[id(pen)] for pen in pens], 0.0, 0.0)
+        kept = [draft.frozen() for draft in drafts.values()]
+        if len(_stencils) >= STENCILS:
+            for old in list(islice(_stencils, STENCILS // 4)):
+                del _stencils[old]
+    _stencils[key] = kept
+    for pen, piece in zip({id(pen): pen for pen in pens}.values(), kept):
+        pen.lay(piece, x, y)
+
+
+def step(lit, count=40):
+    """How much something glows, in steps too small to see, so that the same looks come back."""
+    return round(lit * count) / count
+
+
+def forget():
+    _stencils.clear()
 
 
 def margins(context):
@@ -35,13 +87,38 @@ def margins(context):
 
 
 class Canvas:
-    def __init__(self, ui=1.0):
-        self.ui, self.fade = ui, 1.0
+    def __init__(self, ui=1.0, fade=1.0):
+        self.ui, self.fade = ui, fade
         self.clear()
 
     def clear(self):
         self.tris, self.tones, self.ends, self.end_tones, self.texts = [], [], [], [], []
+        self.laid_tris, self.laid_ends = [], []     # (its place in the list above, points, colors, x, y) of what came as whole arrays
         self.spots = []     # (left, low, right, high, action, what), the last one lies on top
+
+    # ---- whole pieces
+
+    def frozen(self):
+        """All that is on it, to lay it onto another canvas."""
+        return (*_merged(self.tris, self.tones, self.laid_tris), *_merged(self.ends, self.end_tones, self.laid_ends), self.texts, self.spots)
+
+    def lay(self, piece, x=0.0, y=0.0):
+        """Add a frozen canvas, moved by x and y."""
+        tris, tones, ends, end_tones, texts, spots = piece
+        if len(tris):
+            self.laid_tris.append((len(self.tris), tris, tones, x, y))
+        if len(ends):
+            self.laid_ends.append((len(self.ends), ends, end_tones, x, y))
+        if texts:
+            self.texts += [(a + x, b + y, *rest) for a, b, *rest in texts]
+        if spots:
+            self.spots += [(a + x, b + y, c + x, d + y, *rest) for a, b, c, d, *rest in spots]
+
+    def lay_lines(self, ends, tones):
+        """Many lines at once: arrays of (points, 2) and (points, 4)."""
+        tones = np.array(tones, np.float32)
+        tones[:, 3] *= self.fade
+        self.laid_ends.append((len(self.ends), np.asarray(ends, np.float32), tones, 0.0, 0.0))
 
     # ---- shapes
 
@@ -53,15 +130,20 @@ class Canvas:
         middle = middle or (sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring))
         color = self._dim(color)
         if low is not None:
-            low = self._dim(low)
-            y0, y1 = min(p[1] for p in ring), max(p[1] for p in ring)
-
-            def tone(p):
-                k = (p[1] - y0) / max(y1 - y0, 1e-6)
-                return tuple(a + (b - a) * k for a, b in zip(low, color))
-            for a, b in zip(ring, [*ring[1:], ring[0]]):
-                self.tris += [middle, a, b]
-                self.tones += [tone(middle), tone(a), tone(b)]
+            r0, g0, b0, a0 = self._dim(low)
+            r1, g1, b1, a1 = color[0] - r0, color[1] - g0, color[2] - b0, color[3] - a0
+            highs = [p[1] for p in ring]
+            y0 = min(highs)
+            tall = max(max(highs) - y0, 1e-6)
+            blend = []
+            for y in (*highs, middle[1]):
+                k = (y - y0) / tall
+                blend.append((r0 + r1 * k, g0 + g1 * k, b0 + b1 * k, a0 + a1 * k))
+            core, last = blend.pop(), len(ring) - 1
+            for k, a in enumerate(ring):
+                j = k + 1 if k < last else 0
+                self.tris += (middle, a, ring[j])
+                self.tones += (core, blend[k], blend[j])
             return
         for a, b in zip(ring, [*ring[1:], ring[0]]):
             self.tris += [middle, a, b]
@@ -95,8 +177,7 @@ class Canvas:
             self.line(ring, (*color[:3], color[3] * 0.5), True)     # hides the steps of the corners
 
     def circle(self, x, y, r, color, count=16):
-        self.fan([(x + r * math.cos(2 * math.pi * k / count), y + r * math.sin(2 * math.pi * k / count))
-                  for k in range(count)], color, (x, y))
+        self.fan([(x + r * a, y + r * b) for a, b in around(count)], color, (x, y))
 
     def icon(self, key, x, y, size, color):
         """One of ICONS in a square with its lower left corner at x, y."""
@@ -184,16 +265,16 @@ class Canvas:
         import blf
         import gpu
         gpu.state.blend_set('ALPHA')
-        if self.tris:
+        if self.tris or self.laid_tris:
             shader = gpu.shader.from_builtin('SMOOTH_COLOR')
             shader.bind()
-            _batch('TRIS', self.tris, self.tones).draw(shader)
-        if self.ends:
+            _batch('TRIS', *_merged(self.tris, self.tones, self.laid_tris)).draw(shader)
+        if self.ends or self.laid_ends:
             shader = gpu.shader.from_builtin('POLYLINE_FLAT_COLOR')
             shader.bind()
             shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
             shader.uniform_float("lineWidth", wide * self.ui)
-            _batch('LINES', self.ends, self.end_tones).draw(shader)
+            _batch('LINES', *_merged(self.ends, self.end_tones, self.laid_ends)).draw(shader)
         for font in {t[6] for t in self.texts}:
             if shadow:
                 blf.enable(font, blf.SHADOW)
@@ -211,13 +292,39 @@ class Canvas:
         gpu.state.blend_set('NONE')
 
 
-def _batch(kind, spots, tones):
+def _merged(points, tones, laid):
+    """Points and colors as arrays, with the pieces that were laid between them in their places."""
+    n = len(points)
+    pos = np.fromiter(chain.from_iterable(points), np.float32, 2 * n).reshape(n, 2)
+    color = np.fromiter(chain.from_iterable(tones), np.float32, 4 * n).reshape(n, 4)
+    if not laid:
+        return pos, color
+    spots, colors, moves, sizes, last = [], [], [], [], 0
+    for at, some, some_tones, x, y in laid:
+        if at > last:
+            spots.append(pos[last:at])
+            colors.append(color[last:at])
+            moves.append((0.0, 0.0))
+            sizes.append(at - last)
+            last = at
+        spots.append(some)
+        colors.append(some_tones)
+        moves.append((x, y))
+        sizes.append(len(some))
+    if last < n:
+        spots.append(pos[last:])
+        colors.append(color[last:])
+        moves.append((0.0, 0.0))
+        sizes.append(n - last)
+    return np.concatenate(spots) + np.repeat(np.array(moves, np.float32), sizes, 0), np.concatenate(colors)
+
+
+def _batch(kind, spots, color):
     """The same as batch_for_shader, but several times as fast, because the numbers go over as whole arrays."""
     import gpu
     n = len(spots)
     pos = np.zeros((n, 3), np.float32)
-    pos[:, :2] = np.fromiter(chain.from_iterable(spots), np.float32, 2 * n).reshape(n, 2)
-    color = np.fromiter(chain.from_iterable(tones), np.float32, 4 * n).reshape(n, 4)
+    pos[:, :2] = spots
     look = gpu.types.GPUVertFormat()
     look.attr_add(id="pos", comp_type='F32', len=3, fetch_mode='FLOAT')
     look.attr_add(id="color", comp_type='F32', len=4, fetch_mode='FLOAT')

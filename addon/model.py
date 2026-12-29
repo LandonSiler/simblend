@@ -225,6 +225,15 @@ def touching(scene):
     return list({(a, b): (a, b, ends[a][i], ends[b][j]) for a, b, i, j in pairs}.values())
 
 
+def _whole(work):
+    """Run something that pauses to its end, and give what it returns."""
+    while True:
+        try:
+            next(work)
+        except StopIteration as end:
+            return end.value
+
+
 class Simulation:
     count = 0
 
@@ -1014,7 +1023,7 @@ class Simulation:
         """Solve the pulses of PWM switches around the averages that were just found.
 
         Capacitors and coils hardly change within a pulse, so each part of it is a network of
-        its own. Together they tell the true heat and the current that the averages stand for.
+        its own. Together they tell the true heat and the current that the averages stand for. Pauses after each of them.
         """
         parts = [p for p in self.parts['ELECTRIC'].values() if not p.off]
         chops = [p for p in parts if p.role == 'PWM' and 0 < p.share < 1]
@@ -1044,6 +1053,7 @@ class Simulation:
                     near = net.solve()
                     if max((self._relink(net, p, *near, False) for p in steered), default=0) < 1e-3:
                         break
+                    yield
                 for p in steered:
                     self.warm[p.obj.name, len(out)] = p.want
                 net.pin_rows = {p: p.pin_rows for p in minds}
@@ -1155,7 +1165,10 @@ class Simulation:
                  and p.obj.flow_part.running and 0 < p.obj.flow_part.duty < 100)]
 
     def _settle_links(self, q, dt):
-        """Solve the electric network until every converting part takes what it gives."""
+        return _whole(self._settling_links(q, dt))
+
+    def _settling_links(self, q, dt):
+        """Solve the electric network until every converting part takes what it gives. Pauses between the solutions."""
         links, ok, self.pulses = self._links(), True, []
         seeks = [p for p in links if p.role in {'PWM', 'RECTIFIER', 'DIODE'}]
         chops = [p for p in self.parts['ELECTRIC'].values() if p.role == 'PWM' and not p.off]
@@ -1185,9 +1198,11 @@ class Simulation:
                 change = max((self._relink(network, p, head, q, hold and p not in seeks)
                               for p in links), default=0)
                 if change < 1e-2 and (chops or minds):
-                    change = max(change, self._match(network, head, q, dt, chops, minds))
+                    yield
+                    change = max(change, (yield from self._match(network, head, q, dt, chops, minds)))
                 if change < 1e-4:
                     break
+                yield
             else:
                 ok = change < 0.02
             if not any(q[p.intake] < p.want * (1 - 2e-3) for p in links
@@ -1202,7 +1217,7 @@ class Simulation:
 
     def _match(self, network, head, q, dt, chops, minds=()):
         """Compare the averages with the pulses that they stand for. Returns the largest change."""
-        self.pulses = self._pulse(network, head, q, dt)
+        self.pulses = yield from self._pulse(network, head, q, dt)
         change = 0.0
         for part in chops:
             if part.coil is None and 0 < part.share < 1:
@@ -1369,6 +1384,10 @@ class Simulation:
 
     def step(self, f):
         """Work out frame f, counted from 0, and move on to the state that the next one starts with."""
+        _whole(self.stepping(f))
+
+    def stepping(self, f):
+        """The same with pauses, so that a window can be drawn in between. Until it has come to its end, what the parts hold is between two frames."""
         self.lit = self.net.frame_start + f
         self.next = self.lit + 1
         self.minds = self.minds or {}
@@ -1382,12 +1401,13 @@ class Simulation:
                         if part.role == 'MCU':
                             if not part.seen:       # it has just been switched on, so look around first
                                 bench.decide(part, self.clock)
-                                head, _q, _net = self._settle(d, self.flows[d], self.dt)
+                                head, _q, _net = yield from self._settle(d, self.flows[d], self.dt)
                                 bench.remember(part, head)
                             bench.decide(part, self.clock)
                             if step == 0:
                                 self.minds.setdefault(part.obj.name, []).append(bench.mind(part))
-                head, q, network = self._settle(d, self.flows[d], self.dt)
+                head, q, network = yield from self._settle(d, self.flows[d], self.dt)
+                yield
                 if d == 'FLUID' and self.conc is None:
                     self.node_count = len(network.fixed)
                     self._cells()
@@ -1505,7 +1525,7 @@ class Simulation:
     def _settle(self, domain, q, dt):
         """Solve one network, repeating while the vessels' outflow limits shift."""
         if domain == 'ELECTRIC':
-            return self._settle_links(q, dt)
+            return (yield from self._settling_links(q, dt))
         self._set_limits(q, dt, 1.0)
         for turn in range(30):
             network = self._build(domain, dt)
@@ -1513,6 +1533,7 @@ class Simulation:
             head, q = network.solve()
             if self._set_limits(q, dt, 0.6 if turn else 0.9) < 2e-3:
                 break
+            yield
         else:
             network.ok = False
         return head, q, network

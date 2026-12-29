@@ -7,6 +7,8 @@ import time
 
 import bpy
 
+from .pace import timed
+
 # name, text, three colors that drift over the white, grid
 LOOKS = {
     'CLEAR': ("White", "White with a hint of blue at the bottom", ((1, 1, 1), (0.93, 0.965, 0.99), (0.97, 0.985, 1.0)), (0.3, 0.6, 0.8)),
@@ -143,6 +145,7 @@ def wanted():
     return own is None or own.scenery_network
 
 
+@timed("Background")
 def behind():
     """The same behind the nodes of the network. Blender draws its own grid, the wires and the nodes over it. Other node editors stay as they are."""
     from . import nodes
@@ -171,6 +174,7 @@ def start():
         _handle = bpy.types.SpaceNodeEditor.draw_handler_add(behind, (), 'WINDOW', 'PRE_VIEW')
 
 
+@timed("Background timer")
 def _beat():
     """Keeps it moving while the breadboard or the network is on the screen and in use. A playing timeline draws it anyway."""
     own = _prefs()

@@ -7,7 +7,9 @@ import bpy
 import numpy as np
 
 from . import bench, boards, datasheets, guide_text, holo, model, models, nodes, pinout
-from .canvas import Canvas, clipped, margins
+from .canvas import Canvas, clipped, margins, stencil
+from .canvas import step as step_of
+from .pace import timed, touch
 
 EDITOR = 'FlowGuideTree'
 WHITE, ICE = (1.0, 1.0, 1.0), (0.84, 0.925, 0.98)
@@ -207,6 +209,7 @@ def _looks(page):
     return "@" + " ".join(what).strip() if what else page
 
 
+@timed("Parts Guide pictures")
 def _again():
     for window in bpy.context.window_manager.windows:
         for area in window.screen.areas:
@@ -409,13 +412,26 @@ def _rail(pen, items, x0, y0, x1, y1, ui):
 
 def _card(under, over, role, x, y, wide, tall, ui, fade):
     """One part on the home page. Returns where its picture goes."""
-    page, color, lit = guide_text.PAGES[role], CHAPTER[role][3], _lit(('PART', role))
+    lit, turn = step_of(_lit(('PART', role))), round((x + y) * 0.0007 % 1.0, 2)
+    stencil((under, over), None if lit > 0.3 else ('PART', role, wide, tall, ui, lit, turn), x, y,
+            lambda low, high, x, y: _part(low, high, role, x, y, wide, tall, ui, lit, turn), fade)
+    size, (cx, cy) = tall - 64 * ui, _core(x, y, wide, tall, ui, lit)
+    grow = size * (1.02 + 0.2 * lit)
+    return cx - grow / 2, cy - grow / 2 + 3 * ui * lit, grow
+
+
+def _core(x, y, wide, tall, ui, lit):
+    """The middle of the picture on a card."""
+    out = 4 * ui * lit
+    return x + wide / 2, y - out + 50 * ui + (tall + 2 * out - 50 * ui) / 2 - 2 * ui
+
+
+def _part(under, over, role, x, y, wide, tall, ui, lit, turn):
+    page, color = guide_text.PAGES[role], CHAPTER[role][3]
     out = 4 * ui * lit
     x0, y0, x1, y1 = x - out, y - out, x + wide + out, y + tall + out
-    under.fade = over.fade = fade
-    holo.card(under, x0, y0, x1, y1, color, ui, lit, now['clock'])
-    size = tall - 64 * ui
-    cx, cy = (x0 + x1) / 2, y0 + 50 * ui + (y1 - y0 - 50 * ui) / 2 - 2 * ui
+    holo.card(under, x0, y0, x1, y1, color, ui, lit, now['clock'], turn)
+    size, (cx, cy) = tall - 64 * ui, _core(x, y, wide, tall, ui, lit)
     for r, thin in ((0.5, 0.5), (0.41, 0.25)):
         under.line([(cx + size * r * (1 + 0.12 * lit) * math.cos(a) * 1.25, cy - size * 0.33 + size * r * 0.3 * math.sin(a))
                     for a in np.linspace(0, 2 * math.pi, 36)], (*color, thin * (0.35 + 0.65 * lit)))
@@ -429,9 +445,6 @@ def _card(under, over, role, x, y, wide, tall, ui, fade):
     number = f"{ORDER.index(role) + 1:02d}"
     over.text(x1 - 16 * ui - over.wide(number, 9 * ui), y0 + 33 * ui, number, 9 * ui, (*color, 1))
     over.spot(x, y, x + wide, y + tall, 'PART', role)
-    under.fade = over.fade = 1.0
-    grow = size * (1.02 + 0.2 * lit)
-    return cx - grow / 2, cy - grow / 2 + 3 * ui * lit, grow
 
 
 def _home(under, over, room, ui):
@@ -693,6 +706,7 @@ def _chip(pen, x, y, wide, text, role, ui, lit=None):
     pen.spot(x, y, x + wide, y + 23 * ui, 'LINK', role)
 
 
+@timed("Parts Guide")
 def draw():
     context = bpy.context
     space = context.space_data
@@ -780,6 +794,7 @@ def step(seconds):
     return busy or abs(move) >= 0.5 or fresh or now['page'] is not None and not still
 
 
+@timed("Parts Guide timer")
 def _animate():
     found = places()
     if not found:
@@ -918,6 +933,7 @@ class FLOW_OT_guide_watch(bpy.types.Operator):
         return space and space.type == 'NODE_EDITOR' and space.tree_type == EDITOR and context.region.type == 'WINDOW'
 
     def invoke(self, context, event):
+        touch()
         cls = FLOW_OT_guide_watch
         if time.perf_counter() - cls.seen < 0.5:
             return {'PASS_THROUGH'}

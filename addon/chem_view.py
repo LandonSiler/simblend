@@ -6,10 +6,12 @@ import time
 import bpy
 
 from . import chem_web, chemistry, elements, guide, holo, matter, reactor
-from .canvas import Canvas, margins
+from .canvas import Canvas, margins, stencil
+from .canvas import step as step_of
 from .extend_view import _scroll
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _smooth
 from .holo import ROOT3
+from .pace import timed, touch
 
 EDITOR = 'FlowChemistryTree'
 RAIL, SHELF = 196, 124
@@ -435,12 +437,19 @@ def _look(key):
 
 def _hex(under, over, kind, what, x, y, r, tone, ui, lit=0.0, solid=1.0, count=0, action=None, own=None, more=0):
     """One hexagon of the web, of a list or of the table, with as much text as fits. Keeps where it is for the next page to start from."""
-    beat = now['clock']
     _last[(kind, what)] = x, y, r
+    lit, solid, turn = step_of(lit), step_of(solid), round((x + y) * 0.0011 % 1.0, 2)
+    key = None if lit > 0.05 else (kind, what, r, tone, ui, lit, solid, count, action, own, more, turn)      # light runs down a lit one all the time
+    stencil((under, over), ('HEX', *key) if key else None, x, y,
+            lambda low, high, x, y: _hexagon(low, high, kind, what, x, y, r, tone, ui, lit, solid, count, action, own, more, turn))
+
+
+def _hexagon(under, over, kind, what, x, y, r, tone, ui, lit, solid, count, action, own, more, turn):
+    beat = now['clock']
     if kind == 'REACTION':
         one = links()[what][0]
         tone = TONES[one[1]]
-        holo.cell(under, x, y, r, tone, lit, beat, 0.42, solid)
+        holo.cell(under, x, y, r, tone, lit, beat, 0.42, solid, turn=turn)
         size, high = r * 0.62, y + (0.0 if r > 30 * ui else -0.31 * r)
         over.shape(holo.SIGNS[one[1]], x - size / 2, high, size, (*_mix(tone, INK, 0.4), solid))
         if r > 30 * ui:
@@ -449,7 +458,7 @@ def _hex(under, over, kind, what, x, y, r, tone, ui, lit=0.0, solid=1.0, count=0
         one = elements.FIND[what]
         tone = elements.KINDS[one.kind][1]
         held = len(elements.holding(what))
-        holo.cell(under, x, y, r, tone, lit, beat, 0.34 if held else 0.13, solid)
+        holo.cell(under, x, y, r, tone, lit, beat, 0.34 if held else 0.13, solid, turn=turn)
         size = r * (0.62 if r > 30 * ui else 0.8)
         big = what + (_low_number(count) if count > 1 else "")
         over.text(x - over.wide(big, size, 0, True) / 2, y - size * 0.34, big, size, (*_mix(tone, INK, 0.72), solid), True)
@@ -462,7 +471,7 @@ def _hex(under, over, kind, what, x, y, r, tone, ui, lit=0.0, solid=1.0, count=0
             holo.glow_dot(under, x, y - r * 0.76, r * 0.22, tone, 0.8 * solid)
             over.circle(x, y - r * 0.76, r * 0.055, (*_mix(tone, WHITE, 0.2), solid), 8)
     else:
-        holo.cell(under, x, y, r, tone, lit, beat, 0.10, solid)
+        holo.cell(under, x, y, r, tone, lit, beat, 0.10, solid, turn=turn)
         big = r > 34 * ui
         holo.orb(over, x, y + r * (0.45 if big else 0.36), r * (0.22 if big else 0.25), _mix(WHITE, paint_of(what), solid), _look(what), tone)
         top = (f"{count:g} " if count and count != 1 else "") + matter.pretty(what)
@@ -1089,6 +1098,7 @@ def _chosen():
     return obj if obj and obj.type == 'MESH' and obj.select_get() and obj.flow_part.role in {'TANK', 'SUPPLY'} else None
 
 
+@timed("Chemistry")
 def draw():
     context = bpy.context
     if context.space_data.tree_type != EDITOR:
@@ -1165,6 +1175,7 @@ def step(seconds):
     return 15 if noted or not still and (now['page'] is not None or fizzes or _under() is not None) else 0
 
 
+@timed("Chemistry timer")
 def _animate():
     if not places():
         return None
@@ -1382,6 +1393,7 @@ class FLOW_OT_chemistry_watch(bpy.types.Operator):
         return space and space.type == 'NODE_EDITOR' and space.tree_type == EDITOR and context.region.type == 'WINDOW'
 
     def invoke(self, context, event):
+        touch()
         cls = FLOW_OT_chemistry_watch
         if time.perf_counter() - cls.seen < 0.5:
             return {'PASS_THROUGH'}

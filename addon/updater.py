@@ -19,6 +19,7 @@ import zipfile
 import bpy
 
 from . import github
+from .pace import timed
 
 KEY = "updates"         # its page in the Extensions tab
 EVERY = 20.0            # seconds between two looks into the folders
@@ -250,6 +251,7 @@ def _take():
             redraw()
 
 
+@timed("Updates timer")
 def _watch():
     own = settings()
     if own is None:
