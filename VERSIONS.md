@@ -40,3 +40,4 @@ Oldest first, with UTC times. `tools/build_zip.py --ref` takes the names in the 
 | v0.25.0 | 1fc20ec0a2f7 | 2026-12-29 04:25 | SimBlend 0.25.0: smoother Live and faster drawing |
 | v0.26.0 | 734461091261 | 2026-12-29 05:33 | SimBlend 0.26.0: Accuracy Check |
 | v0.27.0 | 0370c306da2c | 2026-12-29 06:22 | SimBlend 0.27.0: Structure tab and loads |
+| v0.27.1 | 63db385e2680 | 2026-12-29 06:57 | SimBlend 0.27.1: faster structures |
