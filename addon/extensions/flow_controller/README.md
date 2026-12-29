@@ -5,7 +5,7 @@ simulation and drives the pins, so it can blink an LED, read a sensor or switch 
 
 ## Install
 
-1. It comes with SimBlend 0.27.0 and is on from the start. Its settings are in the **Extensions** tab. If you have the older separate add-on, press **Move Over** there.
+1. It comes with SimBlend 0.27.1 and is on from the start. Its settings are in the **Extensions** tab. If you have the older separate add-on, press **Move Over** there.
 2. For Arduino sketches you need a C++ compiler. If you have none, press **Get a Compiler** on its page in the Extensions tab or beside the
    program. It downloads Zig, a free compiler of about 100 MB, from the Python package index. MicroPython works without it.
 

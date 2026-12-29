@@ -4,7 +4,8 @@
 The usual method of building software (linear finite elements): every piece is a spring with six movements at each of its corners, all
 springs are added up, and one solution of that system gives the movement of every point. Beams bend, stretch, twist and shear (Timoshenko).
 Slabs and walls are rectangles with four corners (MITC4 for bending, Q4 with Wilson's modes in their plane).
-The matrix is worked through level by level from one end of the structure to the other, so it needs only NumPy.
+The matrix is worked through in halves of halves of the structure (nested dissection), so it needs only NumPy, also the slow one that
+Blender has on Windows.
 """
 import math
 
@@ -12,6 +13,7 @@ import numpy as np
 
 LINK = 1e5          # how much stiffer a joint is than what it joins
 WEAK = 1e-9         # a direction with less than this share of its own stiffness left is free to move
+LEAF = 20           # so many nodes at most are worked off at once
 G = 9.80665
 
 
@@ -157,6 +159,30 @@ def shell_stiffness(a, b, t, E, nu, bend=1.0):
     return (k + k.T) / 2
 
 
+def _fast():
+    try:
+        return bool(np.show_config(mode='dicts')['Build Dependencies']['blas'].get('found'))
+    except (KeyError, TypeError, AttributeError):
+        return True
+
+
+FAST = _fast()      # False where NumPy comes without a library for matrices, as in Blender for Windows
+
+
+def _times(A, B):
+    """A @ B.T, the quicker way."""
+    return A @ B.T if FAST else np.einsum('ik,jk->ij', A, B)
+
+
+def finish(steps):
+    """Run something that works in short steps to its end, and give back what it returns."""
+    while True:
+        try:
+            next(steps)
+        except StopIteration as end:
+            return end.value
+
+
 class Frame:
     """A structure. Add nodes, beams, shells, joints, supports and loads, then solve()."""
 
@@ -206,7 +232,7 @@ class Frame:
     # ---- solving
 
     def _pieces(self):
-        """(nodes, matrix, load) of everything, in the axes of the world."""
+        """(nodes, matrix, load) of everything, in the axes of the world. In short steps."""
         cache, out = {}, []
         for e in self.beams:
             k, f = beam_stiffness(e['L'], e['E'], e['G'], e['s']), beam_push(e['L'], e['R'] @ e['q'])
@@ -215,7 +241,11 @@ class Frame:
             e['k'], e['f'] = k, f
             T = np.kron(np.eye(4), e['R'])
             out.append(((e['a'], e['b']), T.T @ k @ T, T.T @ f))
+            if len(out) % 60 == 0:
+                yield
         for e in self.shells:
+            if len(out) % 60 == 0:
+                yield
             key = round(e['a'], 9), round(e['b'], 9), e['t'], e['E'], e['nu'], e['bend']
             if key not in cache:
                 cache[key] = shell_stiffness(*key[:5], bend=e['bend'])
@@ -237,6 +267,8 @@ class Frame:
                 hard = np.broadcast_to(j['stiff'], len(B)).astype(float)
             j['hard'], j['gap'] = hard, B
             out.append(((j['a'], *j['b']), B.T @ (hard[:, None] * B), None))
+            if len(out) % 60 == 0:
+                yield
         return out
 
     def _gap(self, j):
@@ -253,113 +285,170 @@ class Frame:
             B[:3, 6 * c:6 * c + 3], B[3:, 6 * c + 3:6 * c + 6] = -w * turn, -w * turn
         return np.vstack((j['dirs'] @ B[:3], j['turns'] @ B[3:]))
 
-    def _levels(self, pieces):
-        """Nodes in layers, each of which only touches the next one, from the end of each separate part."""
-        n = len(self.nodes)
-        near = [set() for _ in range(n)]
-        for nodes, _k, _f in pieces:
-            for a in nodes:
-                near[a].update(nodes)
-        self.group = np.full(n, -1)
-        rows, count = [], 0
-        for first in range(n):
-            if self.group[first] >= 0:
-                continue
-            start, best = first, None
-            for _ in range(4):                      # walk to the far end, twice or so
-                layers, seen, front = [], {start}, [start]
-                while front:
-                    layers.append(front)
-                    front = sorted({b for a in front for b in near[a]} - seen)
-                    seen.update(front)
-                if best is not None and len(layers) <= len(best):
-                    break
-                best, start = layers, min(layers[-1], key=lambda a: len(near[a]))
-            for layer in best:
-                self.group[layer] = count
-            rows += best
-            count += 1
-        return rows
+    def _order(self, a, b):
+        """Groups of nodes in the order to work them off. a, b: arrays of the nodes that touch each other.
+
+        The structure is cut in two halves again and again. Halves don't touch, so each is worked off alone, and only the nodes of the
+        cuts are left to do at the end. That takes far less work than going through it from one end to the other.
+        """
+        at, half, out = np.array(self.nodes), np.full(len(self.nodes), -1), []
+
+        def split(some, a, b):
+            best = None
+            if len(some) > LEAF:
+                for way in np.argsort(-np.ptp(at[some], axis=0), kind='stable'):
+                    line = at[some, way]
+                    if best is not None and np.ptp(line) < 1e-9:
+                        continue
+                    first = np.argsort(line, kind='stable')[:len(some) // 2]
+                    half[some] = 1
+                    half[some[first]] = 0
+                    over = half[a] != half[b]
+                    one = np.unique(a[over & (half[a] == 0)])
+                    two = np.unique(a[over & (half[a] == 1)])
+                    cut = one if len(one) <= len(two) else two
+                    if best is None or len(cut) < len(best[0]):
+                        best = cut, some[first]
+            if best is None or len(best[0]) > 0.4 * len(some):          # small, or everything touches everything
+                cut = some
+            else:
+                cut, first = best
+                half[some] = 1
+                half[first] = 0
+                half[cut] = 2
+                parts = []
+                for side in (0, 1):
+                    mine = (half[a] == side) & (half[b] == side)
+                    parts.append((some[half[some] == side], a[mine], b[mine]))
+                for part in parts:
+                    if len(part[0]):
+                        split(*part)
+            out.extend(cut[k:k + LEAF] for k in range(0, len(cut), LEAF))
+        split(np.arange(len(self.nodes)), a, b)
+        return out
 
     def factor(self):
         """Adds up all pieces and works through the matrix once. After that any load is quick."""
-        pieces = self._pieces()
-        layers = self._levels(pieces)
+        finish(self.factoring())
+        return self
+
+    def factoring(self):
+        """The same in short steps."""
+        pieces = yield from self._pieces()
         n = len(self.nodes)
-        level, place = np.zeros(n, int), np.zeros(n, int)
-        for k, layer in enumerate(layers):
-            level[layer], place[layer] = k, np.arange(len(layer))
-        size = [6 * len(layer) for layer in layers]
-        diag = [np.zeros((s, s)) for s in size]
-        down = [None] + [np.zeros((size[k], size[k - 1])) for k in range(1, len(size))]
-        self.even = np.zeros((n, 6))
-        for nodes, K, f in pieces:
-            for c, a in enumerate(nodes):
-                if f is not None:
+        self.pieces, self.even = self.batches(pieces), np.zeros((n, 6))
+        for nodes, _K, f in pieces:
+            if f is not None:
+                for c, a in enumerate(nodes):
                     self.even[a] += f[6 * c:6 * c + 6]
-                for d, b in enumerate(nodes):
-                    part = K[6 * c:6 * c + 6, 6 * d:6 * d + 6]
-                    i, j = 6 * place[a], 6 * place[b]
-                    if level[a] == level[b]:
-                        diag[level[a]][i:i + 6, j:j + 6] += part
-                    elif level[a] == level[b] + 1:
-                        down[level[a]][i:i + 6, j:j + 6] += part
         self.mask = np.ones((n, 6))
         for a, dofs in self.held.items():
             self.mask[a, list(dofs)] = 0.0
+        keys, blocks = [], []                       # what each pair of nodes does to each other: 6 x 6
+        for nodes, K in self.pieces:
+            m, c = nodes.shape
+            keys.append((nodes[:, :, None] * n + nodes[:, None, :]).ravel())
+            blocks.append(K.reshape(m, c, 6, c, 6).transpose(0, 1, 3, 2, 4).reshape(-1, 36))
+        keys.append(np.arange(n) * (n + 1))         # so that each node has a block of its own
+        blocks.append(np.zeros((n, 36)))
+        keys, blocks = np.concatenate(keys), np.concatenate(blocks)
+        order = np.argsort(keys, kind='stable')
+        keys = keys[order]
+        starts = np.flatnonzero(np.r_[True, keys[1:] != keys[:-1]])
+        blocks = np.add.reduceat(blocks[order], starts).reshape(-1, 6, 6)
+        a, b = keys[starts] // n, keys[starts] % n
+        same = np.flatnonzero(a == b)
         self.stiff = np.zeros((n, 6))
-        self.loose, self.inverse, self.down = [], [], down
-        before = None
-        for k, layer in enumerate(layers):
-            m = self.mask[layer].ravel()
-            D = diag[k] * m[:, None] * m[None]
-            own = np.diag(diag[k]).copy()
-            self.stiff[layer] = own.reshape(-1, 6)
-            D[np.arange(len(m)), np.arange(len(m))] += (1 - m) * np.where(own > 0, own, 1.0)
-            if k:
-                L = down[k] * m[:, None] * before[None]
-                down[k] = L
-                D -= L @ self.inverse[-1] @ L.T
-            before = m
-            scale = 1 / np.sqrt(np.where(own > 0, own, 1.0))
-            S = D * scale[:, None] * scale[None]
-            S = (S + S.T) / 2
-            value, vector = None, None
+        self.stiff[a[same]] = np.einsum('kii->ki', blocks[same])
+        scale = 1 / np.sqrt(np.where(self.stiff > 0, self.stiff, 1.0))
+        kept = scale * self.mask
+        blocks = blocks * kept[a][:, :, None] * kept[b][:, None, :]
+        rows = np.arange(6)
+        blocks[same[:, None], rows, rows] += (1 - self.mask)[a[same]]
+        self.scale = scale
+
+        yield
+        groups = self._order(a[a != b], b[a != b])
+        yield
+        owner, rank, place = np.zeros(n, int), np.zeros(n, int), np.zeros(n, int)
+        for k, group in enumerate(groups):
+            owner[group] = k
+        rank[np.concatenate(groups)] = np.arange(n)
+        mine = np.minimum(owner[a], owner[b])       # the group that takes up each block
+        order = np.argsort(mine, kind='stable')
+        a, b, blocks = a[order], b[order], blocks[order]
+        ends = np.searchsorted(mine[order], np.arange(len(groups) + 1))
+        steps, self.loose, left = [], [], [[] for _ in groups]
+        for k, group in enumerate(groups):
+            some = slice(ends[k], ends[k + 1])
+            ia, ib = a[some], b[some]
+            rest = np.unique(np.concatenate([ib, *[nodes for nodes, _U in left[k]]]))
+            rest = rest[owner[rest] > k]
+            rest = rest[np.argsort(rank[rest])]
+            front = np.concatenate((group, rest))
+            m, s = len(front), 6 * len(group)
+            place[front] = np.arange(m)
+            come, left[k] = left[k], None
+            if come and len(come[0][0]) == m:           # the usual case in a cut: the same nodes go on
+                F = come.pop(0)[1]
+            else:
+                F = np.zeros((6 * m, 6 * m))
+            F.reshape(m, 6, m, 6)[place[ia], :, place[ib], :] += blocks[some]
+            while come:
+                nodes, U = come.pop()
+                at = (6 * place[nodes][:, None] + rows).ravel()
+                for j in range(0, len(at), 600):        # only what is below the diagonal is right, and only that is used
+                    F[at[j:j + 600, None], at[:j + 600]] += U[j:j + 600, :j + 600]
+                    yield
+            S = np.tril(F[:s, :s])
+            S += np.tril(S, -1).T
             try:
-                low = np.linalg.cholesky(S)
-                fine = np.diag(low).min() ** 2 > WEAK
+                fine = np.diag(np.linalg.cholesky(S)).min() ** 2 > WEAK
             except np.linalg.LinAlgError:
                 fine = False
+            weak = ()
             if fine:
                 inv = np.linalg.inv(S)
+                inv = (inv + inv.T) / 2
             else:                                   # something here can move by itself: hold it softly and remember what
                 value, vector = np.linalg.eigh(S)
-                for i in np.flatnonzero(value < WEAK * 10):
-                    self.loose.append((layer, vector[:, i] * scale))
+                weak = np.flatnonzero(value < WEAK * 10)
                 inv = (vector / np.where(value < WEAK * 10, 1.0, value)) @ vector.T
-            self.inverse.append(inv * scale[:, None] * scale[None])
-        self.layers, self.pieces = layers, self.batches(pieces)
-        return self
+            G = _times(F[s:, :s], inv)
+            here, there = (6 * group[:, None] + rows).ravel(), (6 * rest[:, None] + rows).ravel()
+            steps.append((here, there, inv, G))
+            for i in weak:
+                self.loose.append((np.arange(n), self._follow(steps, here, vector[:, i])))
+            if len(rest):
+                L, U = F[s:, :s], F[s:, s:].copy()
+                for j in range(0, len(U), 300):
+                    U[j:j + 300, :j + 300] -= _times(G[j:j + 300], L[:j + 300])
+                    yield
+                left[owner[rest[0]]].append((rest, U))
+            yield
+        self.steps = steps
+
+    def _follow(self, steps, here, way):
+        """How everything that was worked off before moves along when the last group moves this way."""
+        u = np.zeros(6 * len(self.nodes))
+        u[here] = way
+        for mine, there, _inv, G in reversed(steps[:-1]):
+            u[mine] = -(u[there] @ G)
+        return u * self.scale.ravel()
 
     def answer(self, load):
         """Movements for loads (nodes, 6) or (nodes, 6, several)."""
         load = np.asarray(load, float)
         several = load.ndim == 3
-        f = (load if several else load[..., None]) * self.mask[..., None]
-        width, part, last = f.shape[2], [], None
-        for k, layer in enumerate(self.layers):
-            r = f[layer].reshape(-1, width)
-            if k:
-                r = r - self.down[k] @ (self.inverse[k - 1] @ last)
-            part.append(r)
-            last = r
-        out, after = np.zeros_like(f), None
-        for k in range(len(self.layers) - 1, -1, -1):
-            r = part[k]
-            if after is not None:
-                r = r - self.down[k + 1].T @ after
-            after = self.inverse[k] @ r
-            out[self.layers[k]] = after.reshape(-1, 6, width)
+        f = (load if several else load[..., None]) * (self.mask * self.scale)[..., None]
+        u = f.reshape(6 * len(self.nodes), -1).copy()
+        for here, there, _inv, G in self.steps:
+            if len(there):
+                u[there] -= G @ u[here]
+        for here, there, inv, G in reversed(self.steps):
+            x = inv @ u[here]
+            u[here] = x - G.T @ u[there] if len(there) else x
+        out = u.reshape(f.shape) * self.scale[..., None]
         return out if several else out[..., 0]
 
     @staticmethod
@@ -388,12 +477,20 @@ class Frame:
         return f
 
     def solve(self):
-        if not hasattr(self, 'layers'):
-            self.factor()
+        finish(self.solving())
+        return self
+
+    def solving(self):
+        """The same in short steps."""
+        if not hasattr(self, 'steps'):
+            yield from self.factoring()
         f = self.loads()
-        self.u = self.answer(f)
+        u = self.answer(f)
         for _ in range(2):                          # stiff joints cost digits, and this gets them back
-            self.u += self.answer(f - self.product(self.pieces, self.u))
+            yield
+            u = u + self.answer(f - self.product(self.pieces, u))
+        yield
+        self.u = u
         self.react = (self.product(self.pieces, self.u) - f) * (1 - self.mask)
         for e in self.beams:
             u = np.concatenate((self.u[e['a']], self.u[e['b']]))
@@ -402,7 +499,6 @@ class Frame:
             e['u'], e['ends'] = local, ends
         for e in self.shells:
             e['u'] = np.kron(np.eye(8), e['R']) @ self.u[list(e['n'])].ravel()
-        return self
 
     # ---- what comes out
 
@@ -437,6 +533,10 @@ class Frame:
 
     def buckling(self, count=1, rounds=40, close=1e-5):
         """How many times the present load would make it buckle, smallest first, with the shape of each. Beams only."""
+        return finish(self.buckles(count, rounds, close))
+
+    def buckles(self, count=1, rounds=40, close=1e-5):
+        """The same in short steps."""
         pull = []
         for e in self.beams:
             N = -(e['ends'][0] - e['ends'][6]) / 2
@@ -454,7 +554,9 @@ class Frame:
         X *= self.mask[..., None]
         old = None
         for _ in range(rounds):
+            yield
             X = self.answer(self.product(pull, X))
+            yield
             flat = X.reshape(6 * n, -1)
             K = flat.T @ self.product(self.pieces, X).reshape(6 * n, -1)
             P = flat.T @ self.product(pull, X).reshape(6 * n, -1)

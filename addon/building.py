@@ -8,7 +8,7 @@ import math
 import numpy as np
 
 from . import masses
-from .statics import Frame, G, shape
+from .statics import Frame, G, finish, shape
 
 KINDS = 'BEAM', 'PLATE', 'WEIGHT', 'SUPPORT'
 FINE = 'coarse', 'normal', 'fine'
@@ -128,7 +128,7 @@ def _even(marks, long, most):
 class Building:
     """pieces: list of Piece. After solve(), each beam and plate has .use, the share of its allowed strength, and more."""
 
-    def __init__(self, pieces, level=0.0, on_ground=True, gap=None, detail=1, own_weight=True, side=(0.0, 0.0)):
+    def __init__(self, pieces, level=0.0, on_ground=True, gap=None, detail=1, own_weight=True, side=(0.0, 0.0), wait=True):
         self.pieces, self.own, self.side = pieces, own_weight, side
         self.notes, self.level = [], level
         solid = [p for p in pieces if p.kind in {'BEAM', 'PLATE'}]
@@ -137,10 +137,17 @@ class Building:
         self.supports = [p for p in pieces if p.kind == 'SUPPORT'] + ([ground(level)] if on_ground else [])
         self.cells = (6, 10, 18)[detail]
         self.frame = Frame()
+        if wait:
+            finish(self.making())
+
+    def making(self):
+        """Everything up to the answer, in short steps. Without wait it is left to whoever made the building."""
         self._shapes()
+        yield
         self._touch()
-        self._nodes()
-        self._join()
+        yield from self._nodes()
+        yield from self._join()
+        yield
         self._rest()
 
     # ---- the pieces themselves
@@ -232,6 +239,7 @@ class Building:
         f = self.frame
         down = np.array([self.side[0], self.side[1], -1.0]) * G if self.own else np.zeros(3)
         for p in self.solid:
+            yield
             m = p.stuff
             if p.kind == 'BEAM':
                 p.at = _even(p.links, p.long, p.long / self.cells)
@@ -344,6 +352,7 @@ class Building:
     def _join(self):
         self.joints = []
         for a, b, common in self.touches:
+            yield
             if b.kind == 'SUPPORT':
                 self._stand(a, b, common)
                 continue
@@ -498,6 +507,11 @@ class Building:
 
     def solve(self, masses_now=None, pushes=(), buckling=True):
         """masses_now: {name of a weight: kg}. Only the first time takes long."""
+        finish(self.solving(masses_now, pushes, buckling))
+        return self
+
+    def solving(self, masses_now=None, pushes=(), buckling=True):
+        """The same in short steps."""
         f = self.frame
         f.push, self.pushes = {}, []
         now = masses_now or {}
@@ -513,21 +527,21 @@ class Building:
                 f.load(n, force * k)
         self.ok = bool(self.solid)
         if not self.ok:
-            return self
-        f.solve()
-        self.loose = self._moving()
-        self.factor = None
+            return
+        yield from f.solving()
+        self.loose, factor = self._moving(), None
         if buckling and not self.loose:
-            found = f.buckling()
+            found = yield from f.buckles()
             if found:
-                self.factor, self.wave = found[0]
+                factor, self.wave = found[0]
+        self.factor = factor
         self.carried = float(f.loads()[:, 2].sum())
         self.stood = float(f.react[:, 2].sum())
         for p in self.solid:
+            yield
             (self._judge_beam if p.kind == 'BEAM' else self._judge_plate)(p)
         self.use = max(p.use for p in self.solid)
         self.sway = float(np.linalg.norm(f.u[:, :3], axis=1).max())
-        return self
 
     def _moving(self):
         """Names of the pieces that nothing holds, or that a push would tip over."""

@@ -1,5 +1,9 @@
 # What is new
 
+## 0.27.1
+- Large structures are worked out many times faster, above all on Windows, and Blender's window no longer waits for them.
+- Not held pieces are now all named, not only some of them.
+
 ## 0.27.0
 - New tab Structure: meshes that touch become beams, columns, slabs and walls, and you see how much of their strength they use and how they bend.
 - Seven materials, from steel and lumber to reinforced concrete and brick, with the limits that US building codes set.

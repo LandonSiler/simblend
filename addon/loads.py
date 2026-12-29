@@ -9,10 +9,11 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
 from mathutils import Matrix, Vector
 
-from . import building, masses, pace
+from . import building, masses, pace, statics
 from .masses import FOOT, INCH, LB, PSF
 
 G = 9.80665
+HAND, IDLE = 0.008, 0.05  # seconds of work at a time while the mouse moves, and while it rests
 WAIT = 0.12             # the mouse has rested for so many seconds before a structure is worked out again
 SHOWN = "flow_load_display"     # how an object was displayed before
 USES = (('NONE', "Not in the Structure", "Carries nothing"),
@@ -26,7 +27,7 @@ FLOORS = (('NONE', "Nothing", "", 0), ('HOME', "Home, 40 psf", "Rooms in houses 
           ('GARAGE', "Garage, 40 psf", "Cars", 40), ('CROWD', "Crowd, 100 psf", "Lobbies, stages, stairs of public buildings", 100),
           ('STORE', "Light Storage, 125 psf", "", 125), ('BOOKS', "Library Stacks, 150 psf", "", 150), ('ROOF', "Roof, 20 psf", "Upkeep and some snow", 20))
 
-now = {'building': None, 'key': None, 'scene': None, 'loads': None, 'touched': True, 'fault': '', 'batches': None, 'took': 0.0, 'stamp': 0, 'checked': 0.0, 'busy': False, 'moved': 0.0}
+now = {'building': None, 'key': None, 'scene': None, 'loads': None, 'touched': True, 'fault': '', 'batches': None, 'took': 0.0, 'stamp': 0, 'checked': 0.0, 'busy': False, 'moved': 0.0, 'job': None, 'start': 0.0}
 
 
 def _touch(_self, _context):
@@ -182,7 +183,14 @@ def _weights(scene, pieces):
 
 def work(scene, force=False):
     """Bring the answer up to date. Returns the Building, or None if there is no structure."""
-    began = time.perf_counter()
+    now['job'] = None
+    statics.finish(working(scene, force))
+    return now['building']
+
+
+def working(scene, force=False):
+    """The same in short steps. Only the first one looks at the scene, as it may be gone later."""
+    began, name, spent = time.perf_counter(), scene.name, 0.0
     now.update(touched=False, checked=began)
     s = scene.flow_loads
     key, pieces, pushes = _read(scene)
@@ -191,29 +199,36 @@ def work(scene, force=False):
             now.update(building=None, key=None, loads=None, stamp=now['stamp'] + 1)
         now.update(fault='')
         undress()
-        return None
+        return
     try:
         weights = _weights(scene, pieces)
         loads = [(k, round(v, 2)) for k, v in weights.items()], [(tuple(a), tuple(f)) for a, f in pushes]
-        fresh = force or key != now['key'] or now['scene'] != scene.name or now['building'] is None
+        fresh = force or key != now['key'] or now['scene'] != name or now['building'] is None
         old = now['loads']
         if not fresh and old and loads[1] == old[1] and [k for k, _v in loads[0]] == [k for k, _v in old[0]] \
                 and sum(abs(v - w) for (_k, v), (_n, w) in zip(loads[0], old[0])) <= 0.002 * sum(v for _k, v in loads[0]):       # not worth the time
-            return now['building']
-        b = now['building']
+            return
+        b, spent = now['building'], time.perf_counter() - began
+        now['loads'] = None                 # until it is done, so that nobody takes a half finished answer for it
         if fresh:
             side = s.side / 100 * math.cos(s.side_angle), s.side / 100 * math.sin(s.side_angle)
             b = building.Building([building.Piece(n, p, t, r, **more) for n, p, t, r, more in pieces], s.level, s.ground,
-                                  detail=int(s.detail), own_weight=s.own_weight, side=side)
-        b.solve(weights, pushes)
-        now.update(building=b, key=key, loads=loads, scene=scene.name, fault='')
+                                  detail=int(s.detail), own_weight=s.own_weight, side=side, wait=False)
+        for part in ([b.making()] if fresh else []) + [b.solving(weights, pushes)]:
+            at = time.perf_counter()
+            for _ in part:
+                spent += time.perf_counter() - at
+                yield
+                at = time.perf_counter()
+            spent += time.perf_counter() - at
+        now.update(building=b, key=key, loads=loads, scene=name, fault='')
     except (np.linalg.LinAlgError, ValueError, ZeroDivisionError, IndexError) as err:
         now.update(building=None, key=key, loads=None, fault=f"Can't be worked out: {err}")
-    now.update(stamp=now['stamp'] + 1, batches=None, took=time.perf_counter() - began)
-    if s.show and not bpy.app.background:
+    now.update(stamp=now['stamp'] + 1, batches=None, took=spent)
+    scene = bpy.data.scenes.get(name)
+    if scene and scene.flow_loads.show and not bpy.app.background:
         dress(scene)
     redraw()
-    return now['building']
 
 
 # ---- words and units
@@ -497,6 +512,12 @@ def tick():
         if scene is None or bpy.context.mode != 'OBJECT' or now['busy']:
             return 0.3
         at = time.perf_counter()
+        if now['job'] is not None:
+            if now['touched'] and at - now['start'] > 1:            # what it works on is out of date, and the end is not near
+                now['job'] = None
+                redraw()
+                return 0.02
+            return _go_on()
         live = now['building'] is not None and bool(now['loads'] and now['loads'][0]) and at - now['checked'] > 0.5
         if not (now['touched'] or live and scene.flow_loads.fluids and tanks(scene)):
             return 0.15
@@ -505,12 +526,28 @@ def tick():
             return 0.3
         if min(pace.rests(), at - now['moved']) < WAIT and now['took'] > 0.03:      # something is being dragged
             return 0.06
-        now['busy'] = True
-        work(scene)
+        now.update(job=working(scene), start=at)
+        return _go_on()
     except ReferenceError:
-        now['touched'] = True
+        now.update(touched=True, job=None)
     finally:
         now['busy'] = False
+    return 0.1
+
+
+def slow():
+    """Whether it works on something large right now."""
+    return now['job'] is not None and time.perf_counter() - now['start'] > 1
+
+
+def _go_on():
+    """Work on for a moment, so short that the window keeps up. Returns when to go on."""
+    now['busy'] = True                      # what it does to the scene itself is no change to look at
+    end = time.perf_counter() + (HAND if pace.rests() < 0.5 else IDLE)
+    for _ in now['job']:
+        if time.perf_counter() > end:
+            return 0.005
+    now['job'] = None
     return min(max(0.1, 2 * now['took']), 1.0)
 
 
@@ -531,12 +568,12 @@ def _on_change(scene, depsgraph):
 
 @persistent
 def _on_load(*_):
-    now.update(building=None, key=None, loads=None, scene=None, touched=True, fault='', batches=None)
+    now.update(building=None, key=None, loads=None, scene=None, touched=True, fault='', batches=None, job=None)
 
 
 @persistent
 def _on_undo(*_):
-    now['touched'] = True
+    now.update(touched=True, job=None)
 
 
 @persistent
@@ -896,6 +933,6 @@ def stop():
         if func in handlers:
             handlers.remove(func)
     undress()
-    now.update(building=None, key=None, loads=None, batches=None)
+    now.update(building=None, key=None, loads=None, batches=None, job=None)
     del bpy.types.Object.flow_load
     del bpy.types.Scene.flow_loads

@@ -519,6 +519,8 @@ def draw():
                    ("Use Selected", 'LINKS', 'USE', "", True)]
     title = p.name if p else "Loads"
     line = state['fault'] or ("A model to learn from and to try ideas with. Real buildings need an engineer" if b else "Beams, columns, slabs and walls, and what they can take")
+    if loads.slow():
+        line = f"Working out this large structure, {time.perf_counter() - state['start']:.0f} s so far. You can go on meanwhile"
     bar = _top(pen, room, ui, title, line, buttons)
     edge, gap = 24 * ui, 16 * ui
     if b is None:
@@ -565,6 +567,8 @@ def step(seconds):
     if busy or abs(move) >= 0.5 or now['clock'] - now['opened'] < 1.2:
         return 30
     noted = now['clock'] - now['note'][2] < 8 and bool(now['note'][0])
+    if loads.slow():
+        return 4                # its strength goes into the result
     return 12 if noted or not _still() and loads.now['building'] is not None else 0
 
 

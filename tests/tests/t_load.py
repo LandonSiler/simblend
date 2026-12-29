@@ -24,6 +24,11 @@ f.floor='HOME'; ok('floor preset',abs(f.area_psf-40)<1e-3); f.floor='NONE'
 S.objects['Stand Post'].location.x+=3; b=L.work(S); ok('moved post stands alone',b.ok); report(b)
 for k in (*L.PROFILES,*L.FLATS,'WEIGHT','PUSH'): bpy.ops.flow_sim.load_add(kind=k)
 b=L.work(S); ok('all kinds',b.ok,L.now['fault']); report(b)
+u,s=b.use,b.frame.u.copy(); L.now['key']=None; L.now['touched']=True; n=0; most=0; t0=time.time()
+while (L.now['touched'] or L.now['job']) and time.time()-t0<100:
+    a=time.perf_counter(); L.tick(); most=max(most,time.perf_counter()-a); n+=1; time.sleep(.001)
+ok('the same in short steps',n>10 and L.now['building'] is not b and abs(L.now['building'].use/u-1)<1e-6 and abs(L.now['building'].frame.u-s).max()<1e-6*abs(s).max(),n,'%.1f s'%(time.time()-t0),len(s),'nodes'); ok('no long pause',most<1.5,round(most,3))
+f=M.statics.Frame(); q=[f.node((x,0,0)) for x in range(30)]; [f.beam(x,x+1,2e11,8e10,M.statics.Section(1e-3,1e-6,1e-6,1e-6)) for x in range(29)]; f.factor(); ok('a loose chain is found whole',len(f.loose)==6 and all(any(abs(w.reshape(-1,6)[k]).max()>.1*abs(w).max() for _l,w in f.loose) for k in q),len(f.loose))
 for o in list(S.objects): bpy.data.objects.remove(o)
 r=M.api.structure(); ok('empty scene',r['found'] is False,r)
 bpy.ops.flow_sim.load_example(kind='FRAME'); r=M.api.structure(); ok('api',r['found'] and 0<r['use']<1 and len(r['pieces'])==9,r['pieces']['Main Beam'])
