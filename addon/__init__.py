@@ -13,8 +13,8 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_view, chemistry, components, display, examples, extend, extend_view, field, fix, geometry, grow, leads, live, loads, loads_view, look, matter, mend, \
-    model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, stepdown, styles, tags, guide, \
+from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_view, chemistry, components, config_pages, display, examples, extend, extend_view, field, fix, geometry, grow, leads, live, loads, loads_view, look, matter, mend, \
+    model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, stepdown, styles, sun, tags, guide, \
     workspace
 from .pace import timed
 
@@ -1390,20 +1390,6 @@ def readout(context, obj):
     return out
 
 
-def _speed(layout):
-    """What SimBlend has cost Blender in the last seconds, the largest first."""
-    rows = sorted(pace.lately().items(), key=lambda row: -row[1][0] * row[1][1])[:6]
-    grid = layout.column(align=True)
-    for name, (often, mean, longest) in rows:
-        row = grid.split(factor=0.5)
-        row.label(text=name)
-        row.label(text=f"{mean:.1f} ms, longest {longest:.0f}")
-    if rows:
-        layout.label(text=f"Uses {sum(often * mean for _, (often, mean, _) in rows) / 10:.0f}% of Blender's time")
-    else:
-        layout.label(text="Nothing has run in the last seconds")
-
-
 class FlowPanel:
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
@@ -1411,108 +1397,36 @@ class FlowPanel:
 
 
 class FLOW_PT_network(FlowPanel, bpy.types.Panel):
-    bl_label = "Network"
+    bl_label = "Simulation"
 
     def draw(self, context):
-        layout, net = self.layout, context.scene.flow_net
+        layout, net, scene = self.layout, context.scene.flow_net, context.scene
         if context.space_data.type == 'VIEW_3D':
             updater.draw_notice(layout)
-        if context.space_data.type == 'VIEW_3D' and context.workspace.name != workspace.NAME:
-            layout.operator("flow_sim.workspace", icon='NODETREE')
-        prefs = context.preferences.addons.get(__package__)
-        if prefs and context.space_data.type == 'NODE_EDITOR':
-            layout.prop(prefs.preferences, "auto_mesh")
-        layout.use_property_split = True
-        layout.prop(net, "connect")
-        layout.prop(net, "follow")
-        layout.prop(net, "mend")
-        col = layout.column(align=True)
-        col.prop(net, "frame_start")
-        col.prop(net, "length", text="Calculate")
-        size = live.baked_size(context.scene)
-        if size > 50e6:
-            sub = col.column()
-            sub.alert = size > 500e6
-            sub.label(text=f"Adds about {size / 1e6:,.0f} MB to the file", icon='ERROR' if sub.alert else 'INFO')
-        col.prop(net, "time_scale", text="Time Scale")
-        layout.prop(net, "run_length")
-        if net.run_length == 'FIT':
-            layout.prop(net, "fit_most")
-        if net.run_length != 'ENDLESS':
-            layout.prop(net, "record_inputs")
-        layout.prop(net, "liquid")
-        if net.liquid == 'CUSTOM':
-            layout.prop(net, "density", text="kg/m3")
-            layout.prop(net, "viscosity", text="Pa s")
-        head, body = layout.panel("flow_accuracy", default_closed=True)
-        head.label(text="Accuracy and Detail")
-        if body:
-            body.row().prop(net, "live_accuracy", text="Live", expand=True)
-            body.row().prop(net, "detail", expand=True)
-            body.prop(net, "particles", text="Moving Pieces")
-            body.prop(net, "memory")
-            col = body.column(align=True)
-            col.label(text="For Calculate")
-            col.prop(net, "substeps", text="Steps")
-            col.prop(net, "chem_steps", text="Chemistry")
-        head, body = layout.panel("flow_speed", default_closed=True)
-        head.label(text="Speed")
-        if body:
-            _speed(body)
-        head, body = layout.panel("flow_proof", default_closed=True)
-        head.label(text="Accuracy Check")
-        if body:
-            proof.draw(body)
+            if context.workspace.name != workspace.NAME:
+                layout.operator("flow_sim.workspace", icon='NODETREE')
         row = layout.row(align=True)
         row.scale_y = 1.4
         row.prop(net, "live", icon='PLAY', toggle=True)
         if net.live:
             row.operator("flow_sim.restart", text="", icon='FILE_REFRESH')
         row.operator("flow_sim.run", icon='FILE_TICK')
+        col = layout.column(align=True)
+        col.use_property_split = True
+        col.prop(net, "time_scale", text="Time Scale")
+        if not net.live:
+            col.prop(net, "length")
         if net.summary:
-            col = layout.column(align=True)
-            for line in net.summary.replace(" connections, ", " connections\n").split("\n"):
-                col.label(text=line)
-            if net.live:
-                col.label(text=live.progress(context.scene))
-            row = layout.row(align=True)
-            row.operator("flow_sim.export", icon='EXPORT')
-            if not net.live:
-                row.operator("flow_sim.clear", text="", icon='TRASH')
+            layout.label(text=live.progress(scene) if net.live else net.summary.split(" connections, ")[-1])
         elif net.live and net.warnings:
             layout.label(text=net.warnings, icon='INFO')
+        rows = check.rows(net)
         row = layout.row(align=True)
-        row.operator("flow_sim.save_plan", icon='FILE_TICK')
-        row.operator("flow_sim.load_plan", icon='FILE_FOLDER')
-
-
-class FLOW_PT_check(FlowPanel, bpy.types.Panel):
-    bl_label = "Circuit Check"
-
-    def draw_header_preset(self, context):
-        rows = check.rows(context.scene.flow_net)
-        if rows:
-            row = self.layout.row()
-            row.alert = rows[0][0]
-            row.label(text=str(len(rows)), icon='CANCEL' if rows[0][0] else 'ERROR')
-
-    def draw(self, context):
-        draw_findings(self.layout, context.scene.flow_net,
-                      context.region.width / max(context.preferences.system.ui_scale, 0.1) - 40)
-
-
-def draw_light(layout, context, obj):
-    """What light a panel gets from the scene."""
-    scene, box = context.scene, layout.box()
-    found = sun.light(scene, obj, scene.frame_current)
-    box.label(text=f"Now {found.share * 100:.{0 if found.share > 0.1 else 1}f}% of full sun", icon='LIGHT_SUN')
-    for name, share in found.sources[:4]:
-        box.label(text=f"{name}: {share * 100:.1f}%", icon='BLANK1')
-    box.prop(scene.flow_net, "full_sun")
-    odd = sun.needs_reading(scene)
-    if odd:
-        box.label(text=f"{odd[0]} moves by a constraint, driver or physics", icon='INFO')
-        box.operator("flow_sim.read_light", icon='FILE_REFRESH', text="Read the Light Again" if 'flow_sunlight' in obj else "Read the Light")
+        sub = row.row(align=True)
+        sub.alert = bool(rows) and rows[0][0]
+        sub.operator("flow_sim.check", text=f"Check: {len(rows)}" if rows else "Check",
+                     icon='CHECKMARK' if not rows else 'CANCEL' if rows[0][0] else 'ERROR')
+        row.operator("flow_sim.extensions", text="All Settings", icon='PREFERENCES').page = config_pages.SIM
 
 
 class FLOW_PT_part(FlowPanel, bpy.types.Panel):
@@ -1520,316 +1434,70 @@ class FLOW_PT_part(FlowPanel, bpy.types.Panel):
 
     def draw(self, context):
         layout, obj = self.layout, part_object(context)
-        layout.use_property_split = True
         if obj is None or obj.type != 'MESH':
             layout.label(text="Select a mesh to make it a part", icon='INFO')
             return
         part = obj.flow_part
         layout.label(text=obj.name, icon='MESH_DATA')
         if bench.is_bench(obj):
-            bench_view.draw_settings(layout, context, obj)
-            for line in readout(context, obj):
-                layout.label(text=line)
-            return
-        layout.prop(part, "role")
-        if len(context.selected_objects) > 1:
-            layout.operator("flow_sim.set_role", text="Copy to Other Selected")
-        if part.role == 'NONE':
-            return
-        if models.fitting(part.role):
-            layout.menu("FLOW_MT_models", icon='MESH_DATA')
-        col = layout.column(align=True)
-        for key in fields(part, FIELDS):
-            row = col.row(align=True)
-            row.active = key != "sunlight" or not part.use_world
-            row.prop(part, key, text=LABELS.get((part.role, key)))
-        if part.role == 'SOLAR' and part.use_world:
-            draw_light(layout, context, obj)
-        if part.role == 'CABLE' and part.metal == 'CUSTOM':
-            col.prop(part, "resistivity")
-        if part.role == 'BATTERY' and part.technology == 'CUSTOM':
-            for key in ("own_density", "own_charge", "own_discharge", "own_efficiency", "own_again", "own_full"):
-                col.prop(part, key)
-        if part.role in model.ELECTRIC and part.role != 'CAPACITOR':
-            layout.operator("flow_sim.step_down", icon='SORT_ASC')
-        if part.role in MEASURED:
-            row = layout.row()
-            row.label(text=part.measured or "Size not measured yet")
-            row.operator("flow_sim.measure", text="", icon='FILE_REFRESH')
-        if part.role == 'PUMP' and part.powered:
-            col.prop(part, "volts", text="Motor Voltage (V)")
-            col.prop(part, "watts_set")
-            if part.watts_set:
-                col.prop(part, "watts", text="Motor Watts")
-        if part.role == 'TANK' and (packs.behaviors() or part.behavior):
-            found = packs.behaviors().get(part.behavior)
-            layout.menu("FLOW_MT_behavior",
-                        text=found[1] if found else part.behavior or "Plain Tank")
-        if part.role in {'TANK', 'SUPPLY'}:
-            for pack in packs.packs().values():
-                pack.draw(layout, context, obj)
-            box = layout.box()
-            row = box.row()
-            row.label(text="Added chemicals")
-            op = row.operator("flow_sim.edit_list", text="", icon='ADD')
-            op.kind, op.index = 'CONTENT', -1
-            for k, item in enumerate(part.contents):
-                row = box.row(align=True)
-                row.use_property_split = False
-                row.prop(item, "name", text="")
-                row.prop(item, "grams")
-                op = row.operator("flow_sim.edit_list", text="", icon='X')
-                op.kind, op.index = 'CONTENT', k
-            grams = {matter.find(i.name.strip()) or i.name.strip(): i.grams for i in part.contents if i.grams > 0 and i.name.strip()}
-            if len(grams) > 1 and context.scene.flow_net.chem_library:
-                for line in chem_view.glance(grams) or ("Working out what they do",):
-                    box.label(text=line, icon='BLANK1')
-            box.operator("flow_sim.chemistry", icon='MOD_FLUIDSIM')
-        if part.role == 'TANK':
-            box = layout.box()
-            row = box.row()
-            row.label(text="Sources and uses, per hour")
-            op = row.operator("flow_sim.edit_list", text="", icon='ADD')
-            op.kind, op.index = 'SOURCE', -1
-            for k, item in enumerate(part.sources):
-                row = box.row(align=True)
-                row.use_property_split = False
-                row.prop(item, "chemical", text="")
-                row.prop(item, "amount", text="")
-                row.prop(item, "kind", text="")
-                op = row.operator("flow_sim.edit_list", text="", icon='X')
-                op.kind, op.index = 'SOURCE', k
-            row = box.row(align=True)
-            row.operator("flow_sim.load_config", icon='IMPORT')
-            row.operator("flow_sim.save_config", icon='EXPORT')
+            layout.operator("flow_sim.bench", icon='MESH_GRID')
+        else:
+            col = layout.column(align=True)
+            col.use_property_split = True
+            col.prop(part, "role")
+            for key in fields(part, FIELDS) if part.role != 'NONE' else ():
+                if key in config_pages.SIDE.get(part.role, ()) and (key != "sunlight" or not part.use_world):
+                    col.prop(part, key, text=LABELS.get((part.role, key)))
         lines = readout(context, obj)
         if lines:
-            box = layout.box()
-            box.label(text=f"At frame {context.scene.frame_current}")
-            for line in lines:
-                box.label(text=line)
+            col = layout.box().column(align=True)
+            col.scale_y = 0.85
+            for line in lines[:4]:
+                col.label(text=line)
+        if part.role != 'NONE' and not bench.is_bench(obj):
+            layout.operator("flow_sim.part_settings", icon='PREFERENCES')
 
 
-class FLOW_PT_links(FlowPanel, bpy.types.Panel):
-    bl_label = "Connections"
-    bl_options = {'DEFAULT_CLOSED'}
+class FLOW_OT_part_settings(bpy.types.Operator):
+    bl_idname = "flow_sim.part_settings"
+    bl_label = "All Settings"
+    bl_description = "Everything about this part: all of its settings, chemicals, connections and values"
+    bl_options = {'INTERNAL'}
 
-    def draw(self, context):
-        layout, net, obj = self.layout, context.scene.flow_net, part_object(context)
-        layout.use_property_split = True
-        if obj and obj.type == 'MESH' and obj.flow_part.role != 'NONE':
-            layout.prop(obj.flow_part, "connect", text="This Part")
-            mode = model.connect_mode(obj, net)
-            if mode == 'TOUCH' and obj.flow_part.links:
-                layout.label(text="Links are ignored in this mode", icon='INFO')
-            for k, item in enumerate(obj.flow_part.links):
-                row = layout.row(align=True)
-                row.use_property_split = False
-                row.prop(item, "target", text="")
-                op = row.operator("flow_sim.edit_list", text="", icon='X')
-                op.kind, op.index = 'LINK', k
-            op = layout.operator("flow_sim.edit_list", text="Add Link", icon='ADD')
-            op.kind, op.index = 'LINK', -1
-        layout.operator("flow_sim.link", icon='LINKED')
-        layout.prop(net, "touch_distance")
-        layout.prop(net, "contact_ohms")
+    def execute(self, context):
+        obj = part_object(context)
+        if obj and obj != config_pages.selected() and context.mode == 'OBJECT' and obj.visible_get():
+            for other in context.selected_objects:
+                other.select_set(False)
+            obj.select_set(True)
+            context.view_layer.objects.active = obj
+        return bpy.ops.flow_sim.extensions(page=config_pages.PART)
 
 
-class FLOW_PT_chemistry(FlowPanel, bpy.types.Panel):
-    bl_label = "Chemistry"
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        layout, net = self.layout, context.scene.flow_net
-        for k, item in enumerate(net.reactions):
-            box = layout.box()
-            row = box.row(align=True)
-            row.prop(item, "use", text="")
-            row.prop(item, "equation", text="")
-            op = row.operator("flow_sim.edit_list", text="", icon='X')
-            op.kind, op.index = 'REACTION', k
-            row = box.row()
-            row.prop(item, "instant")
-            if not item.instant:
-                row.prop(item, "rate")
-        op = layout.operator("flow_sim.edit_list", text="Add Reaction", icon='ADD')
-        op.kind, op.index = 'REACTION', -1
-        layout.operator("flow_sim.starters")
-
-
-class LookPanel(FlowPanel):
-    bl_category = "Look"
-
-
-def _choices(layout, owner, key, columns=2, but=(), names=None):
-    """All options of a setting as buttons, with the current one pressed."""
-    grid = layout.grid_flow(row_major=True, columns=columns, even_columns=True, align=True)
-    for item in owner.bl_rna.properties[key].enum_items:
-        if item.identifier not in but:
-            grid.prop_enum(owner, key, item.identifier,
-                           text=(names or {}).get(item.identifier, item.name))
-
-
-def _sliders(layout, owner, *keys):
-    col = layout.column(align=True)
-    for key in keys:
-        col.prop(owner, key, slider=True)
-
-
-class FLOW_PT_structure(FlowPanel, bpy.types.Panel):
-    bl_label = "Structure"
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        loads.draw_settings(self.layout, context)
-
-
-class FLOW_PT_look(LookPanel, bpy.types.Panel):
-    bl_label = "Style"
+class FLOW_PT_look(FlowPanel, bpy.types.Panel):
+    bl_label = "Look"
 
     def draw(self, context):
         layout, net = self.layout, context.scene.flow_net
         layout.row().prop(net, "look_page", expand=True)
-        domain, power = net.look_page, net.look_page == 'ELECTRIC'
-        now = net.power_look if power else net.look
-        result = net.electric_carriers if power else net.fluid_carriers
-        old = result and result.get('flow_kind') == 'CARRIERS'
-        if not result or old:
-            box = layout.box()
-            what = "the electricity" if power else "the fluid"
-            box.label(text="Calculate again to use the styles" if old else
-                      f"Connect some parts to see {what}" if net.live else
-                      f"Turn on Live or press Calculate to see {what}", icon='INFO')
+        power = net.look_page == 'ELECTRIC'
         row = layout.row(align=True)
         for step, icon in ((-1, 'TRIA_LEFT'), (0, None), (1, 'TRIA_RIGHT')):
             if step:
-                side = row.column(align=True)
-                side.scale_y = 5.5
-                op = side.operator("flow_sim.next_style", text="", icon=icon)
-                op.step, op.domain = step, domain
+                op = row.operator("flow_sim.next_style", text="", icon=icon)
+                op.step, op.domain = step, net.look_page
             else:
-                row.template_icon_view(now, "gallery", show_labels=True, scale=5.5,
-                                       scale_popup=6.0)
-        known = styles.every(domain).get(now.style)
-        changed = known is None or look.differs(now, known)
+                row.prop(net.power_look if power else net.look, "gallery", text="")
         row = layout.row(align=True)
-        row.label(text=now.style + (" (changed)" if known and changed else ""))
-        if known and changed:
-            row.operator("flow_sim.reset_style", text="", icon='LOOP_BACK').domain = domain
-        row.operator("flow_sim.save_style", text="", icon='ADD').domain = domain
-        if now.style in styles.saved(domain):
-            row.operator("flow_sim.remove_style", text="", icon='TRASH').domain = domain
-        layout.operator("flow_sim.surprise", icon='SHADERFX').domain = domain
-
-        col = layout.column(align=True)
-        col.label(text="Inside batteries and cables" if power else "Inside tanks and pipes")
-        _choices(col, now, "contents", names={'LIQUID': "Solid Glow"} if power else None)
-        col = layout.column(align=True)
-        col.label(text="Moving along")
-        _choices(col, now, "movers", but=() if power else ('LIGHTNING', 'WAVES'),
-                 names={'BUBBLES': "Sparks"} if power else None)
-        strands = now.movers in {'LIGHTNING', 'WAVES'}
-        _sliders(layout, now, "speed", *(("amount", "size") if now.movers != 'NONE' else ()),
-                 *(("reach",) if strands else ()), *(("aura", "heat", "photons") if power else ()))
-
-        solid, dots = now.contents == 'LIQUID', now.contents == 'DOTS'
-        for key, title, use, names in (
-                ("surface", "Surface", solid and not power, ("waves", "foam", "bubbles")),
-                ("pulses", "Pulses in Cables" if power else "Pulses in Pipes", solid,
-                 ("pulse", "pulse_spacing", "swell")),
-                ("drops", "Dots", dots, ("dot_size", "drift")),
-                ("pieces", "Moving Pieces", now.movers != 'NONE' or not solid or now.bubbles > 0,
-                 (("length",) if now.movers == 'STREAKS' else ())
-                 + ("piece_opacity", "piece_glow", "softness")),
-                ("material", "Material", True,
-                 ("opacity", "glow", "gloss") if solid else ("gloss",))):
-            if use:
-                head, body = layout.panel(f"flow_look_{key}", default_closed=True)
-                head.label(text=title)
-                if body:
-                    _sliders(body, now, *names)
-
-
-def _own_color(layout, now):
-    row = layout.row(align=True)
-    row.prop(now, "tint", slider=True)
-    if now.tint:
-        row.prop(now, "tint_color", text="")
-
-
-class FLOW_PT_color(LookPanel, bpy.types.Panel):
-    bl_label = "Color"
-
-    def draw(self, context):
-        layout, net = self.layout, context.scene.flow_net
-        if net.look_page == 'ELECTRIC':
-            col = layout.column(align=True)
-            col.label(text="Electricity shows")
-            _choices(col, net, "electric_color", 2)
-            if net.electric_color == 'SIGNAL':
-                layout.label(text="Same colors as on the oscilloscope", icon='FORCE_HARMONIC')
-            else:       # one color for all would hide the signals
-                _own_color(layout, net.power_look)
-            return
-        col = layout.column(align=True)
-        col.label(text="Fluid shows")
-        _choices(col, net, "fluid_color")
-        if net.fluid_color == 'CHEMICAL':
-            layout.prop_search(net, "color_chemical", net, "chemicals", text="")
-        if net.fluid_color in {'MIXTURE', 'CHEMICAL'}:
-            if not net.chemicals:
-                layout.label(text="Chemicals show up here after calculating", icon='INFO')
-            elif len(net.chemicals) <= 40:
-                grid = layout.column(align=True)
-                for item in net.chemicals:
-                    if net.fluid_color == 'MIXTURE' or item.name == net.color_chemical:
-                        row = grid.split(factor=0.6)
-                        row.label(text=item.name)
-                        row.prop(item, "color", text="")
-        _own_color(layout, net.look)
-
-
-class FLOW_PT_tags(LookPanel, bpy.types.Panel):
-    bl_label = "Labels"
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw_header_preset(self, context):
-        self.layout.prop(context.scene.flow_net, "show_labels", text="")
-
-    def draw(self, context):
-        self.layout.active = context.scene.flow_net.show_labels
-        tags.draw_settings(self.layout, context.scene.flow_net.tags)
-
-
-class FLOW_PT_charge(LookPanel, bpy.types.Panel):
-    bl_label = "Charge of Batteries and Capacitors"
-
-    def draw(self, context):
-        row = self.layout.row(align=True)
-        for key, text, icon in (("charge_bar", "Bar", 'SNAP_FACE'), ("charge_text", "In Label", 'LINENUMBERS_ON'),
-                                ("charge_model", "Fill Model", 'MOD_FLUIDSIM')):
-            row.prop(context.scene.flow_net, key, text=text, icon=icon, toggle=True)
-
-
-class FLOW_PT_display(LookPanel, bpy.types.Panel):
-    bl_label = "Show"
-
-    def draw(self, context):
-        layout, net = self.layout, context.scene.flow_net
+        row.use_property_split = True
+        row.prop(net, "electric_color" if power else "fluid_color", text="Shows")
         grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
         for key, text, icon in (("show_labels", "Labels", 'LINENUMBERS_ON'),
                                 ("see_through", "See-Through", 'XRAY'),
                                 ("show_field", "Contents", 'SNAP_VOLUME'),
-                                ("show_particles", "Moving Pieces", 'PARTICLES'),
-                                ("show_ground", "Ground", 'SORT_ASC')):
+                                ("show_particles", "Moving Pieces", 'PARTICLES')):
             grid.prop(net, key, text=text, icon=icon, toggle=True)
-
-
-class FLOW_PT_examples(FlowPanel, bpy.types.Panel):
-    bl_label = "Examples"
-
-    def draw(self, _context):
-        draw_examples(self.layout.column(align=True))
+        layout.operator("flow_sim.extensions", text="All Settings", icon='PREFERENCES').page = config_pages.POWER if power else config_pages.FLUID
 
 
 def _warn(shader, x, y, size, serious):
@@ -2171,9 +1839,7 @@ def _twin(panel):
     return type(name, (bpy.types.Panel,), {
         'bl_space_type': 'NODE_EDITOR', 'bl_region_type': 'UI', 'bl_idname': name,
         'bl_category': panel.bl_category, 'bl_label': panel.bl_label,
-        'bl_options': getattr(panel, 'bl_options', set()), 'draw': panel.draw,
-        **({'draw_header_preset': panel.draw_header_preset} if hasattr(panel, 'draw_header_preset')
-           else {}),
+        'draw': panel.draw,
         'poll': classmethod(lambda cls, context: _in_tree(context))})
 
 
@@ -2232,12 +1898,10 @@ CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSE
            FLOW_OT_style, FLOW_OT_save_style, FLOW_OT_remove_style, FLOW_OT_next_style,
            FLOW_OT_surprise, FLOW_OT_reset_style,
            FLOW_OT_select_part, FLOW_OT_check, stepdown.FLOW_OT_step_down, fix.FLOW_OT_fix, slow.FLOW_OT_slow,
-           FLOW_PT_network, FLOW_PT_check, FLOW_PT_part, FLOW_PT_links,
-           FLOW_PT_chemistry, FLOW_PT_structure, FLOW_PT_examples,
-           FLOW_PT_look, FLOW_PT_color, FLOW_PT_tags, FLOW_PT_display,
+           FLOW_PT_network, FLOW_PT_part, FLOW_PT_look, FLOW_OT_part_settings,
            FLOW_MT_selected, FLOW_MT_examples, FLOW_MT_models, FLOW_MT_add_model,
            extend.FlowExtensionSettings, *updater.CLASSES, FlowPreferences, workspace.FLOW_OT_workspace)
-CLASSES += tuple(_twin(c) for c in CLASSES if issubclass(c, FlowPanel))
+CLASSES += tuple(_twin(c) for c in (FLOW_PT_network, FLOW_PT_part))
 CLASSES += (nodes.FlowSocketElectric, nodes.FlowSocketFluid) \
     + nodes.make_nodes(ROLES) + bench_nodes.CLASSES + nodes.OPERATORS
 _handle = None

@@ -37,6 +37,7 @@ SOURCES = {     # key: (name, link, how to look it up)
                 "Share = 1 / (1 + 10^(0.09018 + 2729.92 / T - pH))"),
     'ebeling': ("Ebeling and others 2006, stoichiometry of nitrifiers", "", "4.18 g of oxygen and 7.05 g of alkalinity for each g of nitrogen"),
     'opensees': ("OpenSees, University of California, Berkeley", "https://opensees.berkeley.edu", "Run proof/frames.py after: pip install openseespy"),
+    'hetenyi': ("Hetenyi 1946, Beams on Elastic Foundation", "", "Long beam with one load: P b / 2 k and P / 4 b, with b = (k / 4 E I)^(1/4)"),
     'purdue': ("Prof. Varma, Purdue University, CE 470, Chapter 4", "https://engineering.purdue.edu/~ahvarma/CE%20470/S17-CE470-AISC/Chapter-4/CE470-Ch-4-Compression-Design-K=1.pdf", "Examples 4.2 and 4.6, by the AISC steel code"),
     'tedds': ("Trimble Tekla Tedds, verification of a wood column", "https://help.trimble.com/doc/tekla-tedds/2026/ver_verification_example_axial_compression_of_wood_column_asd", "Its column stability factor CP, by the NDS"),
     'mst': ("Missouri S&T, timber problem 7.11", "https://web.mst.edu/jthomas/classes/5260/problem/07/011/index.html", "Its column stability factor CP, by the NDS"),
@@ -377,6 +378,21 @@ def structures(b):
     name = "Steel plate of 20 mm on four legs, 10 kN/m2: "
     b.row(area, name + "goes down in its middle by", -build.moved(build.solid[-1], [(0.8, 0.6, 0.81)])[0][0, 2] * 1000, 1.3943047, "mm", 'opensees', 5.0, "table()")
     b.row(area, name + "bending at the foot of a leg", build.frame.react[build.solid[0].nodes[0]][4], 380.777, "N m", 'opensees', 2.0, "table()")
+    # Lying on the ground
+    k, name = 100 * b.building.PCI * 0.1, "Steel bar of 0.1 x 0.1 m that lies on clay, "
+    build = Building([block("Bar", (0, 0, 0.05), (16, 0.1, 0.1))], soil='CLAY', gap=0.001).solve(pushes=[((0, 0, 0.05), (0, 0, -10000))])
+    bar, bend = build.solid[0], (k / (4 * E * inertia)) ** 0.25
+    b.row(area, name + "10 kN on a long one: sinks by", -bar.moves[:, 2].min() * 1000, (10000 * bend / (2 * k) + bar.weight * 9.80665 / 16 / k) * 1000, "mm", 'hetenyi', 1.0)
+    b.row(area, name + "10 kN on a long one: bending", bar.force[4].max(), 10000 / (4 * bend), "N m", 'hetenyi', 2.0, "His beam has no shear. With it, as here, a little less")
+    build = Building([block("Bar", (2, 0, 0.05), (4, 0.1, 0.1))], soil='CLAY', gap=0.001).solve(pushes=[((0.4, 0, 0.05), (0, 0, -20000))])
+    bar = build.solid[0]
+    for what, got, want, unit in (("sinks at that end by", -bar.moves[0, 2] * 1000, 9.360572, "mm"), ("lifts off at the far end by", bar.moves[-1, 2] * 1000, 7.110747, "mm"),
+                                  ("bending", np.abs(bar.force[4]).max(), 2389.628, "N m")):
+        b.row(area, name + "4 m long, 20 kN near one end: " + what, got, want, unit, 'opensees', 1.0, "ground()")
+    k = 100 * b.building.PCI
+    build = Building([block("Plate", (0, 0, 0.02), (5, 5, 0.04))], soil='CLAY', gap=0.001, detail=2).solve(pushes=[((0, 0, 0.02), (0, 0, -50000))])
+    b.row(area, "Large steel plate of 40 mm on clay, 50 kN in its middle: sinks by", -build.solid[0].moves[..., 2].min() * 1000,
+          (50000 / 8 / math.sqrt(k * E * 0.04 ** 3 / 12 / (1 - 0.3 ** 2)) + 0.04 * 7850 * 9.80665 / k) * 1000, "mm", 'timoshenko', 2.0, "P / (8 (k D)^(1/2))")
     # Plates from the tables
     for edge, name, move, bend in ((0, "resting on all edges", 0.00406, 0.0479), (1, "with clamped edges", 0.00126, 0.0231)):
         f, n = statics.Frame(), 16
@@ -533,19 +549,3 @@ def begin():
                 area.tag_redraw()
         return 0.5 if now['busy'] else None
     bpy.app.timers.register(wait, first_interval=0.5, persistent=True)
-
-
-def draw(layout):
-    row = layout.row()
-    row.scale_y = 1.4
-    row.enabled = not now['busy']
-    row.operator("flow_sim.proof", text="Checking..." if now['busy'] else "Check the Numbers", icon='VIEWZOOM')
-    if now['fault']:
-        layout.label(text=now['fault'], icon='ERROR')
-    if now['rows']:
-        rows = [r for r in now['rows'] if not r['limit']]
-        good = sum(r['fine'] for r in rows)
-        layout.label(text=f"{good} of {len(rows)} agree with their source", icon='CHECKMARK' if good == len(rows) else 'ERROR')
-        for r in [r for r in rows if not r['fine']][:4]:
-            layout.label(text=f"{r['what']}: {r['off']}")
-        layout.operator("flow_sim.proof_open", icon='URL')

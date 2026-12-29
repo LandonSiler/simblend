@@ -15,7 +15,13 @@ from .pace import timed, touch
 
 EDITOR = 'FlowModuleTree'
 CHAPTERS = (('ALL', "All Modules", CYAN), ('OWN', "My Modules", WARM), ('ELECTRIC', "Electrical", (0.95, 0.68, 0.1)),
-            ('BOARDS', "With a Board", (0.5, 0.42, 0.95)), ('FLUID', "Fluid", (0.12, 0.58, 0.95)), ('CHEMISTRY', "Chemistry", (0.1, 0.68, 0.5)))
+            ('BOARDS', "With a Board", (0.5, 0.42, 0.95)), ('FLUID', "Fluid", (0.12, 0.58, 0.95)), ('CHEMISTRY', "Chemistry", (0.1, 0.68, 0.5)),
+            ('EXAMPLES', "Example Scenes", (0.93, 0.45, 0.62)))
+EXAMPLES = {            # what each shows, and the symbol of a part in it
+    'ELECTRICITY': ("A generator and a battery share two loads, until a switch closes", 'GENERATOR'), 'SOLAR POWER': ("A solar panel charges a battery that runs a motor and a light. A cloud passes, and a fuse blows", 'SOLAR'),
+    'AC BACKUP': ("The generator stops, and an inverter keeps the lamp on from a battery", 'INVERTER'), 'STEP DOWN': ("PWM, a resistor and a capacitor bring 120 V down to 50 V", 'PWM'),
+    'MOTION LIGHT': ("A motion sensor switches a lamp through a transistor", 'SENSOR'), 'WATER': ("A battery runs a pump that lifts water to a high tank", 'PUMP'),
+    'CHEMICALS': ("An acid and a base mix in a pipe and turn into salt water", 'TANK')}
 COLOR = {row[0]: row[2] for row in CHAPTERS}
 RAIL = 196
 FORM = "%FORM"          # the picture of what is about to be saved
@@ -134,7 +140,7 @@ def _rail(pen, x0, y0, x1, y1, ui):
         pen.box(a, low, a + (3 + 2 * k) * ui, high, (*color, 0.55 + 0.45 * k))
         middle = (low + high) / 2 - 4 * ui
         pen.text(a + (14 + 4 * lit) * ui, middle, title, 11.5 * ui, (*_mix(SOFT, INK, 0.45 + 0.55 * k), 1), chosen)
-        count = f"{sum(key in chapters(*row) for row in listed()):02d}"
+        count = f"{len(_scenes()) if key == 'EXAMPLES' else sum(key in chapters(*row) for row in listed()):02d}"
         pen.text(c - 14 * ui - pen.wide(count, 9 * ui), middle + 0.5 * ui, count, 9 * ui, (*color, 1))
         pen.spot(a, low, c, high, 'CHAPTER', key)
 
@@ -214,8 +220,10 @@ def _home(under, over, items, room, ui):
         x = _button(items, x, y1 - 27 * ui - 12 * small, text, icon, action, what, small, color, color == WARM) + 10 * small
     room_ = x1 - edge - x - 10 * ui
     if room_ > 120 * ui and not _note(items, x + 10 * ui, y1 - 31 * ui, room_, ui):
-        hint = "Click a module to read about it, or drag it into the 3D view"
+        hint = "Click a module to read about it, or drag it into the 3D view" if now['chapter'] != 'EXAMPLES' else "Click one to build it at the 3D cursor and run it"
         items.text(x + 10 * ui, y1 - 31 * ui, items.fit(hint, 10.5 * ui, room_), 10.5 * ui, (*SOFT, 1))
+    if now['chapter'] == 'EXAMPLES':
+        return _example_cards(under, over, items, (x0, y0, x1, bar), edge, gap, ui), (x0, y0, x1, bar)
     rows, plain = shown(), ui
     for more in (1.7, 1.5, 1.35, 1.2, 1.1, 1.0):
         s = min(plain * more, max((bar - y0 - 1.6 * edge) / 184, 0.48 * plain))      # a row and its names always fit into a low editor
@@ -246,6 +254,42 @@ def _home(under, over, items, room, ui):
             over.text(x0 + edge, (y0 + bar) / 2 - k * 20 * ui, line, 13 * ui, (*SOFT, 1))
     _scroll(items, x1, y0, bar, ui)
     return pictures, (x0, y0, x1, bar)
+
+
+def _scenes():
+    """[(key, name, one line, symbol)] of the example scenes that fit the search."""
+    from . import examples, packs
+    rows = [(k, k.title().replace("Ac ", "AC "), *EXAMPLES.get(k, ("", 'TANK'))) for k in examples.BUILD] \
+        + [(k, label, "Comes with an extension", 'TANK') for k, (label, _build) in packs.examples().items()]
+    words = bpy.context.window_manager.flow_module_search.strip().lower().split()
+    return [r for r in rows if all(w in f"{r[1]} {r[2]}".lower() for w in words)]
+
+
+def _example_cards(under, over, items, view, edge, gap, ui):
+    x0, y0, x1, bar = view
+    count = max(int((x1 - x0 - 2 * edge + gap) / (310 * ui)), 1)
+    wide, tall, rows = min((x1 - x0 - 2 * edge - gap * (count - 1)) / count, 430 * ui), 92 * ui, _scenes()
+    now['most'] = max(math.ceil(len(rows) / count) * (tall + gap) - gap + 2 * edge - (bar - y0), 0.0)
+    color = COLOR['EXAMPLES']
+    for k, (key, name, line, symbol) in enumerate(rows):
+        x, y = x0 + edge + (k % count) * (wide + gap), bar - edge + 6 * ui - tall - (k // count) * (tall + gap) + now['scroll']
+        if y > bar or y + tall < y0:
+            continue
+        lit, come = _lit(('EXAMPLE', key)), _smooth((now['clock'] - now['opened'] - 0.04 * k) / 0.35)
+        under.fade = over.fade = come
+        y -= (1 - come) * 18 * ui
+        holo.card(under, x, y, x + wide, y + tall, color, ui, lit, now['clock'], round((x + y) * 0.0007 % 1.0, 2))
+        holo.cell(under, x + 44 * ui, y + tall / 2, 27 * ui, color, lit, now['clock'], 0.2)
+        over.shape(guide_text.SYMBOLS[symbol], x + 31 * ui, y + tall / 2 - 13 * ui, 26 * ui, (*_mix(INK, color, 0.35), 1))
+        over.text(x + 86 * ui, y + tall - 31 * ui, over.fit(name, 13 * ui, wide - 104 * ui, 0, True), 13 * ui, (*INK, 1), True)
+        for n, text in enumerate(over.wrap(line, 10 * ui, wide - 104 * ui)[:3]):
+            over.text(x + 86 * ui, y + tall - (48 + 13.5 * n) * ui, text, 10 * ui, (*SOFT, 1))
+        over.spot(x, y, x + wide, y + tall, 'EXAMPLE', key)
+    under.fade = over.fade = 1.0
+    if not rows:
+        over.text(x0 + edge, (y0 + bar) / 2, "Nothing found. Try another word", 13 * ui, (*SOFT, 1))
+    _scroll(items, x1, y0, bar, ui)
+    return []
 
 
 def _scroll(pen, x1, y0, y1, ui):
@@ -662,6 +706,12 @@ def click(context, action, what):
     if action == 'CHAPTER':
         now['chapter'] = what
         go()
+    elif action == 'EXAMPLE':
+        try:
+            bpy.ops.flow_sim.example('INVOKE_DEFAULT', True, kind=what)
+            say("Built at the 3D cursor. Press Space to play")
+        except RuntimeError as err:
+            say(str(err).strip().split("\n")[0].removeprefix("Error: "), True)
     elif action == 'HOME':
         go(page=now['form']['key'] if now['form'] else None)
     elif action == 'LINK':

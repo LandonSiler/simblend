@@ -6,9 +6,9 @@ import time
 
 import bpy
 
-from . import extend, guide, guide_text, holo, updater
+from . import config_pages, extend, guide, guide_text, holo, updater
 from .canvas import ICONS, Canvas, margins, stencil
-from .forms import GREEN, GREY, Form
+from .forms import GREEN, GREY, Form, scroll_bar
 from .guide import CYAN, ICE, INK, SOFT, WARM, _mix, _smooth
 from .pace import timed, touch
 
@@ -19,7 +19,7 @@ STATES = {'ON': ("ON", GREEN), 'OFF': ("OFF", GREY), 'FAULT': ("STOPPED BY AN ER
 TONES = {'flow_controller': (0.5, 0.42, 0.95), 'flow_ai': (0.95, 0.5, 0.2), 'flow_aquaponics': (0.1, 0.65, 0.55)}
 RAIL = 246
 
-now = {'page': None, 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'sure': False, 'note': ("", False, 0.0), 'mark': None, 'open': True}
+now = {'page': config_pages.SIM, 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'sure': False, 'note': ("", False, 0.0), 'mark': None, 'open': True, 'look': True, 'hold': None}
 _ease, _canvas = {}, {}
 
 
@@ -44,23 +44,36 @@ def redraw():
 
 def _find(key):
     """An extension, or the page for updates."""
+    if key in config_pages.PAGES:
+        return config_pages.row(key)
     return updater.row() if key == updater.KEY else extend.find(key)
 
 
 def _state(row):
-    return row.get('state') or extend.state(row)
+    return None if row['id'] in config_pages.PAGES else row.get('state') or extend.state(row)
 
 
 def _own(key):
-    """The settings of a page."""
+    """The settings of a page, or of one line on it."""
+    if key[:1] == '@' or key[:1].isupper():
+        return config_pages.own(key)
     return updater.settings() if key == updater.KEY else extend.settings(key)
 
 
 def color_of(row):
-    return TONES.get(row['id'], CYAN)
+    return config_pages.PAGES[row['id']][3] if row['id'] in config_pages.PAGES else TONES.get(row['id'], CYAN)
 
 
-form = Form('EXTENSION', _ease, _own, lambda: (extend.save(), redraw()), say)
+def _changed():
+    if now['page'] in config_pages.PAGES:
+        bpy.ops.ed.undo_push(message="Change SimBlend Settings")
+    else:
+        extend.save()
+    redraw()
+
+
+STEPS = {'time_scale': 1, 'length': 1, 'frame_start': 1, 'substeps': 1, 'chem_steps': 1, 'particles': 100, 'memory': 100, 'fit_most': 5}
+form = Form('EXTENSION', _ease, _own, _changed, say, STEPS)
 put = form.put
 
 
@@ -82,30 +95,35 @@ def _across(pen, texts, ui):
 def _sign(pen, row, x, y, size, color):
     """The symbol of an extension, in a square of that size."""
     key = row['icon']
-    if key in guide_text.SYMBOLS:
+    if key in guide_text.SYMBOLS and row['id'] not in config_pages.PAGES:
         pen.shape(guide_text.SYMBOLS[key], x, y, size, color)
     else:
         pen.icon(key if key in ICONS else 'LINKS', x, y, size, color)
 
 
 def _rail(pen, x0, y0, x1, y1, ui):
-    """The categories. All Extensions opens and folds, with each extension indented below it."""
+    """The categories. Look and All Extensions open and fold, with what they hold indented below them."""
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.75), low=(1, 1, 1, 0.35))
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
     top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "SIM CONFIG", "\u74b0\u5883\u8a2d\u5b9a", ui)
-    unfold, all_ = _ease.setdefault(('AT', 'FOLD', ""), 1.0), extend.rows()
-    rows = [(None, "All Extensions", CYAN, None, 'PUZZLE', 1.0)]
-    if unfold > 0.01:
-        rows += [(r['id'], r['name'], color_of(r), extend.state(r), r, unfold) for r in all_]
+    folds, all_ = {w: _ease.setdefault(('AT', 'FOLD', w), float(now[w])) for w in ('look', 'open')}, extend.rows()
+    pages = [(key, name, color, None, icon, 1.0, inside) for key, (name, _line, icon, color, inside) in config_pages.PAGES.items()]
+    rows = [p[:6] for p in pages if not p[6]] + [('look', "Look", CYAN, None, 'STATE', 1.0)]        # (page, name, color, state, symbol, how far it is open)
+    rows += [(*p[:4], {'icon': p[4], 'id': p[0]}, folds['look']) for p in pages if p[6] and folds['look'] > 0.01]
+    rows.append((None, "All Extensions", CYAN, None, 'PUZZLE', 1.0))
+    if folds['open'] > 0.01:
+        rows += [(r['id'], r['name'], color_of(r), extend.state(r), r, folds['open']) for r in all_]
     rows.append((updater.KEY, "Updates", CYAN, _state(updater.row()), 'UPDATE', 1.0))
-    tall = min(max((top - y0 - 14 * ui) / (len(all_) * unfold + 2), 20 * ui), 38 * ui)
+    tall = min(max((top - y0 - 14 * ui) / sum(r[5] for r in rows), 18 * ui), 36 * ui)
     a, c, high = x0 + 14 * ui, x1 - 14 * ui, top
     stem = high - tall + 3 * ui
     for key, title, color, state, sign, much in rows:
         child = isinstance(sign, dict)
         left = a + (20 * ui if child else 0)
-        low, lit = high - tall * much + 5 * ui * much, _lit(('PAGE', key))
-        chosen = now['page'] == key or key is None and not now['open'] and now['page'] not in {None, updater.KEY}
+        head = {None: 'open', 'look': 'look'}.get(key)          # what a click on its arrow opens
+        low, lit = high - tall * much + min(5 * ui, tall * 0.14) * much, _lit(('PAGE', key))
+        inside = now['page'] in config_pages.PAGES and config_pages.PAGES[now['page']][4] if head == 'look' else now['page'] not in {None, updater.KEY, *config_pages.PAGES}
+        chosen = now['page'] == key or bool(head) and not now[head] and inside
         if low < y0:
             break
         pen.fade = much ** 2
@@ -122,22 +140,23 @@ def _rail(pen, x0, y0, x1, y1, ui):
             _sign(pen, sign, left + 12 * ui, middle - 2.5 * ui, size, ink)
         else:
             pen.icon(sign, left + 12 * ui, middle - 3 * ui, size, ink)
-        end = c - (32 if state or key is None else 14) * ui
+        end = c - (32 if state or head else 14) * ui
         pen.text(left + (33 + 3 * lit) * ui, middle, pen.fit(title, (11 if child else 11.5) * ui, end - left - 36 * ui, 0, chosen or not child),
                  (11 if child else 11.5) * ui, (*_mix(SOFT, INK, 0.45 + 0.55 * k), 1), chosen or not child)
         if state:
             pen.circle(c - 18 * ui, middle + 4 * ui, 4 * ui, (*STATES[state][1], 1), 16)
         pen.fade = 1.0
         if much > 0.5:
-            pen.spot(left, low, c, high, 'PAGE', key)
-        if key is None:                             # the arrow turns as the list folds
-            glow, turn, r = _lit(('FOLD', "")), math.radians(-90 * unfold), 4.5 * ui
+            pen.spot(left, low, c, high, *(('FOLD', head) if head == 'look' else ('PAGE', key)))
+        if head:                                    # the arrow turns as the list folds
+            glow, turn, r = _lit(('FOLD', head)), math.radians(-90 * folds[head]), 4.5 * ui
             x, y = c - 18 * ui, middle + 4 * ui
             if glow > 0.02:
                 pen.circle(x, y, 10 * ui, (*CYAN, 0.22 * glow), 20)
             pen.line([(x + r * (px * math.cos(turn) - py * math.sin(turn)), y + r * (px * math.sin(turn) + py * math.cos(turn))) for px, py in ((-0.5, 1), (0.6, 0), (-0.5, -1))],
                      (*_mix(CYAN, INK, 0.3 + 0.4 * glow), 1))
-            pen.spot(c - 32 * ui, low, c, high, 'FOLD', "")
+            pen.spot(c - 32 * ui, low, c, high, 'FOLD', head)
+            stem = low
         high -= tall * much
 
 
@@ -227,7 +246,7 @@ def _home(under, over, items, room, ui):
         _card(under, over, row, x, y - (1 - come) * 18 * ui, each, tall, s, come)
     if now['most'] == 0:
         _hub(under, over, rows, x0 + edge, y0 + 20 * ui, x1 - edge, bar - high + pad - 14 * ui, ui)
-    _scroll(items, x1, y0, bar, ui)
+    scroll_bar(now, items, x1, y0, bar, ui)
     return x0, y0, x1, bar
 
 
@@ -259,16 +278,12 @@ def _hub(under, over, rows, x0, y0, x1, y1, ui):
     under.fade = over.fade = 1.0
 
 
-def _scroll(pen, x1, y0, y1, ui):
-    if now['most'] > 1:
-        tall = y1 - y0 - 12 * ui
-        size = tall * tall / (tall + now['most'])
-        high = y1 - 6 * ui - (tall - size) * now['scroll'] / now['most']
-        pen.box(x1 - 9 * ui, high - size, x1 - 6 * ui, high, (*CYAN, 0.7), 1.5 * ui)
-
-
 def _buttons(row, state):
     key, color = row['id'], color_of(row)
+    if key in config_pages.PAGES:
+        if key == config_pages.SIM:
+            return [("Live Is On" if bpy.context.scene.flow_net.live else "Turn On Live", 'POWER', 'LIVE', "", GREEN)]
+        return []
     out = [("All Extensions", 'BACK', 'PAGE', None, color)]
     if key == updater.KEY:
         return out
@@ -301,8 +316,8 @@ def _detail(under, over, body, front, row, room, region, ui):
     holo.cell(under, left + 22 * ui, title - 2 * ui, 25 * ui, color, 0.4, now['clock'], 0.3)
     _sign(over, row, left + 11 * ui, title - 13 * ui, 22 * ui, (*_mix(INK, color, 0.55), 1))
     end = over.text(words + slide, title, name, 22 * ui, (*INK, 1), True)
-    text, tone = STATES[state]
-    if end + over.wide(text, 9 * ui) + 60 * ui < (x if top == title else right):
+    text, tone = STATES[state] if state else ("", CYAN)
+    if state and end + over.wide(text, 9 * ui) + 60 * ui < (x if top == title else right):
         over.circle(end + 18 * ui, title + 5 * ui, 4 * ui, (*tone, 1), 16)
         over.text(end + 28 * ui, title + 1.5 * ui, text, 9 * ui, (*_mix(tone, INK, 0.3), 1), True, apart=1 * ui)
     if not _note(over, words + slide, title - 20 * ui, right - words, ui):
@@ -321,12 +336,15 @@ def _detail(under, over, body, front, row, room, region, ui):
     now['most'] = max(tall + 30 * ui - (high - y0), 0.0)
     box = left - 10 * ui, y0, x1, high + 6 * ui
     front.cut(box)
-    _scroll(over, x1, y0, high, ui)
+    scroll_bar(now, over, x1, y0, high, ui)
     return box
 
 
 def _blocks(front, row, state, color, width, count, ui, region, view):
     """The panels of a page. Their number decides how wide each is, so they are listed first."""
+    if row['id'] in config_pages.PAGES:
+        plans = config_pages.plans(row['id'])
+        return form.panels(front, plans, row['id'], width(min(count, len(plans))), ui, region, view)
     plans, own = [], _own(row['id'])
     fault = extend.fault(row['id'])
     if state == 'SEPARATE':
@@ -400,7 +418,7 @@ def draw():
 def _switched(action, what):
     """Where a switch belongs."""
     if action == 'FOLD':
-        return now['open']
+        return now[what]
     if action == 'SWITCH':
         return extend.is_on(what)
     own = _own(what[0])
@@ -429,7 +447,7 @@ def step(seconds):
     now['scroll'] = now['goal'] if abs(move) < 0.5 else now['scroll'] + move * (1 - math.exp(-seconds * 16))
     still = bpy.context.window_manager.flow_guide_still
     return busy or abs(move) >= 0.5 or now['clock'] - now['opened'] < 1.8 or now['clock'] - now['note'][2] < 9 and bool(now['note'][0]) \
-        or not still and bool(now['page'] or now['pick'] and now['pick'][0] == 'PAGE')
+        or not still and bool(now['page'] and now['page'] not in config_pages.PAGES or now['pick'] and now['pick'][0] == 'PAGE')
 
 
 @timed("Extensions timer")
@@ -440,8 +458,12 @@ def _animate():
     busy = step(min(at - now['tick'], 0.1))
     now['tick'] = at
     # What an extension tells on its page can change by itself, such as a download
-    own = _own(now['page']) if now['page'] else None
-    mark = repr(own.page()) if own is not None and hasattr(own, 'page') else None, tuple((r['id'], extend.state(r)) for r in extend.rows())
+    if now['page'] in config_pages.PAGES:
+        told = config_pages.digest(config_pages.plans(now['page']))
+    else:
+        own = _own(now['page']) if now['page'] else None
+        told = repr(own.page()) if own is not None and hasattr(own, 'page') else None
+    mark = told, tuple((r['id'], extend.state(r)) for r in extend.rows())
     if busy or mark != now['mark']:
         now['mark'] = mark
         redraw()
@@ -468,7 +490,15 @@ def click(context, action, what):
                 now['open'] |= what is None
                 go(what)
         elif action == 'FOLD':
-            now['open'] = not now['open']
+            now[what] = not now[what]
+        elif action == 'LIVE':
+            net = context.scene.flow_net
+            net.live = not net.live
+            _changed()
+        elif action == 'STYLE':
+            bpy.ops.flow_sim.style('EXEC_DEFAULT', True, domain=what[0], name=what[1])
+        elif action == 'TAGS':
+            bpy.ops.flow_sim.tag_style('EXEC_DEFAULT', True, name=what)
         elif action == 'SWITCH':
             on = not extend.is_on(what)
             extend.switch(what, on)
@@ -500,7 +530,8 @@ def click(context, action, what):
             space, _dot, name = what[2].partition(".")
             if 'FINISHED' in getattr(getattr(bpy.ops, space), name)('INVOKE_DEFAULT', **dict(what[3])) and what[4]:
                 say(what[4])
-            extend.save()
+            if now['page'] not in config_pages.PAGES:
+                extend.save()
     except (extend.ExtensionError, OSError, RuntimeError) as err:
         say(str(err).strip().split("\n")[0].removeprefix("Error: "), True)
     redraw()
@@ -517,6 +548,8 @@ def show(context, page=None, area=None):
         now['opened'] = now['clock']
     if page:
         go(page)
+    if now['page'] in config_pages.PAGES and config_pages.PAGES[now['page']][4]:
+        now['look'] = True
     return True
 
 
@@ -530,7 +563,7 @@ class FlowExtensionTree(bpy.types.NodeTree):
 class FLOW_OT_extensions(bpy.types.Operator):
     bl_idname = "flow_sim.extensions"
     bl_label = "Sim Config"
-    bl_description = "Extensions of SimBlend with their settings, and updates"
+    bl_description = "All settings: the simulation, the selected part, how it looks, extensions and updates"
     page: bpy.props.StringProperty(options={'HIDDEN', 'SKIP_SAVE'})
 
     def execute(self, context):
@@ -648,7 +681,7 @@ class FLOW_OT_extensions_watch(bpy.types.Operator):
 
     def cancel(self, _context):
         FLOW_OT_extensions_watch.seen = -1.0
-        now['pick'] = None
+        now['pick'] = now['hold'] = None
 
     def modal(self, context, event):
         spot = self._over(context, event)
@@ -663,17 +696,29 @@ class FLOW_OT_extensions_watch(bpy.types.Operator):
             now['pick'] = pick
             self.area.tag_redraw()
         kind = event.type
+        if now['hold']:                 # a slider is being dragged
+            form.slide(now['hold'][1], now['hold'][0], spot[0], context.preferences.system.ui_scale)
+            if kind == 'LEFTMOUSE' and event.value == 'RELEASE' or kind in {'ESC', 'RIGHTMOUSE'}:
+                now['hold'] = None
+                _changed()
+            self.area.tag_redraw()
+            return {'RUNNING_MODAL'}
         if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN'}:
             move = 90 * context.preferences.system.ui_scale * (1 if kind == 'WHEELDOWNMOUSE' else -1)
             now['goal'] += event.mouse_y - event.mouse_prev_y if kind == 'TRACKPADPAN' else move
             return {'RUNNING_MODAL'}
         if kind == 'LEFTMOUSE':
-            if event.value in {'PRESS', 'DOUBLE_CLICK'} and pick:
+            if event.value in {'PRESS', 'DOUBLE_CLICK'} and pick and pick[0] == 'SLIDE':
+                form.leave()
+                now['hold'] = found[:4], pick[1]
+                form.slide(pick[1], found[:4], spot[0], context.preferences.system.ui_scale)
+                self.area.tag_redraw()
+            elif event.value in {'PRESS', 'DOUBLE_CLICK'} and pick:
                 with context.temp_override(area=self.area, region=self.region):
                     click(bpy.context, *pick)
                 self.area.tag_redraw()
             return {'RUNNING_MODAL'}
-        if kind in {'ESC', 'BACK_SPACE', 'BUTTON4MOUSE'} and event.value == 'PRESS' and now['page']:
+        if kind in {'ESC', 'BACK_SPACE', 'BUTTON4MOUSE'} and event.value == 'PRESS' and now['page'] and now['page'] not in config_pages.PAGES:
             go()
             return {'RUNNING_MODAL'}
         return {'PASS_THROUGH'}
@@ -686,7 +731,7 @@ def draw_header(layout, context):
     full.use_hide_panels = False
 
 
-CLASSES = (FlowExtensionTree, FLOW_OT_extensions, FLOW_OT_extension_install, FLOW_OT_extension_choose, FLOW_OT_extension_copy, FLOW_OT_extensions_watch)
+CLASSES = (*config_pages.CLASSES, FlowExtensionTree, FLOW_OT_extensions, FLOW_OT_extension_install, FLOW_OT_extension_choose, FLOW_OT_extension_copy, FLOW_OT_extensions_watch)
 _handles, _keys = [], []
 
 
@@ -712,6 +757,6 @@ def stop():
     for handle in _handles:
         bpy.types.SpaceNodeEditor.draw_handler_remove(handle, 'WINDOW')
     _handles.clear()
-    now.update(page=None, pick=None)
+    now.update(page=config_pages.SIM, pick=None, hold=None)
     _canvas.clear()
     _ease.clear()

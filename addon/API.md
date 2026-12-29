@@ -30,7 +30,7 @@ print(result['parts']['L1']['amps']['max'])     # 0.0125
 print(api.examine())            # the circuit check: [] means that nothing is wrong
 ```
 
-The Sim page of the sidebar has **Save as JSON** and **Load JSON**, for the same without a script.
+Simulation in the Sim Config tab has **Save as JSON** and **Load JSON**, for the same without a script.
 
 ## Functions
 
@@ -218,7 +218,7 @@ A board uses it once `obj.flow_bench.brain` is `'MY_KEY'`.
 | `prepare(obj)` | Optional: wait until the program is ready, before a Calculate or `simulate` |
 | `ready(obj)`, `allowed(obj)`, `permit(obj)` | Optional: whether it is ready, whether the user allowed it, and the user allowing it now |
 | `restart(obj)` | Optional: everything begins again |
-| `open(context, obj)`, `draw(layout, context, obj)` | What the Program button does, and the settings in the sidebar |
+| `open(context, obj)`, `draw(layout, context, obj)` | What the Program button does, and the settings on the Selected Part page |
 | `panel(pen, box, ui, scene, obj, pick)`, `click(context, obj, what)`, `scroll(obj, move, spot, ui)` | Its panel in the Breadboard, drawn with the add-on's own pen |
 
 | A brain has | For |

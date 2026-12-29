@@ -188,6 +188,7 @@ class Frame:
 
     def __init__(self):
         self.nodes, self.beams, self.shells, self.joints, self.held, self.push = [], [], [], [], {}, {}
+        self.beds, self.rests = {}, {}
         self.parts = None
 
     def node(self, at):
@@ -225,6 +226,16 @@ class Frame:
 
     def hold(self, node, dofs=(0, 1, 2, 3, 4, 5)):
         self.held.setdefault(node, set()).update(dofs)
+
+    def bed(self, node, stiff, along=None, turn=0.0):
+        """Ground under a node, as a spring that only pushes (Winkler's model). stiff: N/m, and it holds sideways as much while it pushes.
+        turn: N m/rad about the direction along, for a piece that lies on it with some width."""
+        K = np.zeros((6, 6))
+        K[:3, :3] = np.eye(3) * stiff
+        if along is not None:
+            K[3:, 3:] = np.outer(along, along) * turn
+        self.beds[node] = self.beds.get(node, 0) + K
+        self.rests[node] = True
 
     def load(self, node, force=(0, 0, 0), moment=(0, 0, 0)):
         self.push[node] = self.push.get(node, np.zeros(6)) + np.concatenate((force, moment))
@@ -269,7 +280,7 @@ class Frame:
             out.append(((j['a'], *j['b']), B.T @ (hard[:, None] * B), None))
             if len(out) % 60 == 0:
                 yield
-        return out
+        return out + [((n,), K * self.rests[n], None) for n, K in self.beds.items()]
 
     def _gap(self, j):
         """Rows that give how far the two sides of a joint come apart."""
@@ -482,16 +493,37 @@ class Frame:
 
     def solving(self):
         """The same in short steps."""
-        if not hasattr(self, 'steps'):
-            yield from self.factoring()
-        f = self.loads()
-        u = self.answer(f)
-        for _ in range(2):                          # stiff joints cost digits, and this gets them back
+        if hasattr(self, 'steps') and self.loose and self.beds:
+            self.rests = dict.fromkeys(self.rests, True)
+            del self.steps
+        f, seen = None, set()
+        for turn in range(40):
+            if not hasattr(self, 'steps'):
+                yield from self.factoring()
+            f = self.loads()
+            u = self.answer(f)
+            for _ in range(2):                      # stiff joints cost digits, and this gets them back
+                yield
+                u = u + self.answer(f - self.product(self.pieces, u))
             yield
-            u = u + self.answer(f - self.product(self.pieces, u))
-        yield
+            if not self.beds or self.loose:
+                break
+            # The ground only pushes: where a piece would pull on it, it lifts off, and what comes down again rests again
+            nodes = list(self.beds)
+            up = u[nodes, 2]
+            least = 1e-7 * max(abs(up).max(), 1e-12)
+            rests = {n: bool(z < -least) or (self.rests[n] and bool(z <= least)) for n, z in zip(nodes, up)}
+            if turn > 12:                           # it goes back and forth: one at a time, the one that is furthest off
+                wrong = [(abs(z), n) for n, z in zip(nodes, up) if rests[n] != self.rests[n]]
+                rests = {**self.rests, **({max(wrong)[1]: rests[max(wrong)[1]]} if wrong else {})}
+            if rests == self.rests:
+                break
+            self.rests = rests
+            del self.steps
         self.u = u
         self.react = (self.product(self.pieces, self.u) - f) * (1 - self.mask)
+        for n, K in self.beds.items():
+            self.react[n] -= K @ self.u[n] * self.rests[n]
         for e in self.beams:
             u = np.concatenate((self.u[e['a']], self.u[e['b']]))
             local = np.kron(np.eye(4), e['R']) @ u

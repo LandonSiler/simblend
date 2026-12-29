@@ -9,6 +9,7 @@ from .pace import timed
 
 NAME = "Sim"
 READY = "flow_ready"
+DONE = "0.30"  # files from before had a Look page in the sidebar, so they are turned once more
 FILE = os.path.join(os.path.dirname(__file__), "sim_workspace.blend")
 
 
@@ -33,27 +34,33 @@ def _open_sidebars():
     """
     for window in bpy.context.window_manager.windows:
         tab = window.workspace
-        if tab.name != NAME or tab.get(READY):
+        if tab.name != NAME or tab.get(READY) == DONE:
             continue
         done = True
         for area in window.screen.areas:
-            page = {'VIEW_3D': "Look", 'NODE_EDITOR': "Sim"}.get(area.type)
+            page = {'VIEW_3D': "Sim", 'NODE_EDITOR': "Sim"}.get(area.type)
             for region in area.regions:
-                if page and region.type == 'UI' and region.width > 1:
-                    try:
-                        region.active_panel_category = page
+                if page and region.type == 'UI' and area.spaces.active.show_region_ui:
+                    if region.width <= 1:  # not laid out yet
+                        done = False
+                        continue
+                    try:  # done only when it stayed: the first drawing can still turn it back
+                        if region.active_panel_category != page:
+                            done = False
+                            region.active_panel_category = page
+                            area.tag_redraw()
                     except (AttributeError, TypeError):
                         done = False
-                    area.tag_redraw()
+                        area.tag_redraw()
         if done:
-            tab[READY] = True
+            tab[READY] = DONE
     return None
 
 
 @timed("Workspace")
 def _on_draw():
     tab = bpy.context.workspace
-    if tab and tab.name == NAME and not tab.get(READY) \
+    if tab and tab.name == NAME and tab.get(READY) != DONE \
             and not bpy.app.timers.is_registered(_open_sidebars):
         bpy.app.timers.register(_open_sidebars, first_interval=0.2)
 

@@ -4,7 +4,7 @@ The core moves energy, fluids and chemicals between meshes. There are two ways t
 
 ## 1. Configuration files, no code
 
-Give a tank Sources in the Sim page of the sidebar, then press Save. The file is plain JSON:
+Give a tank Sources under Selected Part in the Sim Config tab, then press Save. The file is plain JSON:
 
 ```json
 {

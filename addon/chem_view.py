@@ -6,10 +6,10 @@ import time
 
 import bpy
 
-from . import bonds, chem_pages, chem_web, chemistry, elements, guide, holo, matter, reactor
+from . import bonds, chem_pages, chem_web, chemistry, config_pages, elements, guide, holo, matter, reactor
 from .canvas import Canvas, margins, stencil
 from .canvas import step as step_of
-from .extend_view import _scroll
+from .forms import Form, scroll_bar
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _smooth
 from .holo import ROOT3
 from .pace import timed, touch
@@ -20,7 +20,7 @@ GREEN, VIOLET = (0.1, 0.68, 0.5), (0.55, 0.4, 0.95)
 TONES = {'NEUTRAL': (0.2, 0.67, 0.93), 'GAS': (0.35, 0.75, 0.8), 'SOLID': (0.95, 0.68, 0.1), 'DISSOLVE': (0.25, 0.55, 0.95), 'REDOX': (0.92, 0.4, 0.55),
          'METAL': (0.8, 0.5, 0.25), 'DECAY': (0.6, 0.65, 0.72), 'LIFE': GREEN, 'CELL': VIOLET}
 GROUPS = ('ALL', "Chemicals"), ('ACID', "Acids"), ('BASE', "Bases"), ('SALT', "Salts"), ('METAL', "Metals"), ('GAS', "Gases"), \
-    ('SOLID', "Minerals and Solids"), ('OTHER', "Fuels, Dyes, Others"), ('ALIVE', "Small Life"), ('KINDS', "Reactions"), ('NATURE', "Cycles of Nature"), ('TABLE', "Periodic Table")
+    ('SOLID', "Minerals and Solids"), ('OTHER', "Fuels, Dyes, Others"), ('ALIVE', "Small Life"), ('KINDS', "Reactions"), ('NATURE', "Cycles of Nature"), ('TABLE', "Periodic Table"), ('MINE', "My Reactions")
 CLASSES_OF = 'ACID', 'BASE', 'SALT', 'METAL', 'GAS', 'SOLID', 'OTHER', 'ALIVE'      # the kinds of chemicals
 GROUP_TEXT = {
     'ACID': "Acids give away H\u207a. That makes water sour, eats metals and lime, and is undone by a base.",
@@ -43,7 +43,7 @@ GROUP_TONES = {'ACID': (0.96, 0.45, 0.42), 'BASE': (0.42, 0.45, 0.96), 'SALT': (
                'OTHER': (0.72, 0.42, 0.90), 'ALIVE': GREEN}
 
 now = {'web': None, 'view': None, 'aim': None, 'start': None, 'framed': None, 'middle': (0, 0), 'lit': None, 'hub': None, 'drag': None,
-       'page': None, 'group': 'TABLE', 'open': None, 'unfold': {'ALL': 0.0, 'KINDS': 0.0}, 'back': [], 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'note': ("", False, 0.0)}
+       'page': None, 'group': 'TABLE', 'open': None, 'unfold': {'ALL': 0.0, 'KINDS': 0.0}, 'back': [], 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'note': ("", False, 0.0), 'mark': None}
 glass = {}              # {chemical: grams in each liter} that the user puts together
 _ease, _canvas, _tests, _made, _last = {}, {}, {}, {}, {}
 
@@ -386,7 +386,8 @@ def _entries():
     out += [(g, names[g], None, GROUP_TONES[g], held[g], 'ALL') for g in CLASSES_OF]
     out.append(('KINDS', names['KINDS'], 'LINKS', CYAN, len(links()), None))
     out += [('K:' + k, matter.KINDS[k], None, TONES[k], kinds[k], 'KINDS') for k in matter.KINDS if kinds[k]]
-    return [*out, ('NATURE', names['NATURE'], 'CYCLE', GREEN, len(matter.CYCLES), None)]
+    return [*out, ('NATURE', names['NATURE'], 'CYCLE', GREEN, len(matter.CYCLES), None),
+            ('MINE', names['MINE'], 'PLUS', WARM, len(bpy.context.scene.flow_net.reactions), None)]
 
 
 def _place():
@@ -772,7 +773,7 @@ def _home(under, mid, over, items, room, ui):
     y0 += foot
     if not lists:
         _comb(under, mid, over, (x0, y0, x1, bar), ui)
-        _scroll(items, x1, y0, bar, ui)
+        scroll_bar(now, items, x1, y0, bar, ui)
         return x0, y0, x1, bar
     groups = bands()
     edge, gap, least, tall = 28 * ui, 16 * ui, 340 * ui, 66 * ui
@@ -797,7 +798,30 @@ def _home(under, mid, over, items, room, ui):
     now['most'] = max(first - y + edge - (bar - y0), 0.0)
     if not groups:
         over.text(x0 + edge, (y0 + bar) / 2, "Nothing found. Try another word", 13 * ui, (*SOFT, 1))
-    _scroll(items, x1, y0, bar, ui)
+    scroll_bar(now, items, x1, y0, bar, ui)
+    return x0, y0, x1, bar
+
+
+def _changed():
+    bpy.ops.ed.undo_push(message="Change a Reaction")
+    redraw()
+
+
+form = Form('CHEMISTRY', _ease, config_pages.own, _changed, say)
+
+
+def _mine(body, front, items, room, region, ui):
+    """The reactions that the user wrote."""
+    x0, y0, x1, y1 = room
+    bar = _top(items, room, ui, "My Reactions", now['note'][0] if now['clock'] - now['note'][2] < 8 and now['note'][0] else "Reactions of your own, for this scene", [])
+    edge, gap, high = 28 * ui, 18 * ui, bar - 18 * ui
+    plans = config_pages.reactions()
+    count = max(min(int((x1 - x0 - 2 * edge) / (330 * ui)), 3, len(plans)), 1)
+    each = min((x1 - x0 - 2 * edge - gap * (count - 1)) / count, 460 * ui)
+    rows = form.panels(front, plans, 'NET', each, ui, region, (y0, high))
+    tall = guide.columns(body, front, rows, x0 + edge, each, gap, count, y0, high, now['clock'] - now['opened'], now['scroll'], ui)
+    now['most'] = max(tall + 30 * ui - (high - y0), 0.0)
+    scroll_bar(now, items, x1, y0, high, ui)
     return x0, y0, x1, bar
 
 
@@ -1161,7 +1185,7 @@ def _reaction(under, over, body, front, items, number, room, ui):
         blocks.append(("What the products lead to", "連鎖", 'LINKS', VIOLET, 35 * ui + 54 * ui * len(after) + 22 * ui, leads))
     long = guide.columns(body, front, blocks, x0 + edge, each, gap, min(count, len(blocks)), y0, high, age, 0.0, ui)
     now['most'] = max(20 * ui + tall + 16 * ui + long + edge - (bar - y0), 0.0)
-    _scroll(items, x1, y0, bar, ui)
+    scroll_bar(now, items, x1, y0, bar, ui)
     return x0, y0, x1, bar
 
 
@@ -1273,7 +1297,10 @@ def draw():
         _rail(items, x0, y0, x0 + rail, y1, ui)
     low = y0 + SHELF * ui if glass and y1 - y0 > 330 * ui else y0
     room, page = (x0 + rail, low, x1, y1), now['page']
-    if page is None:
+    mine = page is None and now['group'] == 'MINE'
+    if mine:
+        box = _mine(body, front, items, room, region, ui)
+    elif page is None:
         box = _home(under, mid, over, items, room, ui)
     elif isinstance(page, tuple) and page[0] in {'RING', 'ATOM'}:
         box = (chem_pages.draw_ring if page[0] == 'RING' else chem_pages.draw_atom)(sys.modules[__name__], under, mid, over, items, page[1], room, ui)
@@ -1288,7 +1315,7 @@ def draw():
     under.draw(1.4, clip=box)
     mid.draw(1.4, clip=box)
     over.draw(1.4, clip=box)
-    if isinstance(page, int):
+    if mine or isinstance(page, int):
         body.draw(1.2, clip=box)
         front.draw(1.4, clip=box)
     items.draw(1.4)
@@ -1306,14 +1333,15 @@ def step(seconds):
     if now['pick']:
         _ease.setdefault(now['pick'], 0.0)
     for what, value in list(_ease.items()):
-        goal = 1.0 if what == now['pick'] else 0.0
+        stays = what[0] == 'AT'
+        goal = form.goal(what) if stays else 1.0 if what == now['pick'] else 0.0
         value += (goal - value) * near
         if abs(goal - value) < 0.004:
             value = goal
         else:
             busy = True
         _ease[what] = value
-        if not value and not goal:
+        if not value and not goal and not stays:
             del _ease[what]
     now['goal'] = min(max(now['goal'], 0.0), now['most'])
     move = now['goal'] - now['scroll']
@@ -1347,7 +1375,9 @@ def _animate():
     at = time.perf_counter()
     busy = step(min(at - now['tick'], 0.1))
     now['tick'] = at
-    if busy:
+    mark = config_pages.digest(config_pages.reactions()) if now['page'] is None and now['group'] == 'MINE' else None
+    if busy or mark != now['mark']:
+        now['mark'] = mark
         redraw()
     return 1 / busy if busy else 0.25
 
@@ -1469,7 +1499,12 @@ def make_cell(context, number):
 
 def click(context, action, what):
     try:
-        if action == 'CHEM':
+        if form.click(action, what):
+            pass
+        elif action == 'DO':
+            space, _dot, name = what[2].partition(".")
+            getattr(getattr(bpy.ops, space), name)('INVOKE_DEFAULT', True, **dict(what[3]))
+        elif action == 'CHEM':
             go(('RING', what))
         elif action == 'WEB':
             go(what)
@@ -1487,6 +1522,7 @@ def click(context, action, what):
             now['back'].clear()
             go(('ATOM', chem_pages.atom['of'] or 'O'), False)
         elif action == 'GROUP':
+            form.leave()
             if what in now['unfold']:           # a second click folds it
                 now['open'] = None if now['open'] == what and now['group'] == what and now['page'] is None else what
             elif what in {'TABLE', 'NATURE'}:

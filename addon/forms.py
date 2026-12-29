@@ -2,15 +2,26 @@
 """Settings on the pages that are drawn: switches, choices, numbers and buttons, made from the properties themselves."""
 import math
 
+import bpy
+
 from . import field, guide
 from .guide import CYAN, INK, SOFT, WARM, WHITE, _mix
 
+TINTS = {'COLOR', 'COLOR_GAMMA'}
 GREEN, GREY = (0.1, 0.68, 0.5), (0.6, 0.68, 0.76)
 
 
 def _subtype(prop):
     """Blender warns about the subtype of a length, which has none."""
     return 'NONE' if getattr(prop, 'unit', 'NONE') == 'LENGTH' else prop.subtype
+
+
+def scroll_bar(now, pen, x1, y0, y1, ui):
+    if now['most'] > 1:
+        tall = y1 - y0 - 12 * ui
+        size = tall * tall / (tall + now['most'])
+        high = y1 - 6 * ui - (tall - size) * now['scroll'] / now['most']
+        pen.box(x1 - 9 * ui, high - size, x1 - 6 * ui, high, (*CYAN, 0.7), 1.5 * ui)
 
 
 class Form:
@@ -97,10 +108,123 @@ class Form:
                 for dx, k, text, icon, action, what in rows:
                     self.button(front, x + dx, y - (28 + 32 * k) * ui, text, icon, action, what, ui, tone)
             return (38 + 32 * y) * ui, paint
-        return self.setting(front, one[1], key, own, wide, tone, ui, size, step, region, view)
+        if kind == 'CHIPS':                 # ready-made choices: (title, [(text, whether it is on, action, what)])
+            rows, x, y = [], 0.0, 0
+            for text, on, action, what in one[2]:
+                long = min(front.wide(text, size) + 24 * ui, wide)
+                if x and x + long > wide:
+                    x, y = 0.0, y + 1
+                rows.append((x, y, long, text, on, action, what))
+                x += long + 7 * ui
 
-    def setting(self, front, name, page, own, wide, tone, ui, size, step, region, view):
+            def paint(x, top, _right):
+                front.text(x, top - step + 2 * ui, one[1], size, (*INK, 1), True)
+                for dx, k, long, text, on, action, what in rows:
+                    self.chip(front, x + dx, top - step - 32 * ui - k * 30 * ui, long, text, on, action, what, tone, ui, size)
+            return step + 12 * ui + (y + 1) * 30 * ui + 10 * ui, paint
+        if kind == 'ROW':                   # several small settings beside each other, and a button that removes the row: (key, [(setting, share of the width)], (operator, its settings))
+            own = self.own(one[1])
+            if own is None:
+                return 0.0, lambda x, y, right: None
+            room, total = wide - (34 * ui if one[3] else 0), sum(share for _n, share in one[2])
+
+            def paint(x, y, _right):
+                at = x
+                for name, share in one[2]:
+                    long = room * share / total - 7 * ui
+                    self.small(front, at, y - 28 * ui, long, own, name, (one[1], name), tone, ui, size, region, view)
+                    at += long + 7 * ui
+                if one[3]:
+                    what, a, low = ("", "", one[3][0], tuple(sorted(one[3][1].items())), ""), x + wide - 28 * ui, y - 28 * ui
+                    lit = self.lit(('DO', what))
+                    front.box(a, low, a + 28 * ui, low + 28 * ui, (*_mix(WHITE, WARM, 0.35 * lit), 1), 14 * ui, (*WARM, 0.9))
+                    front.icon('MINUS', a + 9 * ui, low + 9 * ui, 10 * ui, (*INK, 1))
+                    front.spot(a, low, a + 28 * ui, low + 28 * ui, 'DO', what)
+            return 36 * ui, paint
+        if len(one) > 2:                    # a setting of something else than the rest of the page, or by another name
+            key, own = one[2], self.own(one[2])
+            if own is None:
+                return 0.0, lambda x, y, right: None
+        label = one[3] if len(one) > 3 else None
+        if kind == 'SLIDE':
+            return self.slider(front, one[1], key, own, wide, tone, ui, size, step, region, view)
+        return self.setting(front, one[1], key, own, wide, tone, ui, size, step, region, view, label)
+
+    def chip(self, front, x, low, long, text, on, action, what, tone, ui, size):
+        lit = self.lit((action, what))
+        front.box(x, low, x + long, low + 24 * ui, (*_mix(WHITE, tone, 0.9 if on else 0.3 * lit), 1), 12 * ui, (*tone, 0.9))
+        front.text(x + 12 * ui, low + 8 * ui, front.fit(text, size, long - 20 * ui), size, (*(WHITE if on else INK), 1), on)
+        front.spot(x, low, x + long, low + 24 * ui, action, what)
+
+    def box(self, front, spot, own, prop, what, ui, region, view, size=11):
+        """The field that a number or a text is typed into."""
+        key = (self.name, *what)
+        if field.now['key'] == key:
+            field.now['box'] = region.x + spot[0], region.y + max(spot[1], view[0]), region.x + spot[2], region.y + min(spot[3], view[1])
+        else:
+            field.kept[key] = self.shown(own, prop)
+        field.draw(front, spot, ui, key, "Empty" if prop.type == 'STRING' else "", size, _subtype(prop) == 'PASSWORD')
+        front.spot(*spot, 'WRITE', what)
+
+    def small(self, front, x, low, long, own, name, what, tone, ui, size, region, view):
+        """One setting without its name, 28 high."""
+        prop = own.bl_rna.properties[name]
+        if prop.type == 'BOOLEAN':
+            self.toggle(front, x, low + 4 * ui, getattr(own, name), 'FLIP', what, ui, tone)
+        elif prop.type == 'ENUM':           # a click goes on to the next choice
+            items = [i for i in prop.enum_items]
+            at = next((k for k, i in enumerate(items) if i.identifier == getattr(own, name)), 0)
+            self.chip(front, x, low + 2 * ui, long, items[at].name, False, 'PICK', (*what, items[(at + 1) % len(items)].identifier), tone, ui, size)
+        elif prop.type == 'POINTER' or _subtype(prop) in TINTS:
+            self.native(front, x, low, long, own, prop, what, tone, ui, size)
+        else:
+            self.box(front, (x, low, x + long, low + 28 * ui), own, prop, what, ui, region, view)
+
+    def native(self, front, x, low, long, own, prop, what, tone, ui, size):
+        """An object or a color. A click opens Blender's own field for it."""
+        value, lit = getattr(own, prop.identifier), self.lit(('NATIVE', what))
+        if prop.type == 'POINTER':
+            front.box(x, low, x + long, low + 28 * ui, (*_mix(WHITE, tone, 0.25 * lit), 1), 13 * ui, (*tone, 0.6 + 0.4 * lit))
+            front.text(x + 13 * ui, low + 10 * ui, front.fit(value.name if value else "Choose", size, long - 40 * ui), size, (*(INK if value else SOFT), 1))
+            front.icon('DOWN', x + long - 20 * ui, low + 10 * ui, 8 * ui, (*_mix(tone, INK, 0.4), 1))
+        else:
+            shade = tuple(value[:3]) if _subtype(prop) == 'COLOR_GAMMA' else tuple(1.055 * min(max(v, 0.0), 1.0) ** (1 / 2.4) - 0.055 if v > 0.0031308 else 12.92 * v for v in value[:3])
+            front.box(x, low + 3 * ui, x + long, low + 25 * ui, (*shade, 1), 11 * ui, (*_mix(GREY, tone, lit), 1))
+        front.spot(x, low, x + long, low + 28 * ui, 'NATIVE', what)
+
+    def slider(self, front, name, page, own, wide, tone, ui, size, step, region, view):
+        """A number to drag, with a field for the exact value."""
         prop, what = own.bl_rna.properties[name], (page, name)
+
+        def paint(x, y, _right):
+            low, high = prop.soft_min, prop.soft_max
+            part, lit = min(max((getattr(own, name) - low) / max(high - low, 1e-9), 0.0), 1.0), self.lit(('SLIDE', what))
+            front.text(x, y - step + 1 * ui, front.fit(prop.name, size, wide - 78 * ui, 0, True), size, (*INK, 1), True)
+            self.box(front, (x + wide - 70 * ui, y - 22 * ui, x + wide, y - 1 * ui), own, prop, what, ui, region, view, 10)
+            a, b, line = x + 7 * ui, x + wide - 7 * ui, y - 33 * ui
+            at = a + (b - a) * part
+            front.box(a, line - 2 * ui, b, line + 2 * ui, (*_mix(WHITE, GREY, 0.45), 1), 2 * ui)
+            front.box(a, line - 2 * ui, max(at, a + 4 * ui), line + 2 * ui, (*tone, 0.95), 2 * ui)
+            if lit > 0.02:
+                front.circle(at, line, 11 * ui, (*tone, 0.2 * lit), 24)
+            front.circle(at, line, 7 * ui, (*tone, 1), 20)
+            front.circle(at, line, 4.5 * ui, (*WHITE, 1), 18)
+            front.spot(x, line - 9 * ui, x + wide, line + 9 * ui, 'SLIDE', what)
+        return 48 * ui, paint
+
+    def slide(self, what, spot, x, ui):
+        """Put the slider with that place on the page to where the mouse is."""
+        own = self.own(what[0])
+        if own is None:
+            return
+        prop = own.bl_rna.properties[what[1]]
+        part = min(max((x - spot[0] - 7 * ui) / max(spot[2] - spot[0] - 14 * ui, 1), 0.0), 1.0)
+        value = prop.soft_min + part * (prop.soft_max - prop.soft_min)
+        setattr(own, what[1], round(value) if prop.type == 'INT' else round(value, 3))
+
+    def setting(self, front, name, page, own, wide, tone, ui, size, step, region, view, label=None):
+        prop, what = own.bl_rna.properties[name], (page, name)
+        label = label or prop.name
         hint = front.wrap(prop.description, 9.5 * ui, wide) if prop.description else []
         small, deep = 13 * ui, 13 * ui * len(hint)
 
@@ -108,7 +232,7 @@ class Form:
             for k, line in enumerate(hint):
                 front.text(x, y - (k + 1) * small + 3 * ui, line, 9.5 * ui, (*SOFT, 1))
         if prop.type == 'BOOLEAN':
-            title = front.wrap(prop.name, size, wide - 60 * ui) or [name]
+            title = front.wrap(label, size, wide - 60 * ui) or [name]
 
             def paint(x, y, _right):
                 for k, line in enumerate(title):
@@ -129,7 +253,7 @@ class Form:
             deep = small * len(hint)
 
             def paint(x, top, _right):
-                front.text(x, top - step + 2 * ui, prop.name, size, (*INK, 1), True)
+                front.text(x, top - step + 2 * ui, label, size, (*INK, 1), True)
                 for item, dx, k, long in chips:
                     low, on, lit = top - step - 8 * ui - 24 * ui - k * 30 * ui, item == chosen, self.lit(('PICK', (*what, item.identifier)))
                     front.box(x + dx, low, x + dx + long, low + 24 * ui, (*_mix(WHITE, tone, 0.9 if on else 0.3 * lit), 1), 12 * ui, (*tone, 0.9))
@@ -137,20 +261,27 @@ class Form:
                     front.spot(x + dx, low, x + dx + long, low + 24 * ui, 'PICK', (*what, item.identifier))
                 describe(x, top - step - 10 * ui - (y + 1) * 30 * ui)
             return step + 12 * ui + (y + 1) * 30 * ui + deep + 10 * ui, paint
-        path, key = _subtype(prop) in {'FILE_PATH', 'DIR_PATH'}, (self.name, *what)
+        if prop.type == 'POINTER' or _subtype(prop) in TINTS:
+            color = prop.type != 'POINTER'
+
+            def paint(x, y, _right):
+                if color:
+                    front.text(x, y - 18 * ui, front.fit(label, size, wide - 80 * ui, 0, True), size, (*INK, 1), True)
+                    self.native(front, x + wide - 70 * ui, y - 28 * ui, 70 * ui, own, prop, what, tone, ui, size)
+                else:
+                    front.text(x, y - step + 2 * ui, label, size, (*INK, 1), True)
+                    self.native(front, x, y - step - 34 * ui, min(wide, 260 * ui), own, prop, what, tone, ui, size)
+                    describe(x, y - step - 37 * ui)
+            return 34 * ui if color else step + 40 * ui + deep + 10 * ui, paint
+        path = _subtype(prop) in {'FILE_PATH', 'DIR_PATH'}
         room, nudge = wide - (104 * ui if path else 0), self.steps.get(name)
         if nudge:
             room = min(wide - 74 * ui, 170 * ui)
 
         def paint(x, y, _right):
-            front.text(x, y - step + 2 * ui, prop.name, size, (*INK, 1), True)
+            front.text(x, y - step + 2 * ui, label, size, (*INK, 1), True)
             spot = x, y - step - 34 * ui, x + room, y - step - 6 * ui
-            if field.now['key'] == key:
-                field.now['box'] = region.x + spot[0], region.y + max(spot[1], view[0]), region.x + spot[2], region.y + min(spot[3], view[1])
-            else:
-                field.kept[key] = self.shown(own, prop)
-            field.draw(front, spot, ui, key, "Empty" if prop.type == 'STRING' else "", 11, _subtype(prop) == 'PASSWORD')
-            front.spot(*spot, 'WRITE', what)
+            self.box(front, spot, own, prop, what, ui, region, view)
             for k, sign in enumerate((-1, 1) if nudge else ()):
                 a, low, lit = spot[2] + (10 + 33 * k) * ui, spot[1], self.lit(('NUDGE', (*what, sign)))
                 front.box(a, low, a + 28 * ui, low + 28 * ui, (*_mix(WHITE, tone, 0.35 * lit), 1), 14 * ui, (*tone, 0.9))
@@ -204,12 +335,19 @@ class Form:
             own, step = self.own(key), self.steps[name]
             value = float(self.shown(own, own.bl_rna.properties[name]))
             self.put(key, name, round((math.floor if sign > 0 else math.ceil)(value / step + 1e-4 * sign) * step + sign * step, 6))
+        elif action == 'NATIVE':
+            bpy.ops.flow_sim.native('INVOKE_DEFAULT', key=what[0], name=what[1])
         elif action == 'WRITE':
             if field.now['key'] != (self.name, *what):
                 self.write(what)
         else:
             return False
         return True
+
+    def goal(self, what):
+        """Where a switch stands: 1 when it is on. what is its place in ease."""
+        own = self.own(what[2][0])
+        return float(bool(own and getattr(own, what[2][1], False)))
 
     def leave(self):
         """Keep what is being typed on this page."""

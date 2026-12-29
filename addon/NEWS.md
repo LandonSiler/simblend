@@ -1,5 +1,15 @@
 # What is new
 
+## 0.30.0
+- The sidebar of the 3D view has one short page, Sim, instead of Sim and Look: run and check, the main settings of the selected part, and the look.
+- Everything else moved into the tabs. Sim Config now has pages for Simulation, Selected Part, Fluid, Electricity and Labels, with sliders, color fields and explanations.
+- Your own reactions are in the Chemistry tab under My Reactions, and the example scenes are in the Modules tab.
+- All Settings, below each part of the sidebar, opens the matching page.
+- Structure: a piece that lies on the ground now rests on it along its whole length, by the standard method for this (a beam on an elastic foundation). Before, it was held at separate points and seemed to sag between them. It can also lift off or tip over, and you choose how hard the ground is.
+- Structure: nine more materials with published rules: high-strength steel, steel tube and pipe, stainless steel, southern pine, spruce-pine-fir, two more strengths of concrete, and concrete block.
+- The Accuracy Check has six more rows for this, against Hetenyi's formulas, OpenSees and Timoshenko.
+- Structure: a wide load on a beam is spread evenly by length, and the 3D view says how many times larger the bend is drawn.
+
 ## 0.29.0
 - The Chemistry tab now follows nature's order: the periodic table first, then the chemicals that its elements form, then their reactions.
 - New Atom Viewer: the rings of electrons of every element, with the valence ring, what it bonds with most strongly, and why. Click a partner to see the two bond.

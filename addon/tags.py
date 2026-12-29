@@ -608,57 +608,7 @@ class FLOW_OT_tag_remove(bpy.types.Operator):
         return {'FINISHED'}
 
 
-class FLOW_MT_tags(bpy.types.Menu):
-    bl_idname = "FLOW_MT_tags"
-    bl_label = "Label Styles"
-
-    def draw(self, _context):
-        own = saved()
-        for name in every():
-            if name in own and name == next(iter(own)):
-                self.layout.separator()
-            self.layout.operator("flow_sim.tag_style", text=name).name = name
-
-
-def draw_settings(layout, tags):
-    """The Labels panel."""
-    known = every().get(tags.style)
-    row = layout.row(align=True)
-    row.operator("flow_sim.tag_style", text="", icon='TRIA_LEFT').step = -1
-    changed = known is not None and differs(tags, known)
-    row.menu("FLOW_MT_tags", text=tags.style + (" (changed)" if changed else ""))
-    row.operator("flow_sim.tag_style", text="", icon='TRIA_RIGHT').step = 1
-    if changed:
-        row.operator("flow_sim.tag_style", text="", icon='LOOP_BACK').name = tags.style
-    row.operator("flow_sim.tag_save", text="", icon='ADD')
-    if tags.style in saved():
-        row.operator("flow_sim.tag_remove", text="", icon='TRASH')
-    layout.row().prop(tags, "show", expand=True)
-    col = layout.column(align=True)
-    col.prop(tags, "lines")
-    col.prop(tags, "size")
-    grid = layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
-    for key, icon in (("icons", 'IMAGE_DATA'), ("graph", 'GRAPH'), ("by_unit", 'COLOR'), ("pointer", 'TRACKING_FORWARDS_SINGLE')):
-        grid.prop(tags, key, icon=icon, toggle=True)
-    for key, title, names in (
-            ("text", "Text", ("title_size", "bold", "capitals", "mono", "shadow")),
-            ("card", "Card", ("opacity", "corners", "edge", "glow", "marks", "padding", "gap", "bar")),
-            ("colors", "Colors", ("title_color", "text_color", "back", "back_low", "edge_color", "chosen_color", None, "volts", "amps",
-                                  "watts", "heat", "store", "fluid", "other"))):
-        head, body = layout.panel(f"flow_tags_{key}", default_closed=True)
-        head.label(text=title)
-        if body:
-            body.use_property_split = True
-            body.use_property_decorate = False
-            col = body.column(align=True)
-            for name in names:
-                if name is None:
-                    col.separator()
-                else:
-                    col.prop(tags, name)
-
-
-CLASSES = (FlowTags, FLOW_OT_tag_click, FLOW_OT_tag_style, FLOW_OT_tag_save, FLOW_OT_tag_remove, FLOW_MT_tags)
+CLASSES = (FlowTags, FLOW_OT_tag_click, FLOW_OT_tag_style, FLOW_OT_tag_save, FLOW_OT_tag_remove)
 _keys = []
 
 

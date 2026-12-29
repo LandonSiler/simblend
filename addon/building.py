@@ -74,6 +74,16 @@ class Piece:
         return [c[list(f)] for f in ((0, 1, 3, 2), (4, 5, 7, 6), (0, 1, 5, 4), (2, 3, 7, 6), (0, 2, 6, 4), (1, 3, 7, 5))]
 
 
+PCI = 6894.757 / 0.0254             # lb/in2 per inch, in N/m3
+# How hard the ground pushes back for each meter that it sinks (N/m3), the modulus of subgrade reaction.
+# Soils: UFC 3-320-06A of the US Department of Defense, table 2-2. The hard floor is an estimate: boards give about that much themselves.
+GROUNDS = {'HARD': ("Hard Floor", 1e10, "Concrete or rock. Gives way by less than a hair"),
+           'GRAVEL': ("Gravel", 300 * PCI, "Well packed gravel, 300 lb/in3"),
+           'SAND': ("Silty Sand", 200 * PCI, "Damp sand with silt or clay, 200 lb/in3"),
+           'CLAY': ("Clay", 100 * PCI, "Moist clay or silt, 100 lb/in3"),
+           'SOFT': ("Soft Clay", 50 * PCI, "Wet clay, 50 lb/in3")}
+
+
 def ground(level, reach=1e4):
     p = Piece.__new__(Piece)
     p.name, p.kind, p.axes, p.middle, p.half = "Ground", 'SUPPORT', np.eye(3), np.array([0, 0, level - 50.0]), np.array([reach, reach, 50.0])
@@ -128,7 +138,8 @@ def _even(marks, long, most):
 class Building:
     """pieces: list of Piece. After solve(), each beam and plate has .use, the share of its allowed strength, and more."""
 
-    def __init__(self, pieces, level=0.0, on_ground=True, gap=None, detail=1, own_weight=True, side=(0.0, 0.0), wait=True):
+    def __init__(self, pieces, level=0.0, on_ground=True, gap=None, detail=1, own_weight=True, side=(0.0, 0.0), wait=True, soil='HARD'):
+        self.soil = GROUNDS[soil][1] if isinstance(soil, str) else soil
         self.pieces, self.own, self.side = pieces, own_weight, side
         self.notes, self.level = [], level
         solid = [p for p in pieces if p.kind in {'BEAM', 'PLATE'}]
@@ -145,6 +156,7 @@ class Building:
         self._shapes()
         yield
         self._touch()
+        self._share_places()
         yield from self._nodes()
         yield from self._join()
         yield
@@ -154,6 +166,7 @@ class Building:
 
     def _shapes(self):
         for p in self.solid:
+            p.bed, p.more, p.rows = [], [], {}          # from where to where a beam lies on the ground, and points for that
             m = p.stuff = masses.MATERIALS[p.material] if isinstance(p.material, str) else p.material
             if p.kind == 'BEAM':
                 p.shapes = {}
@@ -210,6 +223,12 @@ class Building:
             for p, other in ((a, b), (b, a)):
                 if p.kind == 'BEAM':
                     p.links += self._places(p, other, common)
+            if b.kind == 'SUPPORT' and a.kind == 'BEAM' and len(self._places(a, b, common)) > 1:
+                x0, x1 = self._reach(a, common)         # fine enough for the waves that Hetenyi's solutions have
+                up = (a.main @ np.array([0, 0, 1.0]))[1:] ** 2
+                stiff = a.stuff.e * float(a.shape.iy * up[1] + a.shape.iz * up[0])
+                wave = (self._push_back(b) * self._width(a, common) / (4 * max(stiff, 1e-9))) ** 0.25
+                a.more += list(np.linspace(x0, x1, min(max(math.ceil((x1 - x0) * wave / 0.15), 1), 120) + 1))
         for w in self.weights:                          # so that a load has a point of the beam under it
             for p in self.solid:
                 if p.kind == 'BEAM':
@@ -217,11 +236,21 @@ class Building:
                     if common is not None:
                         p.links += self._places(p, w, common)
 
+    def _push_back(self, s):
+        return self.soil if s.name == "Ground" and s.half[2] == 50.0 else GROUNDS['HARD'][1]
+
+    def _width(self, p, common):
+        """How wide a beam lies on something."""
+        way = np.cross((0, 0, 1.0), p.axes[0])
+        way /= max(np.linalg.norm(way), 1e-9)
+        return max(float(np.ptp(common @ way)) - 2 * self.gap, 0.05 * 2 * min(p.half[1], p.half[2]))
+
     def _along(self, p, common):
         x = (common - p.center) @ p.axes[0]
         return max(float(x.min()), 0.0), min(float(x.max()), p.long)
 
-    def _places(self, p, other, common):
+    def _reach(self, p, common):
+        """From where to where along a beam a contact goes."""
         a, b = self._along(p, common)
         if a <= 1e-3 * p.long:                          # the contact was found a little larger than it is
             b = max(b - self.gap, 0.0)
@@ -229,9 +258,25 @@ class Building:
             a = min(a + self.gap, p.long)
         if a > b:
             a, b = (0.0, 0.0) if a + b < p.long else (p.long, p.long)
+        return a, b
+
+    def _places(self, p, other, common):
+        a, b = self._reach(p, common)
         if b - a <= max(3 * max(p.half[1], p.half[2]), 0.08 * p.long) and not (other.kind == 'PLATE' and b - a > 0.3 * p.long):
             return [(a + b) / 2]
         return list(np.linspace(a, b, max(round((b - a) / p.long * self.cells), 2) + 1))
+
+    def _share_places(self):
+        """Beams that lie along each other get their points at the same places, or one would sag between those of the other."""
+        pairs = [(a, b, common) for a, b, common in self.touches if a.kind == b.kind == 'BEAM' and len(self._places(a, b, common)) > 1]
+        for _ in range(2 if len(pairs) > 1 else 1):
+            for one, two, common in pairs:
+                for a, b in ((one, two), (two, one)):
+                    low, high = self._reach(b, common)
+                    for x in list(a.links):
+                        y = float((a.center + a.axes[0] * x - b.center) @ b.axes[0])
+                        if low < y < high and all(abs(y - z) > 2e-3 * b.long for z in b.links):
+                            b.links.append(y)
 
     # ---- nodes, beams and shells
 
@@ -242,7 +287,7 @@ class Building:
             yield
             m = p.stuff
             if p.kind == 'BEAM':
-                p.at = _even(p.links, p.long, p.long / self.cells)
+                p.at = _even(p.links + p.more, p.long, p.long / self.cells)
                 p.nodes = [f.node(p.center + p.axes[0] * x) for x in p.at]
                 p.beams = []
                 less = 1.0 if not m.bars else 0.7 if p.stands else 0.35     # ACI 318 6.6.3.1.1: cracked concrete bends more
@@ -360,9 +405,11 @@ class Building:
                 a, b = b, a
             hinge = a.pinned or b.pinned or a.stuff.loose or b.stuff.loose
             if a.kind == 'BEAM' and b.kind == 'BEAM':
-                pairs = [(self._nearest(a, x), None) for x in self._places(a, b, common)]
+                pairs = [(k, None) for k in self._under(a, b, common)]
                 if len(pairs) > 1:                      # they lie along each other
-                    pairs = [(k, self._nearest(b, float((self.frame.nodes[a.nodes[k]] - b.center) @ b.axes[0]))) for k, _ in pairs]
+                    some = {self._nearest(a, x) for x in self._places(a, b, common)}
+                    pairs = [(k, float((self.frame.nodes[a.nodes[k]] - b.center) @ b.axes[0])) for k, _ in pairs]
+                    pairs = [(k, self._nearest(b, y)) for k, y in pairs if k in some or np.abs(b.at - y).min() < 3e-3 * b.long]
                 else:
                     x = self._places(b, a, common)
                     pairs = [(pairs[0][0], self._nearest(b, x[len(x) // 2]))]
@@ -381,8 +428,8 @@ class Building:
                         self.frame.joint(k, hub)
                     self.joints.append((a, b, self.frame.joint(n, hub, turns=a.axes[:1] if hinge else True)))
                     continue
-                for x in self._places(a, b, common):
-                    n = a.nodes[self._nearest(a, x)]
+                for k in self._under(a, b, common):
+                    n = a.nodes[k]
                     spot, w = self._spot(b, self.frame.nodes[n])
                     self.joints.append((a, b, self.frame.joint(n, spot, w, turns=a.axes[:1] if hinge else True, flat=flat)))
             else:
@@ -401,6 +448,20 @@ class Building:
                         for p in (one, two):
                             self.joints.append((p, two if p is one else one, self.frame.joint(n, *self._spot(p, mid + way * x), turns=not hinge)))
 
+    def _under(self, p, other, common):
+        """Points of a beam at a contact: one where it is short, and all along it where the two lie on each other."""
+        places = self._places(p, other, common)
+        some = {self._nearest(p, x) for x in places}
+        if len(places) > 1:
+            a, b = self._reach(p, common)
+            some |= {k for k, x in enumerate(p.at) if a - 1e-6 <= x <= b + 1e-6}
+        return sorted(some)
+
+    @staticmethod
+    def _shares(p, some, a, b):
+        """[(point of a beam, the length around it)] for what goes on from a to b."""
+        return [(k, max((b if k == some[-1] else (p.at[k] + p.at[k + 1]) / 2) - (a if k == some[0] else (p.at[k - 1] + p.at[k]) / 2), 0.0)) for k in some]
+
     def _finer(self, p, common):
         return len(self._rows(p, common))
 
@@ -408,8 +469,17 @@ class Building:
         """On the ground, or on something that never gives way."""
         dofs = (0, 1, 2) if p.pinned else (0, 1, 2, 3, 4, 5)
         if p.kind == 'BEAM':
-            for x in self._places(p, s, common):
-                n = p.nodes[self._nearest(p, x)]
+            some = self._under(p, s, common)
+            if len(some) > 1:                           # it lies on it, and can't sag or turn there
+                wide, stiff = self._width(p, common), self._push_back(s)
+                a, b = self._reach(p, common)
+                p.bed.append((float(p.at[some[0]]), float(p.at[some[-1]])))
+                for (k, share) in self._shares(p, some, a, b):
+                    self.frame.bed(p.nodes[k], stiff * wide * share, p.axes[0], stiff * wide ** 3 / 12 * share)
+                p.held = True
+                return
+            for k in some:
+                n = p.nodes[k]
                 self.frame.hold(n, dofs)
                 if p.pinned and p.stands:
                     self.frame.hold(n, (5,))
@@ -418,6 +488,17 @@ class Building:
             if not rows:
                 spot, _w = self._spot(p, common.mean(0))
                 rows = [spot[int(np.argmax(_w))]]
+            if not p.stands and abs(p.axes[2][2]) > 0.9 and len(rows) > 3:      # a slab that lies on it
+                share = dict.fromkeys(rows, 0.0)
+                for i, j in p.cells:
+                    for n in (p.net[i, j], p.net[i + 1, j], p.net[i, j + 1], p.net[i + 1, j + 1]):
+                        if int(n) in share:
+                            share[int(n)] += (p.us[i + 1] - p.us[i]) * (p.vs[j + 1] - p.vs[j]) / 4
+                for n, area in share.items():
+                    if area > 0:
+                        self.frame.bed(n, self._push_back(s) * area)
+                p.held = True
+                return
             for n in rows:
                 self.frame.hold(n, dofs)
         p.held = True
@@ -467,9 +548,12 @@ class Building:
         if p.kind == 'BEAM':
             a, b = self._along(p, common)
             some = [k for k, x in enumerate(p.at) if a - 1e-6 <= x <= b + 1e-6] or [self._nearest(p, (a + b) / 2)]
-            for k in some:
-                out[p.nodes[k]] = 1 / len(some)
-            return list(out.items())
+            if len(some) == 1:
+                return [(p.nodes[some[0]], 1.0)]
+            for k, share in self._shares(p, some, a, b):
+                out[p.nodes[k]] = share
+            total = sum(out.values())
+            return [(n, v / total) for n, v in out.items()] if total > 0 else [(n, 1 / len(out)) for n in out]
         box = (common - p.corner) @ p.axes[:2].T
         low, high = box.min(0), box.max(0)
         n = [max(math.ceil((high[k] - low[k]) / p.span * 2), 1) for k in (0, 1)]
@@ -539,6 +623,12 @@ class Building:
         self.stood = float(f.react[:, 2].sum())
         for p in self.solid:
             yield
+            if p.kind == 'BEAM' and p.bed:              # where it really rests, now that it could lift off
+                on = [n in f.rests and (f.rests[n] or f.u[n, 2] < 1e-4) for n in p.nodes]
+                p.rests = [(float(p.at[k]), float(p.at[k + 1])) for k in range(len(on) - 1) if on[k] and on[k + 1]]
+                p.lifts = max([f.u[n, 2] for n in p.nodes if n in f.rests and not f.rests[n]] or [0.0]) > 1e-4
+            else:
+                p.rests, p.lifts = [], False
             (self._judge_beam if p.kind == 'BEAM' else self._judge_plate)(p)
         self.use = max(p.use for p in self.solid)
         self.sway = float(np.linalg.norm(f.u[:, :3], axis=1).max())
@@ -574,8 +664,9 @@ class Building:
         edges = np.stack([-My * h / iy - Mz * w / iz for h in high.T for w in wide.T]) if not getattr(p.shape, 'round', False) else None
         p.stress_high, p.stress_low = axial + edges.max(0), axial + edges.min(0)
         p.slide = slide
-        spans = np.diff(sorted({0.0, p.long, *(round(v, 6) for v in p.links)}))
-        p.free = float(spans.max()) if len(spans) else p.long
+        marks = sorted({0.0, p.long, *(round(v, 6) for v in p.links)})
+        spans = [y - x for x, y in zip(marks, marks[1:]) if not any(a - 1e-3 <= x and y <= b + 1e-3 for a, b in self._joined(p.rests))]
+        p.free = float(max(spans)) if spans else 0.0
         radius = min(p.shape.radius)
         p.slim = p.free / radius
         reach = masses.allowed_push(m, p.free, radius)
@@ -598,6 +689,16 @@ class Building:
         bow = p.moves[:, :3] - chord
         p.sag = float(np.linalg.norm(bow - np.outer(bow @ p.axes[0], p.axes[0]), axis=1).max())
         p.shift = float(np.linalg.norm(p.moves[:, :3], axis=1).max())
+
+    @staticmethod
+    def _joined(parts):
+        out = []
+        for a, b in parts:
+            if out and a - out[-1][1] < 1e-9:
+                out[-1] = out[-1][0], b
+            else:
+                out.append((a, b))
+        return out
 
     def _judge_plate(self, p):
         f, m = self.frame, p.stuff

@@ -1,4 +1,4 @@
-# SimBlend 0.29.0
+# SimBlend 0.30.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.29.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.30.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -46,17 +46,31 @@ Did you install SimBlend Controller, SimBlend Assistant or the Aquaponics Pack b
 manage them, open the **Sim Config** tab and press **Move Over** on each. Settings, allowed programs and the compiler come along.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
-You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace in the Sim page of the 3D view sidebar (press N).
+You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace on the Sim page of the 3D view sidebar (press N).
 
 ## The Sim tab
 
-- **Top:** the 3D view. Its sidebar is open on **Look**, which sets how the fluid and
-  the electricity are drawn.
+- **Top:** the 3D view. Its sidebar has one page, **Sim**, with what you need most: run and check the simulation, the main settings
+  of the selected part, and the look. **All Settings** below each opens the rest in Sim Config.
 - **Bottom:** the node editor. Each node is one part and belongs to one mesh, and each wire is a
-  connection. Its sidebar is open on **Sim**, with all settings of the network and the selected part.
+  connection. Its sidebar has the first two of these as well.
 - The tabs at the top left of the node editor are **Network**, **Electric**, **Chemistry**, **Structure**, **Modules** and **Sim Config**. Electric holds the **Breadboard**, the **Oscilloscope** and the **Parts Guide**: in a wide editor they stand beside it, else they are in the menu at its arrow. In a narrow editor
   those that don't fit are under **More**. You can split the editor to see two of them at once.
-- The same two sidebar pages, Sim and Look, are in the 3D view of every other tab too.
+- The Sim page of the sidebar is in the 3D view of every other tab too.
+
+### Where the settings are
+
+| Place | What is there |
+| --- | --- |
+| Sidebar, **Sim** | Live, Calculate, Time Scale, Check, the main settings of the selected part, style, color and what is shown |
+| Sim Config, **Simulation** | Run, circuit check, time, connections, the fluid, accuracy and detail, Accuracy Check, Speed, files |
+| Sim Config, **Selected Part** | Everything about the part: type, all settings, size, chemicals, sources and links |
+| Sim Config, **Look** | Fluid, Electricity and Labels, with every slider and color |
+| **Chemistry**, My Reactions | Your own reactions, and the switch of the chemistry library |
+| **Structure** | Loads, materials and results |
+| **Modules**, Example Scenes | The ready-made examples, also under Add > Examples |
+
+Hold the mouse on a slider and drag it, or type a number beside it. Undo (Ctrl+Z) works for all of these.
 
 Selecting a node selects its mesh, and the other way around. Each node shows its values at the current
 frame, also during playback.
@@ -172,7 +186,7 @@ Use a new, empty scene, because every part in a scene belongs to the same networ
 4. Press Space to play. Numbers appear as soon as two parts connect.
 
 You can also work without nodes: use Add > Sim Part in the 3D view, or select any mesh and choose its
-Type in the Sim page of the sidebar.
+Type on the Sim page of the sidebar.
 Save Numbers as CSV writes all values.
 
 | Part | You set | You read |
@@ -216,10 +230,10 @@ Type a wire diameter for cables, because a thick-looking cable mesh has almost n
   keeps it running instead when playback reaches the end.
 - A change to how a part starts, such as the fill of a tank or the charge of a battery, sets that part again at once.
 - While Blender has nothing else to do, the add-on works out the frames ahead up to the end of the timeline.
-  The Sim page shows how far it is. You can play before it is done.
+  Simulation in Sim Config shows how far it is. You can play before it is done.
 - Animated settings work. With drivers on settings, frames are only worked out as they are played.
 
-**Run Length** in the Sim page sets what the end of the timeline means:
+**Run Length**, under Simulation in Sim Config, sets what the end of the timeline means:
 
 | Choice | What it does |
 |---|---|
@@ -233,11 +247,11 @@ Outside of Endless, a press becomes a keyframe, so the next round and a render d
 **Memory** limits how much the frames of Live may take, 500 MB at first. When it is full the oldest frames go, and are worked out again if you go
 back to them. None of it is saved in the .blend file. Only the result of Calculate is.
 
-**Accuracy and Detail** in the Sim page trades speed for quality. Fast, Balanced and Precise take 1, 2 or 8
+**Accuracy and Detail**, under Simulation in Sim Config, trades speed for quality. Fast, Balanced and Precise take 1, 2 or 8
 steps per frame, and set how finely the oscilloscope draws. Low, Medium and High detail set the number
 of dots and moving pieces.
 
-**Speed** in the Sim page shows how long each part of SimBlend has kept Blender busy in the last three seconds, and how much
+**Speed**, under Simulation in Sim Config, shows how long each part of SimBlend has kept Blender busy in the last three seconds, and how much
 of Blender's time that is. While you change something or move the mouse, Live works in shorter steps, so that the window follows.
 With many parts a change can take a moment to show, and the old numbers stay until the new ones are ready.
 
@@ -262,7 +276,7 @@ values, the usual way to give them: 120 V mains peak at 170 V.
 - Every circuit needs a way back to its source. It is worked out for you but not built, to keep the scene simple. The
   **ground symbol** on a node shows where a leg of that part goes back, and the one on a generator is where all of them
   arrive. With AC the socket says To Neutral instead of To Ground.
-- The 3D view has the same symbols, and shows the current that goes back through them. **Ground** on the Look page turns
+- The 3D view has the same symbols, and shows the current that goes back through them. **Ground**, under Look and Labels in Sim Config, turns
   them off.
 - So a capacitor at the end of a branch is not a dead end. One leg is on the cable, and the other one goes to ground.
 
@@ -270,13 +284,13 @@ values, the usual way to give them: 120 V mains peak at 170 V.
 
 The end of a cable or pipe is anchored to the part that it touches. Move, turn or scale that part and the end goes
 along, while the rest of the cable bends and gets longer or shorter. Its resistance or friction follows the new
-length. Move the cable itself to take it off. **Cables Follow Parts**, on the Sim page, turns this off.
+length. Move the cable itself to take it off. **Cables Follow Parts**, under Simulation in Sim Config, turns this off.
 
 ### Cables reconnect after a delete
 
 Delete a part that sits between two cables, and the cables on both sides join again, in the same order as in the nodes. One undo
-brings the part back. If you delete a cable, the gap stays, because then you probably wanted it open. **Cables Reconnect**, on the
-Sim page, turns this off. After a delete, look at the circuit check: a lamp that lost its resistor can now get too many volts.
+brings the part back. If you delete a cable, the gap stays, because then you probably wanted it open. **Cables Reconnect**, beside it,
+turns this off. After a delete, look at the circuit check: a lamp that lost its resistor can now get too many volts.
 
 ### Using the components
 
@@ -433,7 +447,7 @@ that number stays visible below it. Set it lower for a weaker or older panel, an
 and with Use World. It cannot go above what the size allows. If you make the panel smaller than its rating needs, the size counts.
 
 Little pieces of light rain on a panel along the direction the light comes from. Their number follows the light: 2% of
-full sun shows 2% of them, and from 100% on all of them show. **Light on Panels** on the Look page sets how many that is.
+full sun shows 2% of them, and from 100% on all of them show. **Light on Panels**, under Look and Electricity in Sim Config, sets how many that is.
 
 ### Sensors and small parts
 
@@ -455,7 +469,7 @@ would expect.
 ### Heat of a resistor
 
 A resistor glows as it warms up, from a faint red shimmer to bright orange, and its node shows its temperature. The
-temperature is a rule of thumb: about 300 degrees C above the room at its full rated watts. **Radiant Heat** on the Look page
+temperature is a rule of thumb: about 300 degrees C above the room at its full rated watts. **Radiant Heat**, under Look and Electricity in Sim Config,
 sets how strong it is drawn.
 
 ### Step Down
@@ -518,10 +532,10 @@ its trace glows. A click on a card selects the part.
 
 Each part has a label with its values. Click one to select the part, here and in the nodes. Shift adds to the selection.
 
-The look is under **Labels** on the Look page. Pick a style with the arrows or the menu: Cards, Hologram, Plain, Neon, Blueprint,
+The look is in Sim Config, under **Look** and **Labels**. Pick a style: Cards, Hologram, Plain, Neon, Blueprint,
 Terminal, Paper, Glass, Dashboard, High Contrast or Names Only. Everything in it can be changed: the number of values, text size,
 bold title, icons, a color for each unit, the card, its glow and corners, the line to the part, and a small graph of the volts over
-the whole run. The plus button saves your own style for all your files. **Show** limits the labels to selected parts, plus
+the whole run. **Save as a Style** keeps your own style for all your files. **Show** limits the labels to selected parts, plus
 those that the circuit check found something about.
 
 ### Slow motion
@@ -570,8 +584,8 @@ Drag a wire off a node and let go in empty space. The part that belongs there is
 | The input of a pipe | A menu: supply, tank, pump, valve or another pipe |
 
 The new part gets a simple mesh that touches the one you dragged from. If that one had no mesh, it
-gets one too. To add nodes without meshes, turn off **Make Meshes for New Parts**, at the top of the
-Sim page beside the nodes and in the add-on's preferences.
+gets one too. To add nodes without meshes, turn off **Make Meshes for New Parts**, under Connections in
+Sim Config or in the add-on's preferences.
 
 ### Size decides capacity
 
@@ -705,7 +719,7 @@ Chemicals, heat and floating solids travel through pipes with the fluid. **Elect
 splits water or plates metal, and two metals in the right liquids give a voltage. A resistor with **Heats** set to a tank warms it.
 On the breadboard, the pH, temperature and conductivity sensors look at a tank, so a board can dose or heat.
 
-**Colors:** set *Fluid Color* to True Colors, pH or Warmth in the Look page.
+**Colors:** set *Fluid Color* to True Colors, pH or Warmth under Look in the sidebar.
 
 **Slow reactions,** such as rust or bacteria, need a higher Time Scale. At 86400, each second shows a day.
 
@@ -722,17 +736,17 @@ of water chemists, for 12 of 13 test solutions. Copper sulfate was 0.34 off. Man
 Sources: the WATEQ4F database of the USGS, tables of the CRC Handbook, Sander's list of Henry constants, and the waste water models
 that the Aquaponics extension lists.
 
-**Your own reactions:** in the Chemistry panel, write reactions such as `HCl + NaOH -> NaCl + H2O`. Formulas give the molar
+**Your own reactions:** under **My Reactions** in the Chemistry tab, write reactions such as `HCl + NaOH -> NaCl + H2O`. Formulas give the molar
 mass, and you get a warning when an equation does not balance. A reaction is Instant or has
 a rate, for amounts in mol/L and time in seconds.
 
 ### Looks
 
-The Look page changes how the fluid and the electricity are drawn, each with its own style. Pick Fluid
-or Electricity at the top. Everything there works at once, also during playback and
+**Look** sets how the fluid and the electricity are drawn, each with its own style. The sidebar has the styles, and Sim Config
+has every slider and color of them. Everything there works at once, also during playback and
 without starting over. The motion still follows the calculated levels, flow and direction.
 
-Click the picture to choose a style from the gallery, or use the arrows next to it to go through them.
+In the sidebar, click the picture to choose a style from the gallery, or use the arrows next to it to go through them.
 
 | Fluid style | Look |
 | --- | --- |
@@ -790,7 +804,7 @@ The core only moves things and lets chemicals react. You add what makes or uses 
 
 ### Scripts, JSON and other add-ons
 
-**Save as JSON** and **Load JSON** in the Sim page write and build a whole network and breadboard as text. If something in a file is wrong, nothing
+**Save as JSON** and **Load JSON** under Files in Sim Config write and build a whole network and breadboard as text. If something in a file is wrong, nothing
 changes and you see what it is. Scripts and add-ons can also build, change, simulate, check and repair. `API.md` explains it.
 
 ## Structures and loads
@@ -806,11 +820,26 @@ The list at the left has four pages, with all pieces and how hard they work belo
 - **Selected Piece** changes its material, size, loads and joints, duplicates it, leaves it out or deletes it.
 - **Settings** holds what is shown, what counts as a load, the ground and the accuracy.
 
-Pieces that touch are joined. What touches the ground is held by it.
+Pieces that touch are joined. What stands on the ground is held by it, as a column on its footing.
+
+A piece that **lies** on the ground rests on it along its whole length, by the method that engineers use for this, a beam on an elastic foundation: the ground
+is a bed of springs (Winkler's model, with Hetenyi's solutions) that only pushes, so a piece can also lift off or tip over. **Ground Is**, under Settings, sets how
+hard it is: a hard floor, gravel, silty sand, clay or soft clay. The soils come from table 2-2 of the US Department of Defense's guide for slabs on the ground (UFC).
+
+**Materials**
+
+| Kind | Which | Rules |
+| --- | --- | --- |
+| Steel | A992, A36, A913 grade 65, tube A500 grade C, pipe A53 grade B | AISC 360 |
+| Stainless steel | Type 304. The lowest of the three curves for columns counts for every shape | AISC 370 |
+| Aluminum | 6061-T6 | Aluminum Design Manual |
+| Wood | Douglas fir, southern pine, spruce-pine-fir, glulam 24F-V4 | NDS |
+| Reinforced concrete | 3,000, 4,000 and 6,000 psi | ACI 318 |
+| Masonry without steel | Clay brick, concrete block with filled cores | TMS 402 |
 
 A long mesh works as a beam or column, a flat one as a slab or wall. The cross-section is measured from the mesh, so an I-beam or a tube
 counts as what it is. The colors in the 3D view go from ice blue over violet to pink at 100% of the allowed strength, and orange beyond it. The bending is
-drawn much larger than it is. **Bending** in the page tells how a load tries to fold the beam, and **Shear** how it tries to slice it.
+drawn up to 200 times larger than it is, and the box in the 3D view says how much. **Bending** in the page tells how a load tries to fold the beam, and **Shear** how it tries to slice it.
 
 - **Load on Top** and **Used As** put an even load on a slab, such as 40 lb/ft2 for a home.
 - **Weight** makes a mesh something that rests on the structure. Weights can stand on each other.
@@ -889,7 +918,7 @@ rectifier comes out up to 10% too high. A slab on slim legs bends about 3% too l
 - A full tank spills, and what spills leaves the calculation.
 - Chemicals react in tanks and pipes, but sources and extension packs only act in tanks.
 - While an extension pack runs the chemistry, your own reactions do not run in that scene.
-- Structures are calm and elastic: nothing swings, cracks, yields or falls, and the ground never sinks. Pieces are straight, and joints never break.
+- Structures are calm and elastic: nothing swings, cracks, yields or falls, and columns stand on footings that never sink. Pieces are straight, and joints never break.
   Long beams that could tip over sideways, bolts, nails, welds, wind and earthquake rules are not checked. Reinforced concrete is taken to
   have 1% of steel on the pulled side, and stirrups.
 - Structures show in the 3D view, not in renders.

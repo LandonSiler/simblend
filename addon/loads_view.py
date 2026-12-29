@@ -213,7 +213,7 @@ def _facts(p, b, metric):
     rows = [("Material", p.stuff.name), ("Own weight", say_('mass', p.weight, metric))]
     if p.kind == 'BEAM':
         s = p.shape
-        rows += [("Length", say_('length', p.long, metric)), ("Longest free part", say_('length', p.free, metric)),
+        rows += [("Length", say_('length', p.long, metric)), ("Longest free part", say_('length', p.free, metric) if p.free else "None"),
                  ("Cross-section", say_('area', s.area, metric)), ("Bending stiffness I", say_('inertia', s.iy, metric))]
         k = int(p.uses.argmax())
         N, _Vy, _Vz, _T, My, Mz = p.force
@@ -413,8 +413,10 @@ def _strip(pen, p, b, x0, y0, x1, y1, ui, metric):
             px = a + (c - a) * min(max(v / 60, 0), 1)
             pen.fan([(px, y - thick / 2 - 2 * ui), (px - 6 * ui, y - thick / 2 - 12 * ui), (px + 6 * ui, y - thick / 2 - 12 * ui)], (*CYAN, 0.85))
     if getattr(p, 'held', False):
+        for low, high in p.rests:
+            pen.box(a + (c - a) * low / p.long, y - thick / 2 - 7 * ui, a + (c - a) * high / p.long, y - thick / 2 - 3 * ui, (*INK, 0.7))
         for n_, x in zip(p.nodes, p.at):
-            if n_ in b.frame.held:
+            if n_ in b.frame.held and not any(low <= x <= high for low, high in p.rests):
                 px = a + (c - a) * x / p.long
                 pen.box(px - 7 * ui, y - thick / 2 - 7 * ui, px + 7 * ui, y - thick / 2 - 3 * ui, (*INK, 0.7))
     ends = ("Foot", "Top") if p.stands else ("0", loads.say('length', p.long, metric))
@@ -654,7 +656,8 @@ def _edit_plans(obj, b, metric):
     elif l.use == 'WEIGHT' or tank:
         plans.append(("Empty tank" if tank else "Weight", "荷重", 'UPDATE', TONES[2], [u('mass_lb', 'mass_kg')] + ([('TEXT', "The fluid in it is added by itself.")] if tank else [])))
     if not tank:
-        plans.append(("Actions", "操作", 'NEXT', TONES[4], [('ACT', [("Duplicate", 'COPY', 'COPY', ""), ("Leave It Out", 'BACK', 'OUT', ""), ("Delete", 'WARNING', 'DELETE', "")])]))
+        plans.append(("Actions", "操作", 'NEXT', TONES[4], [('ACT', [("Duplicate", 'COPY', 'COPY', ""), ("Leave It Out", 'BACK', 'OUT', ""), ("Delete", 'WARNING', 'DELETE', "")]
+                        + ([("Same for All Selected", 'CHECK', 'SAME', "")] if len(bpy.context.selected_objects) > 1 else []))]))
     if l.use in {'AUTO', 'BEAM', 'PLATE'}:
         plans.append(("How it is joined", "接合", 'LINKS', TONES[3], [('SET', 'pinned'), ('SET', 'use')]))
     return plans
@@ -731,7 +734,7 @@ def draw():
         _forms(body, front, page, ui, region, 'ALL', [
             ("In the 3D view", "表示", 'STATE', TONES[0], [('SET', 'show'), ('SET', 'metric'), ('SET', 'wires'), ('SET', 'auto_bend')] + ([] if s.auto_bend else [('SET', 'bend')])),
             ("What counts", "荷重", 'UPDATE', TONES[2], [('SET', 'own_weight'), ('SET', 'fluids'), ('SET', 'side')] + ([('SET', 'side_angle')] if s.side else [])),
-            ("Ground", "地面", 'GROUND', TONES[1], [('SET', 'ground')] + ([('SET', 'level')] if s.ground else [])),
+            ("Ground", "地面", 'GROUND', TONES[1], [('SET', 'ground')] + ([('SET', 'soil'), ('SET', 'level')] if s.ground else [])),
             ("Building", "精度", 'BUILD', TONES[3], [('SET', 'place'), ('SET', 'detail')])])
     elif view == 'EDIT' and obj:
         box = page
@@ -852,6 +855,9 @@ def click(context, action, what):
         elif action in {'COPY', 'OUT', 'DELETE'}:
             form.leave()
             bpy.ops.flow_sim.load_do('INVOKE_DEFAULT', True, what=action)
+        elif action == 'SAME':
+            bpy.ops.flow_sim.load_copy('INVOKE_DEFAULT', True)
+            say("The other selected objects have the same use, material and loads now")
         elif action == 'UNITS':
             s.metric = not s.metric
         elif action == 'SHOW':

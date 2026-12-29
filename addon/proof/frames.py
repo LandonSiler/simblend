@@ -1,4 +1,4 @@
-"""Two structures for OpenSees, the open program of the earthquake engineering center PEER at Berkeley. SimBlend compares itself with what this prints.
+"""Three structures for OpenSees, the open program of the earthquake engineering center PEER at Berkeley. SimBlend compares itself with what this prints.
 
     pip install openseespy
     python frames.py
@@ -97,6 +97,42 @@ def table(cells=(160, 120)):
     print("table: foot pushes up", o.nodeReaction(900001, 3), "N, moments", o.nodeReaction(900001, 4), o.nodeReaction(900001, 5), "N m")
 
 
+def ground(cells=400):
+    """A bar of 0.1 x 0.1 x 4 m that lies on moist clay, 100 lb/in3 = 27.14 MN/m3, with 20 kN down at 0.4 m from one end. The ground is a bed of
+    springs that only push (ENT, "elastic no tension"), so the far end lifts off. The bar weighs 7850 kg/m3."""
+    o.wipe()
+    o.model('basic', '-ndm', 2, '-ndf', 3)
+    long, step = 4.0, 4.0 / cells
+    area, _j, inertia, _iz = bar(0.1, 0.1)
+    soil, weight = 100 * 6894.757 / 0.0254 * 0.1, 7850 * 9.80665 * area
+    o.geomTransf('Linear', 1)
+    for k in range(cells + 1):
+        o.node(k + 1, k * step, 0)
+        o.node(10001 + k, k * step, 0)
+        o.fix(10001 + k, 1, 1, 1)
+        share = step * (0.5 if k in (0, cells) else 1)
+        o.uniaxialMaterial('ENT', k + 1, soil * share)
+        o.element('zeroLength', 10001 + k, 10001 + k, k + 1, '-mat', k + 1, '-dir', 2)
+    o.fix(1, 1, 0, 0)
+    for k in range(cells):
+        o.element('ElasticTimoshenkoBeam', k + 1, k + 1, k + 2, E, G, area, inertia, area * 5 / 6, 1)
+    o.timeSeries('Linear', 1)
+    o.pattern('Plain', 1, 1)
+    for k in range(cells + 1):
+        o.load(k + 1, 0, -weight * step * (0.5 if k in (0, cells) else 1), 0)
+    o.load(round(0.4 / step) + 1, 0, -20000, 0)
+    o.system('UmfPack')
+    o.numberer('RCM')
+    o.constraints('Transformation')
+    o.integrator('LoadControl', 0.01)
+    o.test('NormDispIncr', 1e-10, 500)
+    o.algorithm('NewtonLineSearch', 0.5)
+    o.analysis('Static')
+    print("ground: solved", o.analyze(100) == 0)
+    print("ground: loaded end sinks by", -o.nodeDisp(1, 2), "m, far end rises by", o.nodeDisp(cells + 1, 2), "m")
+    print("ground: most bending", max(abs(o.eleResponse(k + 1, 'force')[2]) for k in range(cells)), "N m")
+
+
 def solve():
     o.system('UmfPack')
     o.numberer('RCM')
@@ -110,3 +146,4 @@ def solve():
 
 frame()
 table()
+ground()

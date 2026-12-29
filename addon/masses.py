@@ -2,7 +2,7 @@
 """Building materials, and what a cut through a mesh resists. SI units. No bpy.
 
 The limits are the ones that designers in the US work with (allowable stress design), so there is a margin before anything really gives way:
-steel AISC 360, aluminium the Aluminum Design Manual, wood the NDS, concrete ACI 318, brick TMS 402.
+steel AISC 360, stainless steel AISC 370, aluminium the Aluminum Design Manual, wood the NDS, concrete ACI 318, brick and block TMS 402.
 """
 import math
 
@@ -22,6 +22,7 @@ class Material:
         self.name, self.group, self.e, self.nu, self.density = name, group, e, nu, density
         self.pull, self.push, self.bend, self.slide, self.spare = pull, push, bend, slide, spare
         self.color, self.note, self.gives, self.e_min, self.bars, self.crush = color, note, gives, e_min, bars, crush
+        self.curve = None       # how a column of stainless steel buckles: (alpha, beta 1, beta 2)
         self.loose = group == "Mineral" and not bars
         self.g = e / (2 * (1 + nu)) if group != "Wood" else e / 16      # along the grain wood shears easily
 
@@ -34,11 +35,19 @@ def _wood(name, e, e_min, density, pull, push, bend, slide, color, note):
     return Material(name, "Wood", e * PSI, 0.3, density, pull * PSI, push * PSI, bend * PSI, slide * PSI, 2.1, color, note, e_min=e_min * PSI)
 
 
-def _concrete(fc, bars):
+def _stainless(name, gives, color, note):
+    """AISC 370. Of its three curves for columns the lowest one, and of its safety factors for pressing the larger one, that of round tubes."""
+    m = _metal(name, 28000 * KSI, 0.3, 8000, gives, 1.67, color, note)
+    m.curve = 0.56, 0.409, 0.690
+    m.push = gives * 0.85 / 1.5
+    return m
+
+
+def _concrete(fc, bars, name="Reinforced Concrete", color=(0.62, 0.68, 0.74)):
     """ACI 318. A load factor of 1.6 turns its strengths into allowed values."""
     root = math.sqrt(fc / PSI) * PSI
-    return Material("Reinforced Concrete", "Mineral", 57000 * root, 0.2, 2400, 0.0, 0.8 * 0.65 * 0.85 * fc / 1.6, 0.0, 0.75 * 5 * root / 1.6, 1.6 / 0.9,
-                    (0.62, 0.68, 0.74), f"{fc / PSI:.0f} psi concrete with {bars:.1%} of 60 ksi steel bars on the pulled side, and stirrups", gives=60 * KSI, bars=bars, crush=fc)
+    return Material(name, "Mineral", 57000 * root, 0.2, 2400, 0.0, 0.8 * 0.65 * 0.85 * fc / 1.6, 0.0, 0.75 * 5 * root / 1.6, 1.6 / 0.9,
+                    color, f"{fc / PSI:.0f} psi concrete with {bars:.1%} of 60 ksi steel bars on the pulled side, and stirrups", gives=60 * KSI, bars=bars, crush=fc)
 
 
 MATERIALS = {
@@ -50,7 +59,19 @@ MATERIALS = {
     'CONCRETE': _concrete(4000 * PSI, 0.01),
     'BRICK': Material("Brick", "Mineral", 700 * 2000 * PSI, 0.2, 1920, 33 * PSI, 0.25 * 2000 * PSI, 33 * PSI, 37 * PSI, 4.0, (0.82, 0.46, 0.38),
                       "Clay brick without steel, f'm 2,000 psi. Strong when pressed, weak when bent"),
+    'HIGH': _metal("High-Strength Steel", 29000 * KSI, 0.3, 7850, 65 * KSI, 1.67, (0.24, 0.42, 0.76), "ASTM A913 grade 65, yields at 65 ksi. Columns of tall buildings"),
+    'HSS': _metal("Steel Tube", 29000 * KSI, 0.3, 7850, 46 * KSI, 1.67, (0.36, 0.58, 0.84), "ASTM A500 grade C, yields at 46 ksi when round and 50 ksi when square. Counted with 46"),
+    'PIPE': _metal("Steel Pipe", 29000 * KSI, 0.3, 7850, 35 * KSI, 1.67, (0.44, 0.62, 0.74), "ASTM A53 grade B, yields at 35 ksi. Common pipe used as posts and rails"),
+    'STAINLESS': _stainless("Stainless Steel", 30 * KSI, (0.72, 0.80, 0.84), "Type 304, yields at 30 ksi. Does not rust in a greenhouse or beside a tank"),
+    'PINE': _wood("Southern Pine", 1.4e6, 0.51e6, 550, 450, 1250, 750, 175, (0.94, 0.76, 0.46), "Southern pine No. 2, values of 12 in wide boards. Narrower ones take more"),
+    'SPF': _wood("Spruce-Pine-Fir", 1.4e6, 0.51e6, 420, 450, 1150, 875, 135, (0.95, 0.83, 0.60), "Spruce-pine-fir No. 1/No. 2. The usual white studs"),
+    'CONCRETE3': _concrete(3000 * PSI, 0.01, "Concrete, 3,000 psi", (0.68, 0.72, 0.76)),
+    'CONCRETE6': _concrete(6000 * PSI, 0.01, "Concrete, 6,000 psi", (0.54, 0.62, 0.72)),
+    'BLOCK': Material("Concrete Block", "Mineral", 900 * 2000 * PSI, 0.2, 2118, 65 * PSI, 0.25 * 2000 * PSI, 65 * PSI, 37 * PSI, 4.0, (0.70, 0.74, 0.72),
+                      "Concrete block with all cores filled, no steel, f'm 2,000 psi. Strong when pressed, weak when bent"),
 }
+# The order in menus. New ones went to the end above, because files keep the number of a material
+ORDER = ('STEEL', 'MILD', 'HIGH', 'HSS', 'PIPE', 'STAINLESS', 'ALUMINIUM', 'FIR', 'PINE', 'SPF', 'GLULAM', 'CONCRETE3', 'CONCRETE', 'CONCRETE6', 'BRICK', 'BLOCK')
 
 
 def allowed_push(m, length, radius):
@@ -58,6 +79,10 @@ def allowed_push(m, length, radius):
     slim = max(length, 1e-6) / max(radius, 1e-9)
     if m.group == "Metal":                              # AISC 360 E3
         euler = math.pi ** 2 * m.e / slim ** 2
+        if m.curve:                                     # AISC 370 E3
+            power, one, two = m.curve
+            x = m.gives / euler
+            return m.push * min(1.2 * one ** (x ** power) if x <= 3.2 else two / x, 1.0)
         return (0.658 ** (m.gives / euler) * m.gives if m.gives / euler <= 2.25 else 0.877 * euler) / 1.67
     if m.group == "Wood":                               # NDS 3.7.1, with d of a rectangle that has this radius
         euler, c = 0.822 * m.e_min / (slim / math.sqrt(12)) ** 2, 0.8

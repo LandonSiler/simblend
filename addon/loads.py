@@ -75,7 +75,7 @@ def _sized(which, factor):
 class FlowLoad(bpy.types.PropertyGroup):
     use: EnumProperty(name="Use", items=USES, default='NONE', update=_touch)
     material: EnumProperty(name="Material", default='STEEL', update=_touch,
-                           items=[(k, m.name, m.note) for k, m in masses.MATERIALS.items()])
+                           items=[(k, masses.MATERIALS[k].name, masses.MATERIALS[k].note, 0, list(masses.MATERIALS).index(k)) for k in masses.ORDER])
     pinned: BoolProperty(name="Hinged Ends", default=False, update=_touch,
                          description="Its joints can turn, as with a single bolt or nails. Otherwise they are stiff, as when welded or cast")
     floor: EnumProperty(name="Used As", default='NONE', items=[(a, b, c or b) for a, b, c, _d in FLOORS], update=_fill_floor,
@@ -118,6 +118,8 @@ class FlowLoads(bpy.types.PropertyGroup):
     fluids: BoolProperty(name="Weigh the Tanks", default=True, update=_touch,
                          description="Tanks of the fluid simulation that stand on the structure weigh as much as is in them at the moment")
     ground: BoolProperty(name="Stands on the Ground", default=True, update=_touch, description="What touches the ground is held by it")
+    soil: EnumProperty(name="Ground Is", default='HARD', update=_touch, items=[(k, a, c) for k, (a, _k, c) in building.GROUNDS.items()],
+                       description="How much the ground gives way below pieces that lie on it. Columns stand on footings that don't")
     level: FloatProperty(name="Ground Height", default=0.0, unit='LENGTH', update=_touch)
     side: FloatProperty(name="Sideways Push (%)", default=0.0, min=0.0, max=200.0, update=_touch,
                         description="Pushes everything sideways with this share of its weight, a simple stand-in for wind or an earthquake")
@@ -178,7 +180,7 @@ def _read(scene):
     s = scene.flow_loads
     unit = scene.unit_settings.scale_length or 1.0
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    pieces, pushes, key = [], [], [s.own_weight, s.ground, s.level, s.side, s.side_angle, s.detail, unit]
+    pieces, pushes, key = [], [], [s.own_weight, s.ground, s.soil, s.level, s.side, s.side_angle, s.detail, unit]
     for o in members(scene):
         if not o.visible_get() and o.hide_get():
             continue
@@ -249,7 +251,7 @@ def working(scene, force=False):
         if fresh:
             side = s.side / 100 * math.cos(s.side_angle), s.side / 100 * math.sin(s.side_angle)
             b = building.Building([building.Piece(n, p, t, r, **more) for n, p, t, r, more in pieces], s.level, s.ground,
-                                  detail=int(s.detail), own_weight=s.own_weight, side=side, wait=False)
+                                  detail=int(s.detail), own_weight=s.own_weight, side=side, wait=False, soil=s.soil)
         for part in ([b.making()] if fresh else []) + [b.solving(weights, pushes)]:
             at = time.perf_counter()
             for _ in part:
@@ -293,6 +295,10 @@ def verdict(p, b):
     spare = p.stuff.spare
     if p.name in b.loose:
         return "Not held", "Nothing keeps it in place. Let it touch a column, a wall or the ground"
+    if p.use < 0.5 and getattr(p, 'lifts', False):
+        return "Strong", "It has plenty of strength left. A part of it lifts off the ground"
+    if p.use < 0.5 and getattr(p, 'rests', None) and not p.free:
+        return "Strong", "The ground carries it along its whole length"
     if p.use < 0.5:
         return "Strong", "It has plenty of strength left"
     if p.use <= 0.9:
@@ -359,8 +365,10 @@ def larger(s, b):
     if not s.auto_bend:
         return s.bend
     size = max(float(np.linalg.norm(np.ptp(np.concatenate([p.points for p in b.solid]), 0))), 1e-6)
-    k = 0.035 * size / max(b.sway, 1e-12)
-    return min(k, 2000.0) if k > 1 else 1.0
+    if b.sway < 1e-8:
+        return 1.0
+    k = 0.035 * size / b.sway
+    return min(k, 200.0) if k > 1 else 1.0        # what hardly bends is not drawn as if it did
 
 
 def skin(b, scene):
@@ -403,6 +411,14 @@ def arrows(b, scene):
             tones.extend((tone, tone))
     nodes = b.frame.nodes
     back = {n: b.frame.react[n, :3] for n in b.frame.held}
+    top = max([np.linalg.norm(v) for v in back.values()] or [1.0])
+    for p in b.solid:                                   # below a piece that lies on the ground, a few arrows for all of its points
+        some = [n for n in (p.nodes if p.kind == 'BEAM' else []) if b.frame.rests.get(n)]
+        for part in np.array_split(some, min(len(some), 9)) if some else ():
+            v = b.frame.react[part, :3]
+            total = np.linalg.norm(v, axis=1).sum()
+            if total > 0:
+                back[int(part[np.linalg.norm(v, axis=1).argmax()])] = v.sum(0)
     top = max([np.linalg.norm(v) for v in back.values()] or [1.0])
     if len(back) <= 80:
         for n, v in back.items():
@@ -486,7 +502,8 @@ def draw_scale():
     holo.panel(pen, left, low, left + wide, low + tall, tone, ui, 0.3, 10, deep=False)
     title = f"{len(b.loose)} not held" if b.loose else f"Uses {b.use:.0%} of the allowed strength"
     pen.text(left + 14 * ui, low + tall - 22 * ui, pen.fit(title, 12 * ui, wide - 28 * ui, 0, True), 12 * ui, (*guide.INK, 1), True)
-    line = f"{b.loose[0]} touches nothing that holds it" if b.loose else f"{worst.name} is the hardest at work. Bending x{larger(scene.flow_loads, b):,.0f}"
+    line = f"{b.loose[0]} touches nothing that holds it" if b.loose else "Nothing bends" if b.sway < 1e-8 \
+        else f"{worst.name} works hardest. Bend drawn {larger(scene.flow_loads, b):,.0f}x"
     pen.text(left + 14 * ui, low + tall - 38 * ui, pen.fit(line, 9.5 * ui, wide - 28 * ui), 9.5 * ui, (*guide.SOFT, 1))
     a, n = left + 14 * ui, 40
     each = (wide - 28 * ui) / n
@@ -1053,60 +1070,6 @@ class FLOW_MT_load_add(bpy.types.Menu):
         col.label(text="Ready-Made")
         for key, name in (('FRAME', "Steel Frame with a Floor"), ('STAND', "Wooden Stand with a Fish Tank")):
             col.operator("flow_sim.load_example", text=name, icon='PRESET').kind = key
-
-
-def draw_settings(layout, context):
-    """What the selected object does in the structure, and the settings of all."""
-    s, obj = context.scene.flow_loads, context.object
-    layout.use_property_split = True
-    if obj is not None and (obj.type == 'MESH' or obj.type == 'EMPTY'):
-        l = obj.flow_load
-        col = layout.column()
-        col.prop(l, "use", text=obj.name)
-        if l.use in {'AUTO', 'BEAM', 'PLATE'}:
-            col.prop(l, "material")
-            col.label(text=masses.MATERIALS[l.material].note)
-            col.prop(l, "pinned")
-            b = now['building']
-            p = next((p for p in b.solid if p.name == obj.name), None) if b else None
-            if obj.type == 'MESH':
-                col.prop(l, "long_m" if s.metric else "long_ft")
-            if p is None or p.kind == 'PLATE':
-                col.prop(l, "floor")
-                col.prop(l, "area_kpa" if s.metric else "area_psf")
-            if p is None or p.kind == 'BEAM':
-                col.prop(l, "line_knm" if s.metric else "line_plf")
-            if p is not None and b.ok:
-                col.label(text=f"{p.word}: uses {p.use:.0%}. {verdict(p, b)[1]}", icon='CHECKMARK' if p.use <= 1 and p.name not in b.loose else 'ERROR')
-        elif l.use == 'WEIGHT' or l.use == 'NONE' and obj.type == 'MESH' and obj.flow_part.role == 'TANK' and now['building']:
-            col.prop(l, "mass_kg" if s.metric else "mass_lb", text=("Empty Tank" if l.use == 'NONE' else "Weight") + (" (kg)" if s.metric else " (lb)"))
-        elif l.use == 'PUSH':
-            col.prop(l, "force_kn" if s.metric else "force_lb")
-        if l.use != 'NONE' and len(context.selected_objects) > 1:
-            col.operator("flow_sim.load_copy")
-        layout.separator()
-    if now['fault']:
-        layout.label(text=now['fault'], icon='ERROR')
-    row = layout.row(align=True)
-    row.scale_y = 1.3
-    row.prop(s, "show", toggle=True, icon='HIDE_OFF' if s.show else 'HIDE_ON')
-    row.menu("FLOW_MT_load_add", text="Add", icon='ADD')
-    col = layout.column()
-    col.prop(s, "place", text="New Pieces")
-    col.prop(s, "own_weight")
-    col.prop(s, "fluids")
-    col.prop(s, "ground")
-    if s.ground:
-        col.prop(s, "level")
-    col.prop(s, "side")
-    if s.side:
-        col.prop(s, "side_angle")
-    col.prop(s, "auto_bend")
-    if not s.auto_bend:
-        col.prop(s, "bend")
-    col.prop(s, "wires")
-    col.prop(s, "metric")
-    col.row().prop(s, "detail", expand=True)
 
 
 CLASSES = (FlowLoad, FlowLoads, FLOW_OT_load_add, FLOW_OT_load_example, FLOW_OT_load_use, FLOW_OT_load_copy, FLOW_OT_load_do, FLOW_MT_load_add)
