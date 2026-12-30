@@ -1,5 +1,8 @@
 # What is new
 
+## 0.37.0
+- The Oscilloscope explains itself while there is nothing to measure. Three cards show how direct current, alternating current and fast switching look as a line, and each builds an example and shows its signals.
+
 ## 0.36.0
 - The menus of Structure, Chemistry, Modules and Parts Guide always list the pages that extensions add, such as Cost, however low the view is. A menu that is longer than its view scrolls with the mouse wheel, and an arrow at its foot shows that it goes on.
 - In a low view, the menu of Sim Config opens one list at a time. Click All Extensions, Look or the arrow of Simulation to open that one.

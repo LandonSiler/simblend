@@ -8,6 +8,15 @@ def clear():
 def tr(*r):
     net.scope.traces.clear()
     for n,w in r: t=net.scope.traces.add(); t.part=bpy.data.objects[n]; t.show=w
+# before there is anything to measure
+clear(); from importlib import import_module
+Cv=import_module('bl_ext.user_default.flow_sim.canvas').Canvas; ck('nothing yet',V._nothing(C))
+for w in range(180,2300,190):
+    for h in (120,200,340,900):
+        c=Cv(1.0); V._first(c,0,0,w,h,1.0); ck(f'first {w} {h}',all(s[0]>=-1 and s[1]>=-1 and s[2]<=w+1 and s[3]<=h+1 for s in c.spots) and (len(c.spots)==3 or w<=560 or h<210),[s[:4] for s in c.spots])
+for k,one in enumerate(V.FIRST):
+    clear(); V.begin(C,k); ck('built '+one[0],len(mo.parts_in(S))>3 and not V._nothing(C) and net.scope.view==one[5])
+clear()
 # colors
 q=sg.sort_out({'G':'GENERATOR','a':'CABLE','P':'PWM','b':'CABLE','F':'FUSE','c':'CABLE','R':'RESISTOR','d':'CABLE','C':'CAPACITOR','L':'LOAD'},[('G',0,'a',0),('a',0,'P',0),('P',1,'b',0),('b',0,'F',0),('F',1,'c',0),('c',0,'R',0),('R',1,'d',0),('d',0,'C',0),('d',0,'L',0)])
 ck('one signal per stretch',q['G']==q['a']==(0,0) and q['P']==(0,1) and q['b']==q['c']==q['F']==(1,1) and q['R']==(1,2) and q['C']==q['L']==q['d']==(2,2),q)

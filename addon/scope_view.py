@@ -6,7 +6,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from . import added, display, guide, hover, model, scope, signals, slow
+from . import added, display, guide, holo, hover, model, scope, signals, slow
 from .canvas import Canvas, margins
 from .guide import CYAN, ICE, INK, SOFT, WHITE, _mix, _panel
 from .pace import timed
@@ -222,6 +222,58 @@ class FLOW_OT_scope_run(bpy.types.Operator):
             bpy.ops.screen.animation_play()
         scope.redraw()
         return {'FINISHED'}
+
+
+# ---- before there is anything to measure
+
+# (title, what it shows, color, the line that it draws, example, view)
+FIRST = (("Direct Current", "A solar panel and a battery push one way only, so the line is nearly flat", (0.95, 0.62, 0.1), lambda t: 0.45 + 0.05 * math.sin(3 * t), 'SOLAR POWER', 'ROLL'),
+         ("Alternating Current", "A generator pushes back and forth, as an outlet in the wall does. The line is a wave", (0.12, 0.58, 0.95), lambda t: 0.9 * math.sin(2 * t), 'AC BACKUP', 'CLOSE'),
+         ("Fast Switching", "A switch turns the power on and off, and a filter smooths it into less voltage", (0.5, 0.42, 0.95), lambda t: 0.8 if t % math.pi < 1.7 else -0.6, 'STEP DOWN', 'CLOSE'))
+
+
+def _nothing(context):
+    """Whether the scene has no part at all, so that there is nothing to measure."""
+    return scope.field_of(context) is None and not model.parts_in(context.scene)
+
+
+def _first(pen, x0, y0, x1, y1, ui):
+    """What an oscilloscope is for, and three examples to look at."""
+    wide, high = x1 - x0, y1 - y0
+    many = 3 if wide > 560 * ui else 1
+    s = ui * min(max(min(high / (250 * ui), wide / (820 * ui) if many == 3 else 9), 0.6), 1.25)
+    each, tall, gap = min((wide - 40 * s - 18 * s * (many - 1)) / many, 260 * s), 150 * s, 18 * s
+    cx, y = (x0 + x1) / 2, min((y0 + y1) / 2 + (tall + 66 * s) / 2, y1 - 4 * s)
+    for text, size, down, color, bold in (("See electricity over time", 20 * s, 20 * s, INK, True),
+                                          ("Volts are the push, amps are the flow, watts are both together. Each gets a line that moves while the simulation plays", 11 * s, 41 * s, _mix(SOFT, INK, 0.35), False)):
+        text = pen.fit(text, size, wide - 24 * s, 0, bold)
+        pen.text(cx - pen.wide(text, size, 0, bold) / 2, y - down, text, size, (*color, 1), bold)
+    y -= 58 * s
+    left, over = cx - (many * each + (many - 1) * gap) / 2, hover.now['pick']
+    for k, (title, text, tone, wave, _kind, _view) in enumerate(FIRST):
+        a, b = left + (k % many) * (each + gap), y - (k // many) * (tall + gap)
+        if b - tall < y0:
+            break
+        lit = 1.0 if over == ('FIRST', k) else 0.0
+        holo.card(pen, a, b - tall, a + each, b, tone, s, lit, 0.0)
+        middle, reach = b - 32 * s, each - 36 * s
+        pen.line([(a + 18 * s, middle), (a + 18 * s + reach, middle)], (*SOFT, 0.3))
+        points = [(a + 18 * s + reach * j / 96, middle + 15 * s * wave(4 * math.pi * j / 96)) for j in range(97)]
+        for out in (0.0, 0.8 * s):
+            pen.line([(px, py + out) for px, py in points], (*tone, 1))
+        pen.text(a + 18 * s, b - 72 * s, pen.fit(title, 13 * s, reach, 0, True), 13 * s, (*INK, 1), True)
+        pen.paragraph(a + 18 * s, b - 84 * s, reach, text, 10 * s, (*_mix(SOFT, INK, 0.3), 1))
+        pen.text(a + 18 * s, b - tall + 14 * s, "Build It", 11 * s, (*_mix(tone, INK, 0.45), 1), True)
+        pen.icon('NEXT', a + (26 + 5 * lit) * s + pen.wide("Build It", 11 * s, 0, True), b - tall + 13.5 * s, 8.5 * s, (*_mix(tone, INK, 0.3), 1))
+        pen.spot(a, b - tall, a + each, b, 'FIRST', k)
+
+
+def begin(context, k):
+    """Build an example and show its signals."""
+    if context.mode != 'OBJECT':
+        bpy.ops.object.mode_set(mode='OBJECT')
+    bpy.ops.flow_sim.example('INVOKE_DEFAULT', kind=FIRST[k][4])
+    context.scene.flow_net.scope.view = FIRST[k][5]
 
 
 # ---- drawing
@@ -461,6 +513,12 @@ def draw():
         x = _capsule(front, x + 6 * ui, y, "Selected", 'PLUS', 'ADD', None, ui)
     front.line([(x0 + 10 * ui, y - 11 * ui), (x1 - 10 * ui, y - 11 * ui)], (*CYAN, 0.4))
     high, low = y - 19 * ui, y0 + 24 * ui
+    if isinstance(now, str) and not held and _nothing(context):
+        _first(front, x0, y0, x1, high, ui)
+        back.draw(1.0)
+        front.draw(1.4)
+        _canvas[region.as_pointer()] = front, {}, None
+        return
     if isinstance(now, str):
         middle = (y0 + high) / 2
         front.text(x0 + rail + 24 * ui, middle, front.fit(now, 13 * ui, x1 - x0 - rail - 40 * ui), 13 * ui, (*INK, 1), True)
@@ -618,6 +676,8 @@ class FLOW_OT_scope_click(bpy.types.Operator):
             settings.view = what
         elif action == 'ADD':
             bpy.ops.flow_sim.channel()
+        elif action == 'FIRST':
+            begin(context, what)
         elif action == 'TRACE' and context.mode == 'OBJECT':
             tags.choose(context, context.view_layer.objects.get(what[1]), event.shift)
         context.area.tag_redraw()
