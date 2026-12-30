@@ -2,19 +2,32 @@
 """The pages of Sim Config that hold the settings of the scene: the simulation, the selected part, and how all of it looks.
 
 What is used all the time is also in the sidebar. Everything else is only here, so that the sidebar stays short."""
+import re
+
 import bpy
 
-from . import check, chemistry, live, look, matter, model, models, pace, packs, proof, styles, sun, tags
+from . import check, chemistry, help_text, live, look, matter, model, models, pace, packs, proof, styles, sun, tags
 from .guide import CYAN, WARM
 
 GREEN, VIOLET, BLUE, AMBER = (0.1, 0.65, 0.55), (0.5, 0.42, 0.95), (0.12, 0.58, 0.95), (0.95, 0.62, 0.1)
 SIM, PART, FLUID, POWER, LABELS = '@SIM', '@PART', '@FLUID', '@POWER', '@LABELS'
-PAGES = {           # key: (name, one line, icon, color, whether it lies inside Look)
-    SIM: ("Simulation", "Time, connections, the fluid, accuracy and files", 'SPEED', CYAN, False),
-    PART: ("Selected Part", "Everything about the part that is selected in the scene", 'TARGET', GREEN, False),
-    FLUID: ("Fluid", "How fluid looks in tanks and pipes", 'FLOW', BLUE, True),
-    POWER: ("Electricity", "How power looks in batteries, cables and machines", 'VOLTS', AMBER, True),
-    LABELS: ("Labels", "The values beside the parts in the 3D view, and what else is shown there", 'CHAT', VIOLET, True)}
+LINKS, VOLTS, WATER, CHEM, LOADS, EXACT = '@LINKS', '@VOLTS', '@WATER', '@CHEM', '@LOADS', '@EXACT'
+STONE = (0.42, 0.5, 0.62)
+PAGES = {           # key: (name, one line, icon, color, the list of the menu that it lies in)
+    SIM: ("Simulation", "Start here: run it, choose how fast time passes, and see what is in your scene", 'PLAY', CYAN, ""),
+    LINKS: ("Connections", "How parts find out that they belong together", 'LINKS', CYAN, 'sim'),
+    VOLTS: ("Electricity", "Batteries, cables, lamps, motors: what pushes, carries and uses current", 'VOLTS', AMBER, 'sim'),
+    WATER: ("Fluids", "Pumps, pipes and tanks: what flows and how thick it is", 'FLOW', BLUE, 'sim'),
+    CHEM: ("Chemistry", "What happens when chemicals meet in a tank", 'CHEMICAL', VIOLET, 'sim'),
+    LOADS: ("Structure", "Beams, columns and slabs: what presses on them and what holds them", 'BUILD', STONE, 'sim'),
+    EXACT: ("Accuracy and Speed", "How careful the numbers are, and how much work that is for your computer", 'TARGET', GREEN, 'sim'),
+    PART: ("Selected Part", "Everything about the part that is selected in the scene", 'PUZZLE', GREEN, ""),
+    FLUID: ("Fluid Look", "How fluid looks in tanks and pipes. The numbers stay the same", 'FLOW', BLUE, 'look'),
+    POWER: ("Electricity Look", "How power looks in batteries, cables and machines. The numbers stay the same", 'VOLTS', AMBER, 'look'),
+    LABELS: ("Labels", "The values beside the parts in the 3D view, and what else is shown there", 'CHAT', VIOLET, 'look')}
+FIELDS = {          # the pages about one field: which types of parts belong to it, and the tab where they are worked on
+    VOLTS: (model.ELECTRIC, "Open the Breadboard", 'flow_sim.bench', {}), WATER: (model.FLUID, None, None, None),
+    CHEM: ({'TANK', 'SUPPLY', 'CELL'}, "Open the Chemistry Tab", 'flow_sim.chemistry', {}), LOADS: ((), "Open the Structure Tab", 'flow_sim.structure', {})}
 SIDE = {            # the settings of a part that the sidebar has too: those that are changed often, or animated
     'GENERATOR': ("running", "volts"), 'BATTERY': ("volts", "fill"), 'CABLE': ("diameter",), 'SWITCH': ("closed",), 'LOAD': ("running", "volts", "watts"),
     'SUPPLY': ("psi",), 'TANK': ("fill", "celsius"), 'PIPE': ("diameter",), 'PUMP': ("running", "psi", "max_gpm"), 'VALVE': ("opened",), 'DRAIN': ("opening",),
@@ -38,7 +51,7 @@ def own(key):
         from . import added
         return added.own(key)
     net = bpy.context.scene.flow_net
-    plain = {SIM: net, FLUID: net.look, POWER: net.power_look, LABELS: net.tags, 'NET': net}
+    plain = {FLUID: net.look, POWER: net.power_look, LABELS: net.tags, LOADS: bpy.context.scene.flow_loads, **dict.fromkeys((SIM, LINKS, VOLTS, WATER, CHEM, EXACT, 'NET'), net)}
     if key in plain:
         return plain[key]
     if key == 'PREFS':
@@ -72,6 +85,11 @@ def _kind(obj):
     return NAMES.get(obj.flow_part.role, "Part") if obj.flow_part.role != 'NONE' else "An ordinary mesh"
 
 
+def _about(role):
+    from . import ROLES
+    return next(text for key, _name, text in ROLES if key == role) + "."
+
+
 def _do(text, operator, told="", **props):
     return 'BUTTON', text, operator, props, told
 
@@ -82,39 +100,178 @@ def _sets(key, *names):
 
 def plans(key):
     """The panels of a page: [(title, small title, icon, color, lines)]."""
-    return {SIM: _simulation, PART: _part, FLUID: lambda: _style('FLUID'), POWER: lambda: _style('ELECTRIC'), LABELS: _labels}[key]()
+    return {SIM: _simulation, LINKS: _links, VOLTS: _electricity, WATER: _fluids, CHEM: _chemistry, LOADS: _structure, EXACT: _accuracy, PART: _part, FLUID: lambda: _style('FLUID'), POWER: lambda: _style('ELECTRIC'), LABELS: _labels}[key]()
+
+
+def explained(key):
+    """Whether the settings of a page, or of one line on it, get a symbol and are explained."""
+    return key[:1] == '@' or key in {'NET', 'PREFS'}
+
+
+def _go(icon, title, note, page):
+    return 'GO', icon, title, note, 'PAGE', page
+
+
+VALUES = (('RIPPLE', "Range", r"from [-\d.]+ to .*"), ('CHEMICAL', "Acidity (pH)", r"pH .*"), ('TEMPERATURE', "Temperature", r"[-\d.,]+ F \(.*"), ('PRESSURE', "Pressure", r"[-\d.,]+ psi"),
+          ('FLOW', "Flow", r"[-\d.,]+ gpm"), ('SPEED', "Speed", r"[-\d.,]+ ft/s"), ('VOLUME', "Holds", r"holds .*|[-\d.,]+ gal.*"), ('VOLTS', "Voltage", r"[-\d.,]+ [mk]?V( across)?( \(AC\))?"),
+          ('AMPS', "Current", r"[-\d.,]+ [mk]?A"), ('WATTS', "Power", r"[-\d.,]+ [mk]?W"), ('HEAT', "Lost as heat", r"[-\d.,]+ [mk]?W lost"), ('VOLTS', "Conducts", r"conducts .*"),
+          ('ENERGY', "Stored", r"[-\d.,]+ [mk]?Wh .*"), ('SUN', "Light", r"[-\d.,]+% light"), ('SPEED', "Speed", r"[-\d.,]+% speed"), ('VOLTS', "Voltage in", r"[-\d.,]+ [mk]?V (in|supply)"),
+          ('VOLTS', "Voltage out", r"[-\d.,]+ [mk]?V (out|signal)"))
+
+
+def _value(line):
+    """A value of a part, with its symbol and its name where it is known."""
+    for icon, name, form in VALUES:
+        if re.fullmatch(form, line):
+            return 'VALUE', icon, name, re.sub(r"^(holds|conducts|pH) | (across|lost|light|speed|in|supply|out|signal)\b", "", line)
+    return 'TEXT', line
+
+
+def _parts(field, count=5):
+    """The parts of a field in the scene, each with its main value. A click selects it and shows its settings."""
+    scene, roles = bpy.context.scene, FIELDS[field][0]
+    from . import bench, readout
+    found = [o for o in scene.objects if o.type == 'MESH' and o.flow_part.role in roles and not bench.is_bench(o)]
+    if not found:
+        return []
+    active = bpy.context.view_layer.objects.active
+    order = {'PIPE': 1, 'CABLE': 1}
+    found.sort(key=lambda o: (o != active, order.get(o.flow_part.role, 0)))
+    out = []
+    for obj in found[:count]:
+        values = readout(bpy.context, obj)
+        if field == CHEM:
+            values = [v for v in values if v[:2] == 'pH' or ' C)' in v or v[:9] == 'conducts '] or values
+        out.append(('GO', SYMBOL.get(obj.flow_part.role, 'PUZZLE'), obj.name, ", ".join([_kind(obj), *values[:2]]), 'SELECT', obj.name))
+    return out + ([('TEXT', f"And {len(found) - count} more")] if len(found) > count else [])
+
+
+SYMBOL = {'GENERATOR': 'VOLTS', 'BATTERY': 'ENERGY', 'CABLE': 'LINKS', 'SWITCH': 'POWER', 'LOAD': 'WATTS', 'SUPPLY': 'PRESSURE', 'TANK': 'VOLUME', 'PIPE': 'NEXT', 'PUMP': 'CYCLE', 'VALVE': 'TUNE',
+          'DRAIN': 'DOWN', 'RESISTOR': 'HEAT', 'CAPACITOR': 'ENERGY', 'INDUCTOR': 'COIL', 'DIODE': 'NEXT', 'LED': 'SUN', 'FUSE': 'SHIELD', 'RELAY': 'POWER', 'MOTOR': 'CYCLE', 'SOLAR': 'SUN',
+          'CONVERTER': 'VOLTS', 'INVERTER': 'RIPPLE', 'RECTIFIER': 'RIPPLE', 'PWM': 'CLOCK', 'SENSOR': 'TARGET', 'POTENTIOMETER': 'TUNE', 'TRANSISTOR': 'CHIP', 'BUZZER': 'CHAT', 'MCU': 'CHIP', 'CELL': 'CHEMICAL'}
+
+
+def _here(field, what, empty):
+    """The panel with the parts of a field, or with how to begin."""
+    _name, _line, icon, color, _where = PAGES[field]
+    lines = _parts(field)
+    if not lines:
+        lines = [('TEXT', empty), _go('PUZZLE', "Make a Part", "Select a mesh and choose what it is", PART)]
+    _roles, text, operator, props = FIELDS[field]
+    return what, "部品", icon, color, [*lines, *([_do(text, operator, **props)] if text else [])]
+
+
+def _counts():
+    """How many parts of each field the scene has."""
+    from . import loads
+    scene = bpy.context.scene
+    roles = [o.flow_part.role for o in scene.objects if o.type == 'MESH']
+    return {**{key: sum(r in FIELDS[key][0] for r in roles) for key in (VOLTS, WATER)},
+            CHEM: sum(len(o.flow_part.contents) > 0 or o.flow_part.role == 'CELL' for o in scene.objects if o.type == 'MESH' and o.flow_part.role in FIELDS[CHEM][0]), LOADS: len(loads.members(scene))}
+
+
+PACES = ((1.0, "Real time"), (60.0, "A minute"), (600.0, "10 minutes"), (3600.0, "An hour"), (86400.0, "A day"))
+
+
+def _span(seconds):
+    for size, name in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= size:
+            break
+    else:
+        size, name = 1, "second"
+    amount = f"{seconds / size:.3g}"
+    return f"{amount} {name}{'' if amount == '1' else 's'}"
 
 
 def _simulation():
     scene = bpy.context.scene
     net, size = scene.flow_net, live.baked_size(scene)
-    run = [('SET', 'live', SIM), _do("Calculate", 'flow_sim.run', "Calculated")]
+    playing = any(w.screen.is_animation_playing for w in bpy.context.window_manager.windows)
+    run = [_do("Pause" if playing else "Play", 'screen.animation_play'), ('SET', 'live', SIM)]
     if net.live:
         run.append(_do("Restart from Zero", 'flow_sim.restart', "Started again"))
     if net.summary:
         run += [('TEXT', net.summary)] + ([('TEXT', live.progress(scene))] if net.live else [_do("Clear the Result", 'flow_sim.clear', "Cleared")])
     elif net.live and net.warnings:
         run.append(('TEXT', net.warnings))
-    time = [('SET', "time_scale", SIM, "Time Scale")] + _sets(SIM, "run_length") + (_sets(SIM, "fit_most") if net.run_length == 'FIT' else []) \
-        + (_sets(SIM, "record_inputs") if net.run_length != 'ENDLESS' else [])
+    many, notes = _counts(), {VOLTS: "Volts, amps and watts through cables and devices", WATER: "Pressure and flow through pipes and tanks",
+                              CHEM: "pH, heat, gas and new chemicals in tanks", LOADS: "Whether beams and columns hold"}
+    fields = [_go(PAGES[key][2], PAGES[key][0], f"{notes[key]}. " + (f"{many[key]} part{'s' * (many[key] != 1)} here" if many[key] else "None here yet"), key) for key in (VOLTS, WATER, CHEM, LOADS)]
+    time = [('CHIPS', "Each second of playback is", [(text, abs(net.time_scale - pace_) < 1e-6 * pace_, 'PICK', (SIM, "time_scale", pace_)) for pace_, text in PACES]), *_sets(SIM, "time_scale"),
+            ('TEXT', f"Now: 1 second of playback is {_span(net.time_scale)} in the simulation."), *_sets(SIM, "run_length"), *(_sets(SIM, "fit_most") if net.run_length == 'FIT' else []),
+            *(_sets(SIM, "record_inputs") if net.run_length != 'ENDLESS' else [])]
     rows = check.rows(net)
     found = [('WARN', f"{name}: {text}" if name else text) for _serious, name, text in rows[:5]]
     if len(rows) > 5:
         found.append(('TEXT', f"And {len(rows) - 5} more"))
     if not rows:
-        found = [('GOOD', "No weak points found")] if net.summary else [('TEXT', "Nothing to check yet")]
+        found = [('GOOD', "No weak points found")] if net.summary else [('TEXT', "Looks for parts that would burn out, get no power or are not connected. Nothing to check yet.")]
     return [
-        ("Run", "実行", 'PLAY', GREEN, run),
-        ("Circuit Check", "回路検査", 'WARNING', WARM if rows else GREEN, [*found, _do("Open the Check", 'flow_sim.check'), *_sets(SIM, "suggest")]),
-        ("Time", "時間", 'SPEED', CYAN, time),
-        ("For Calculate", "計算", 'TUNE', CYAN, [*_sets(SIM, "frame_start", "length", "substeps", "chem_steps")]
+        ("Run It", "実行", 'PLAY', GREEN, run),
+        ("What It Works Out", "分野", 'STATE', CYAN, [('TEXT', "All four know about each other: a heater warms a tank, and a full tank weighs on its beam."), *fields]),
+        ("How Fast Time Passes", "時間", 'CLOCK', CYAN, time),
+        ("Find Problems", "回路検査", 'WARNING', WARM if rows else GREEN, [*found, _do("Open the Circuit Check", 'flow_sim.check'), *_sets(SIM, "suggest")]),
+        ("Work It Out Ahead", "計算", 'TABLE', CYAN, [('TEXT', "In place of Live. Everything is worked out once and saved in the file, so that playback and renders are the same each time."),
+                                                *_sets(SIM, "frame_start", "length"), _do("Calculate", 'flow_sim.run', "Calculated")]
          + ([('WARN' if size > 500e6 else 'TEXT', f"Adds about {size / 1e6:,.0f} MB to the file")] if size > 50e6 else [])),
-        ("Fluid", "流体", 'FLOW', BLUE, _sets(SIM, "liquid", *(("density", "viscosity") if net.liquid == 'CUSTOM' else ()))),
-        ("Connections", "接続", 'LINKS', CYAN, _sets(SIM, "connect", "touch_distance", "contact_ohms", "follow", "mend") + _sets('PREFS', "auto_mesh")),
-        ("Accuracy and Detail", "精度", 'TARGET', VIOLET, _sets(SIM, "live_accuracy", "detail", "particles", "memory")),
-        ("Accuracy Check", "検証", 'CHECK', GREEN, _proof()),
-        ("Speed", "速度", 'STATE', CYAN, _speed()),
-        ("Files", "保存", 'BOOK', CYAN, [_do("Save as JSON", 'flow_sim.save_plan'), _do("Load JSON", 'flow_sim.load_plan'), _do("Save Numbers as CSV", 'flow_sim.export')])]
+        ("Files", "保存", 'BOOK', CYAN, [('TEXT', "JSON holds the whole setup, to share it or to edit it with other programs. CSV holds the numbers, for a spreadsheet."),
+                                       _do("Save Setup as JSON", 'flow_sim.save_plan'), _do("Load Setup from JSON", 'flow_sim.load_plan'), _do("Save Numbers as CSV", 'flow_sim.export')])]
+
+
+def _links():
+    return [("How Parts Join", "接続", 'LINKS', CYAN, _sets(LINKS, "connect", "touch_distance")),
+            ("When You Move or Delete", "追従", 'CYCLE', CYAN, _sets(LINKS, "follow", "mend")),
+            ("New Parts", "追加", 'PLUS', GREEN, _sets('PREFS', "auto_mesh")),
+            ("Links by Hand", "手動", 'TARGET', CYAN, [('TEXT', "Select two parts, the one that gives last, and link them. A link works over any distance."), _do("Link Selected to Active", 'flow_sim.link', "Linked"),
+                                                    _go('PUZZLE', "Selected Part", "See and remove the links of one part", PART)])]
+
+
+def _electricity():
+    net = bpy.context.scene.flow_net
+    return [_here(VOLTS, "In This Scene", "No electric parts yet. Turn a mesh into a battery, another one into a lamp, and let a cable touch both."),
+            ("For All Connections", "接点", 'LINKS', AMBER, _sets(VOLTS, "contact_ohms")),
+            ("Words to Know", "用語", 'BOOK', AMBER, [('FACT', "Volts (V)", "How strongly it is pushed, like water pressure"), ('FACT', "Amps (A)", "How much flows, like gallons in a minute"),
+                                                          ('FACT', "Watts (W)", "How much work it does: volts times amps"), ('FACT', "Ohms", "How much something holds the current back")]),
+            ("Sunlight", "日照", 'SUN', WARM, _sets(VOLTS, "full_sun")),
+            ("How It Is Shown", "表示", 'EYE', AMBER, [('SET', "electric_color", 'NET', "Color Shows"), ('SET', "show_ground", 'NET', "Return Signs"), _go('VOLTS', "Electricity Look", "Styles, glow and motion", POWER)])]
+
+
+def _fluids():
+    net = bpy.context.scene.flow_net
+    heavy, thick = (net.density, net.viscosity) if net.liquid == 'CUSTOM' else model.LIQUIDS[net.liquid]
+    than = thick / model.LIQUIDS['WATER'][1]
+    return [("The Fluid", "流体", 'FLOW', BLUE, [*_sets(WATER, "liquid", *(("density", "viscosity") if net.liquid == 'CUSTOM' else ())), ('FACT', "Weight", f"{heavy:,.4g} kg in a cubic meter"),
+                                               ('FACT', "Thickness", "Like water" if 0.8 < than < 1.25 else f"{than:,.3g} times that of water")]),
+            _here(WATER, "In This Scene", "No fluid parts yet. Turn a mesh into a supply, another one into a tank, and let a pipe touch both."),
+            ("Words to Know", "用語", 'BOOK', BLUE, [('FACT', "psi", "How hard it is pushed. A house has about 50"), ('FACT', "gpm", "Gallons in a minute. A shower takes about 2"), ('FACT', "gal", "A US gallon, 3.8 liters")]),
+            ("How It Is Shown", "表示", 'EYE', BLUE, [('SET', "fluid_color", 'NET', "Color Shows"), _go('FLOW', "Fluid Look", "Styles, waves and motion", FLUID)])]
+
+
+def _chemistry():
+    return [_here(CHEM, "Tanks in This Scene", "No tanks yet. Turn a mesh into a tank, and add chemicals to it."),
+            ("Reactions", "反応", 'CHEMICAL', VIOLET, [*_sets(CHEM, "chem_library", "chem_steps"), _do("Write My Own Reactions", 'flow_sim.chemistry', page='@MINE')]),
+            ("Words to Know", "用語", 'BOOK', VIOLET, [('FACT', "pH", "0 is a strong acid, 7 is neutral like water, 14 is a strong base"), ('FACT', "g/L", "Grams in each liter. Sea water has about 35 g/L of salt"),
+                                                    ('FACT', "Unknown", "No reaction is known for this mix, so none is guessed")])]
+
+
+def _structure():
+    from . import loads
+    scene = bpy.context.scene
+    s, many = scene.flow_loads, len(loads.members(scene))
+    text = f"{many} piece{'s' * (many != 1)} in this scene." if many else "No beams or columns yet. The Structure tab adds them, and fits them together."
+    return [("In This Scene", "建物", 'BUILD', STONE, [('TEXT', text), _do("Open the Structure Tab", 'flow_sim.structure')]),
+            ("What Presses on It", "荷重", 'WEIGHT', WARM, _sets(LOADS, "own_weight", "fluids", "side", *(("side_angle",) if s.side else ()))),
+            ("The Ground", "地面", 'GROUND', GREEN, _sets(LOADS, "ground", *(("soil", "level") if s.ground else ()))),
+            ("How It Is Shown", "表示", 'EYE', STONE, _sets(LOADS, "show", "wires", "auto_bend", *(() if s.auto_bend else ("bend",)), "metric")),
+            ("Adding and Accuracy", "精度", 'TARGET', STONE, _sets(LOADS, "place", "detail"))]
+
+
+def _accuracy():
+    return [("How Careful", "精度", 'TARGET', GREEN, _sets(EXACT, "live_accuracy", "substeps")),
+            ("How Much Is Drawn", "描画", 'EYE', CYAN, _sets(EXACT, "detail", "particles")),
+            ("Memory", "記憶", 'CHIP', CYAN, _sets(EXACT, "memory")),
+            ("Can I Trust the Numbers?", "検証", 'CHECK', GREEN, _proof()),
+            ("What Takes Time", "速度", 'SPEED', CYAN, [('TEXT', "What SimBlend cost Blender in the last seconds. Below 25 ms each, playback stays smooth."), *_speed()])]
 
 
 def _proof():
@@ -141,20 +298,29 @@ def _speed():
         + [('TEXT', f"Uses {sum(often * mean for _name, (often, mean, _longest) in rows) / 10:.0f}% of Blender's time")]
 
 
+KINDS = (("Gives electricity", ('GENERATOR', 'BATTERY', 'SOLAR')), ("Carries and switches it", ('CABLE', 'SWITCH', 'RELAY', 'TRANSISTOR', 'PWM', 'FUSE')), ("Uses it", ('LOAD', 'MOTOR', 'LED', 'BUZZER')),
+         ("Changes it", ('CONVERTER', 'INVERTER', 'RECTIFIER', 'RESISTOR', 'CAPACITOR', 'INDUCTOR', 'DIODE', 'POTENTIOMETER')), ("Measures and controls", ('SENSOR', 'MCU')),
+         ("Moves and holds fluid", ('SUPPLY', 'PUMP', 'PIPE', 'VALVE', 'TANK', 'DRAIN')), ("Electricity in a liquid", ('CELL',)), ("Nothing", ('NONE',)))
+
+
 def _part():
-    from . import FIELDS, LABELS as NAMED, MEASURED, bench, fields, readout
+    from . import FIELDS, LABELS as NAMED, MEASURED, ROLES, bench, fields, readout
     obj, context = selected(), bpy.context
     if obj is None:
         return [("Nothing selected", "未選択", 'TARGET', GREEN, [('TEXT', "Select a mesh to see its settings here, or to make it a part.")])]
     part, key, net = obj.flow_part, f"{PART}:{obj.name}", context.scene.flow_net
     if bench.is_bench(obj):
         return [("On the Breadboard", "基板", 'PUZZLE', GREEN, [('TEXT', "Its settings are in the Electric tab, in the sidebar of the Breadboard."), _do("Open the Breadboard", 'flow_sim.bench')]),
-                ("Right now", "現在値", 'STATE', CYAN, [('TEXT', line) for line in readout(context, obj)] or [('TEXT', "No values yet")])]
-    role = [('SET', "role", key)]
+                ("Right Now", "現在値", 'STATE', CYAN, [('TEXT', line) for line in readout(context, obj)] or [('TEXT', "No values yet")])]
+    kinds = {k: name for k, name, _text in ROLES}
+    role = [('GO', SYMBOL.get(part.role, 'PUZZLE'), kinds[part.role], _about(part.role) + " Click to read more in the Parts Guide", 'DO', (key, "", 'flow_sim.guide', (('role', part.role),), "")) if part.role != 'NONE'
+            else ('TEXT', "This is an ordinary mesh. Choose what it should be in the simulation.")]
+    change = [('CHIPS', title, [(kinds[k], k == part.role, 'PICK', (key, "role", k)) for k in found]) for title, found in KINDS]
     if len(context.selected_objects) > 1:
         role.append(_do("Copy to Other Selected", 'flow_sim.set_role', "Copied"))
     if part.role == 'NONE':
-        return [("What it is", "種類", 'TARGET', GREEN, role)]
+        return [("What It Is", "種類", 'PUZZLE', GREEN, [*role, _go('BUILD', "A beam, a column or a slab", "These are added in the Structure tab", LOADS)]),
+                ("Make It a Fluid Part", "流体", 'FLOW', BLUE, change[5:7]), ("Make It an Electric Part", "電気", 'VOLTS', AMBER, change[:5])]
     if models.fitting(part.role):
         role.append(_do("Choose a Model", 'wm.call_menu', name="FLOW_MT_models"))
     if part.role == 'TANK' and (packs.behaviors() or part.behavior):
@@ -162,7 +328,7 @@ def _part():
         role.append(_do(f"Extension: {found[1] if found else part.behavior or 'Plain Tank'}", 'wm.call_menu', name="FLOW_MT_behavior"))
     if part.role in {'TANK', 'SUPPLY'} and packs.packs():
         role.append(_do("Settings of Extensions", 'flow_sim.pack_settings'))
-    now = [('TEXT', line) for line in readout(context, obj)] or [('TEXT', "No values yet. Connect it, and turn on Live or press Calculate")]
+    now = [_value(line) for line in readout(context, obj)] or [('TEXT', "No values yet. Connect it, and turn on Live or press Calculate")]
     now += [('WARN', text) for _serious, name, text in check.rows(net) if name == obj.name][:3]
     size = []
     if part.role in MEASURED:
@@ -176,13 +342,17 @@ def _part():
         rows += [('SET', "volts", key, "Motor Voltage (V)"), ('SET', "watts_set", key)] + ([('SET', "watts", key, "Motor Watts")] if part.watts_set else [])
     if part.role in model.ELECTRIC and part.role != 'CAPACITOR':
         rows.append(_do("Step Down the Voltage", 'flow_sim.step_down'))
-    half = (len(rows) + 1) // 2 if len(rows) > 6 else len(rows)
-    out = [("Settings", "設定", 'TUNE', GREEN, rows[:half])]
-    if rows[half:]:
-        out.append(("More Settings", "詳細", 'TUNE', GREEN, rows[half:]))
-    out += [("Right now", "現在値", 'STATE', CYAN, now), ("What it is", "種類", 'TARGET', GREEN, role)]
+    out, left = [], list(rows)
+    for title, jp, icon, line, names in help_text.GROUPS:
+        mine = [r for r in rows if r[0] == 'SET' and r[1] in names and r[1] not in help_text.OWN_KIND.get(part.role, ())]
+        if mine and len(rows) > 3:
+            left = [r for r in left if r not in mine]
+            out.append((title, jp, icon, GREEN, [('TEXT', line), *mine]))
+    if left:
+        out.insert(0, ("What It Does", "設定", 'TUNE', GREEN, left))
+    out = [("What It Is", "種類", 'PUZZLE', GREEN, role), *out[:1], ("Right Now", "現在値", 'STATE', CYAN, now), *out[1:]]
     if size:
-        out.append(("Size of the mesh", "寸法", 'VOLUME', CYAN, size))
+        out.append(("Measured from the Mesh", "計測", 'VOLUME', CYAN, size))
     if part.role == 'SOLAR' and part.use_world:
         out.append(("Light", "日照", 'HEAT', AMBER, _light(obj)))
     if part.role in {'TANK', 'SUPPLY'}:
@@ -197,6 +367,7 @@ def _part():
         links.append(('WARN', "Links are ignored in this mode"))
     links += [('ROW', f"LINK:{k}:{obj.name}", (("target", 1),), ('flow_sim.edit_list', {'kind': 'LINK', 'index': k})) for k in range(len(part.links))]
     out.append(("Connections", "接続", 'LINKS', CYAN, [*links, _do("Add Link", 'flow_sim.edit_list', kind='LINK', index=-1), _do("Link Selected to Active", 'flow_sim.link')]))
+    out.append(("Make It Something Else", "変更", 'CYCLE', GREEN, change))
     return out
 
 

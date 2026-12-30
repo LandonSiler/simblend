@@ -811,7 +811,7 @@ def _changed():
     redraw()
 
 
-form = Form('CHEMISTRY', _ease, config_pages.own, _changed, say)
+form = Form('CHEMISTRY', _ease, config_pages.own, _changed, say, explain=config_pages.explained)
 
 
 def _mine(body, front, items, room, region, ui):
@@ -1631,10 +1631,10 @@ class FLOW_OT_chemistry(bpy.types.Operator):
     def execute(self, context):
         element = elements.find(self.page) if self.page else None
         found = matter.find(self.page) if self.page else None
-        if self.page == config_pages.PART:
+        if self.page in {config_pages.PART, '@MINE'}:
             if not show(context):
                 return {'CANCELLED'}
-            click(context, 'GROUP', 'PART')
+            click(context, 'GROUP', self.page[1:])
             return {'FINISHED'}
         page = ('RING', found) if found else ('ATOM', element.symbol) if element else None
         return {'FINISHED'} if show(context, page) else {'CANCELLED'}

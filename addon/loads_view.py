@@ -57,7 +57,7 @@ def _changed():
 
 STEPS = {'thick_in': 0.05, 'thick_mm': 0.5, 'broke_lb': 1, 'broke_kg': 0.5, 'load_lb': 1, 'load_kg': 0.5, 'sag_in': 0.01, 'sag_mm': 0.5, 'long_in': 0.5, 'long_mm': 10, 'wide_in': 0.125, 'wide_mm': 1, 'long_ft': 1, 'long_m': 0.25, 'wide_ft': 1, 'wide_m': 0.25, 'deep_in': 0.5, 'deep_mm': 10, 'area_psf': 10, 'area_kpa': 0.5, 'line_plf': 50, 'line_knm': 1,
          'mass_lb': 100, 'mass_kg': 50, 'force_lb': 100, 'force_kn': 0.5, 'side': 5, 'side_angle': 15, 'level': 0.1, 'bend': 10}
-form = Form('LOADS', _ease, _own, _changed, say, STEPS)
+form = Form('LOADS', _ease, _own, _changed, say, STEPS, lambda key: key in {'ALL', 'ONE'})
 
 
 def _keep(pen, part, key, paint):
@@ -678,11 +678,11 @@ def _edit_plans(obj, b, metric):
         size = [u('long_in', 'long_mm') if small else u('long_ft', 'long_m')] + ([u('wide_in', 'wide_mm') if small else u('wide_ft', 'wide_m'), u('deep_in', 'deep_mm')] if plate else [])
         plans += _material(l, metric)
         plans.append(("Size", "寸法", 'TARGET', TONES[1], size + ([('TEXT', "A column keeps its foot where it is. To move it, use the 3D view.")] if p and p.stands else [])))
-        plans.append(("What it carries", "荷重", 'UPDATE', TONES[2], [('SET', 'floor'), u('area_psf', 'area_kpa')] if plate else [u('line_plf', 'line_knm')]))
+        plans.append(("What it carries", "荷重", 'WEIGHT', TONES[2], [('SET', 'floor'), u('area_psf', 'area_kpa')] if plate else [u('line_plf', 'line_knm')]))
     elif l.use == 'PUSH':
         plans.append(("Push", "荷重", 'AMPS', TONES[2], [u('force_lb', 'force_kn'), ('TEXT', "It pushes the way its arrow points. Turn it in the 3D view.")]))
     elif l.use == 'WEIGHT' or tank:
-        plans.append(("Empty tank" if tank else "Weight", "荷重", 'UPDATE', TONES[2], [u('mass_lb', 'mass_kg')] + ([('TEXT', "The fluid in it is added by itself.")] if tank else [])))
+        plans.append(("Empty tank" if tank else "Weight", "荷重", 'WEIGHT', TONES[2], [u('mass_lb', 'mass_kg')] + ([('TEXT', "The fluid in it is added by itself.")] if tank else [])))
     if not tank:
         plans.append(("Actions", "操作", 'NEXT', TONES[4], [('ACT', [("Duplicate", 'COPY', 'COPY', ""), ("Leave It Out", 'BACK', 'OUT', ""), ("Delete", 'WARNING', 'DELETE', "")]
                         + ([("Same for All Selected", 'CHECK', 'SAME', "")] if len(bpy.context.selected_objects) > 1 else []))]))
@@ -769,7 +769,7 @@ def draw():
         s, box = scene.flow_loads, page
         _forms(body, front, page, ui, region, 'ALL', [
             ("In the 3D view", "表示", 'STATE', TONES[0], [('SET', 'show'), ('SET', 'metric'), ('SET', 'wires'), ('SET', 'auto_bend')] + ([] if s.auto_bend else [('SET', 'bend')])),
-            ("What counts", "荷重", 'UPDATE', TONES[2], [('SET', 'own_weight'), ('SET', 'fluids'), ('SET', 'side')] + ([('SET', 'side_angle')] if s.side else [])),
+            ("What counts", "荷重", 'WEIGHT', TONES[2], [('SET', 'own_weight'), ('SET', 'fluids'), ('SET', 'side')] + ([('SET', 'side_angle')] if s.side else [])),
             ("Ground", "地面", 'GROUND', TONES[1], [('SET', 'ground')] + ([('SET', 'soil'), ('SET', 'level')] if s.ground else [])),
             ("Building", "精度", 'BUILD', TONES[3], [('SET', 'place'), ('SET', 'detail')]), *added.panels('STRUCTURE', 'SETUP')])
     elif view == 'THEORY':

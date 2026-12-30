@@ -1,4 +1,4 @@
-# SimBlend 0.34.0
+# SimBlend 0.35.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.34.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.35.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -67,14 +67,19 @@ Split an editor (drag from its corner, or right click its edge) and each half ke
 | Place | What is there |
 | --- | --- |
 | Sidebar, **Sim** | Live, Calculate, Time Scale, Check, the main settings of the selected part, style, color and what is shown |
-| Sim Config, **Simulation** | Run, circuit check, time, connections, the fluid, accuracy and detail, Accuracy Check, Speed, files |
-| Sim Config, **Selected Part** | Everything about the part: type, all settings, size, chemicals, sources and links |
+| Sim Config, **Simulation** | Start here: run it, how fast time passes, the circuit check, working it out ahead, files |
+| Sim Config, **Connections** | How parts join, and what happens when you move or delete one |
+| Sim Config, **Electricity**, **Fluids**, **Chemistry**, **Structure** | How each field works, its parts in the scene, its settings and the words to know |
+| Sim Config, **Accuracy and Speed** | How careful the numbers are, how much is drawn, memory, the Accuracy Check, what takes time |
+| Sim Config, **Selected Part** | What it is, its settings by meaning (what it does, limits, losses, size), chemicals, sources and links |
 | Sim Config, **Look** | Fluid, Electricity and Labels, with every slider and color |
 | **Chemistry**, Selected Part | What is dissolved in the selected tank or pipe, its pH, what reacts in it, and its chemical settings |
 | **Chemistry**, My Reactions | Your own reactions, and the switch of the chemistry library |
 | **Structure** | Loads, materials and results |
 | **Structure**, Cost | What the material costs, with the price list. It comes from the extension SimBlend Prices |
 | **Modules**, Example Scenes | The ready-made examples, also under Add > Examples |
+
+Every setting there has a symbol, a line that says what it does, and one with an arrow that says when to change it.
 
 Hold the mouse on a slider and drag it, or type a number beside it. Undo (Ctrl+Z) works for all of these.
 
@@ -253,11 +258,11 @@ Outside of Endless, a press becomes a keyframe, so the next round and a render d
 **Memory** limits how much the frames of Live may take, 500 MB at first. When it is full the oldest frames go, and are worked out again if you go
 back to them. None of it is saved in the .blend file. Only the result of Calculate is.
 
-**Accuracy and Detail**, under Simulation in Sim Config, trades speed for quality. Fast, Balanced and Precise take 1, 2 or 8
+**Live Accuracy**, under Accuracy and Speed in Sim Config, trades speed for quality. Fast, Balanced and Precise take 1, 2 or 8
 steps per frame, and set how finely the oscilloscope draws. Low, Medium and High detail set the number
 of dots and moving pieces.
 
-**Speed**, under Simulation in Sim Config, shows how long each part of SimBlend has kept Blender busy in the last three seconds, and how much
+**What Takes Time**, under Accuracy and Speed in Sim Config, shows how long each part of SimBlend has kept Blender busy in the last three seconds, and how much
 of Blender's time that is. While you change something or move the mouse, Live works in shorter steps, so that the window follows.
 With many parts a change can take a moment to show, and the old numbers stay until the new ones are ready.
 
@@ -290,7 +295,7 @@ values, the usual way to give them: 120 V mains peak at 170 V.
 
 The end of a cable or pipe is anchored to the part that it touches. Move, turn or scale that part and the end goes
 along, while the rest of the cable bends and gets longer or shorter. Its resistance or friction follows the new
-length. Move the cable itself to take it off. **Cables Follow Parts**, under Simulation in Sim Config, turns this off.
+length. Move the cable itself to take it off. **Cables Follow Parts**, under Connections in Sim Config, turns this off.
 
 ### Cables reconnect after a delete
 
@@ -453,7 +458,7 @@ that number stays visible below it. Set it lower for a weaker or older panel, an
 and with Use World. It cannot go above what the size allows. If you make the panel smaller than its rating needs, the size counts.
 
 Little pieces of light rain on a panel along the direction the light comes from. Their number follows the light: 2% of
-full sun shows 2% of them, and from 100% on all of them show. **Light on Panels**, under Look and Electricity in Sim Config, sets how many that is.
+full sun shows 2% of them, and from 100% on all of them show. **Light on Panels**, under Look, Electricity Look in Sim Config, sets how many that is.
 
 ### Sensors and small parts
 
@@ -475,7 +480,7 @@ would expect.
 ### Heat of a resistor
 
 A resistor glows as it warms up, from a faint red shimmer to bright orange, and its node shows its temperature. The
-temperature is a rule of thumb: about 300 degrees C above the room at its full rated watts. **Radiant Heat**, under Look and Electricity in Sim Config,
+temperature is a rule of thumb: about 300 degrees C above the room at its full rated watts. **Radiant Heat**, under Look, Electricity Look in Sim Config,
 sets how strong it is drawn.
 
 ### Step Down
@@ -814,7 +819,7 @@ The core only moves things and lets chemicals react. You add what makes or uses 
 
 ### Scripts, JSON and other add-ons
 
-**Save as JSON** and **Load JSON** under Files in Sim Config write and build a whole network and breadboard as text. If something in a file is wrong, nothing
+**Save Setup as JSON** and **Load Setup from JSON**, under Simulation in Sim Config, write and build a whole network and breadboard as text. If something in a file is wrong, nothing
 changes and you see what it is. Scripts and add-ons can also build, change, simulate, check and repair. `API.md` explains it.
 
 ## Structures and loads

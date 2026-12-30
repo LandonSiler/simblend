@@ -30,7 +30,7 @@ print(result['parts']['L1']['amps']['max'])     # 0.0125
 print(api.examine())            # the circuit check: [] means that nothing is wrong
 ```
 
-Simulation in the Sim Config tab has **Save as JSON** and **Load JSON**, for the same without a script.
+Simulation in the Sim Config tab has **Save Setup as JSON** and **Load Setup from JSON**, for the same without a script.
 
 ## Functions
 

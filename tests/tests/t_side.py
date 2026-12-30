@@ -14,7 +14,7 @@ cats={c.bl_category for c in M.CLASSES if issubclass(c,bpy.types.Panel) and geta
 ck('panels',[c.bl_label for c in M.CLASSES if issubclass(c,bpy.types.Panel) and c.bl_space_type=='VIEW_3D']==['Simulation','Selected Part','Look'])
 # every setting that was in the sidebar has a place
 def names(key): return {(one[2] if len(one)>2 else key,one[1]) for *_x,rows in cp.plans(key) for one in rows if one[0] in('SET','SLIDE')}
-N.run_length='FIT'; N.liquid='CUSTOM'; got={n for _k,n in names('@SIM')}
+N.run_length='FIT'; N.liquid='CUSTOM'; got={n for p in ('@SIM','@LINKS','@VOLTS','@WATER','@CHEM','@EXACT') for _k,n in names(p)}
 want={'live','connect','follow','mend','frame_start','length','time_scale','run_length','fit_most','record_inputs','liquid','density','viscosity','live_accuracy','detail','particles','memory','substeps','chem_steps','touch_distance','contact_ohms','suggest','auto_mesh'}
 ck('simulation all',want<=got,want-got); N.run_length='ENDLESS'; N.liquid='WATER'
 got=set()
@@ -45,14 +45,14 @@ lay=draw('@PART',(1700,2600)); ck('row spots',('WRITE',(f'CONTENT:0:{t.name}','n
 ev.form.put(f'CONTENT:0:{t.name}','name','NaCl'); ev.form.put(f'CONTENT:0:{t.name}','grams','12,5'); ck('typed',t.flow_part.contents[0].name=='NaCl' and t.flow_part.contents[0].grams==12.5)
 ev.click(C,'PICK',(f'SOURCE:0:{t.name}','kind','PERCENT')); ck('unit',t.flow_part.sources[0].kind=='PERCENT')
 ev.click(C,'DO',('','',"flow_sim.edit_list",(('index',0),('kind','CONTENT')),'')); ck('removed',len(t.flow_part.contents)==0 and cp.own(f'CONTENT:0:{t.name}') is None)
-ev.click(C,'PICK',(k,'role','SUPPLY')); ck('role',t.flow_part.role=='SUPPLY'); ev.click(C,'FLIP',('@SIM','follow')); ck('switch',not N.follow); ev.click(C,'FLIP',('@SIM','follow'))
+ev.click(C,'PICK',(k,'role','SUPPLY')); ck('role',t.flow_part.role=='SUPPLY'); ev.click(C,'FLIP',('@LINKS','follow')); ck('switch',not N.follow); ev.click(C,'FLIP',('@LINKS','follow'))
 ev.click(C,'NUDGE',('@SIM','time_scale',1)); ck('step',N.time_scale==2,N.time_scale); N.time_scale=1
 # sliders
 lay=draw('@FLUID'); s=next(s for c in lay for s in c.spots if s[4]=='SLIDE' and s[5]==('@FLUID','speed')); ev.form.slide(s[5],s[:4],s[2]-7,1.0); ck('slider end',abs(N.look.speed-3)<1e-3,N.look.speed); ev.form.slide(s[5],s[:4],-999,1.0); ck('slider start',N.look.speed==0)
 ev.click(C,'STYLE',('FLUID',list(g('styles').every('FLUID'))[1])); ck('style',N.look.style==list(g('styles').every('FLUID'))[1]); ev.click(C,'TAGS','Neon'); ck('label style',N.tags.style=='Neon')
 # menu: folds, pages, extensions
 for w in (300,420,1000):
-    c=cn.Canvas(1.0); ev._rail(c,0,0,246,w,1.0); sp={(s[4],s[5]) for s in c.spots}; ck(f'menu {w}',{('PAGE',k) for k in cp.PAGES}|{('PAGE','updates'),('PAGE',None),('FOLD','look')}<=sp,sp)
+    c=cn.Canvas(1.0); ev._rail(c,0,0,246,w,1.0); sp={(s[4],s[5]) for s in c.spots}; ck(f'menu {w}',{('PAGE',k) for k in (cp.PAGES if w>900 else ('@SIM','@PART'))}|{('PAGE','updates'),('PAGE',None)}<=sp,sp)
 ev.click(C,'FOLD','look'); ck('fold',not ev.now['look']); ev.click(C,'FOLD','look')
 for key in ('@SIM','updates',None): ev.click(C,'PAGE',key); ck(f'page {key}',ev.now['page']==key)
 ck('part button',bpy.ops.flow_sim.part_settings.get_rna_type().name=='All Settings')

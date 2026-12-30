@@ -4,7 +4,7 @@ import math
 
 import bpy
 
-from . import field, guide, views
+from . import field, guide, help_text, holo, views
 from .guide import CYAN, INK, SOFT, WARM, WHITE, _mix
 
 TINTS = {'COLOR', 'COLOR_GAMMA'}
@@ -34,12 +34,26 @@ def _added(_key):
     return added
 
 
+def meaning(key, own, prop):
+    """(symbol, what a setting does, when to change it, a plainer name) of a setting of the simulation."""
+    kind = {'FlowPart': 'PART', 'FlowLoads': 'LOADS', 'FlowLoad': 'PIECE', 'FlowTags': 'TAGS'}.get(own.bl_rna.identifier, "")
+    name, role = prop.identifier, getattr(own, 'role', "") if kind == 'PART' else ""
+    found = help_text.SETTINGS.get((role, name)) or help_text.SETTINGS.get((kind, name))
+    if found is None and (own.bl_rna.identifier not in {'FlowLook', 'FlowTags'} or name in {'speed', 'tint', 'tint_color', 'lines'}):       # their other names mean something else
+        found = help_text.SETTINGS.get(name)
+    if found is None:
+        color = prop.type != 'POINTER' and prop.subtype in TINTS
+        found = help_text.SYMBOLS.get(name, 'STATE' if color else 'TUNE'), prop.description, ""
+    return (*found, "")[:4]
+
+
 class Form:
     """The settings of one page. ease: how much each thing glows. own(key): what has the settings of a part of the page.
     after(): called when something has changed. say(text, bad): tells the user."""
 
-    def __init__(self, name, ease, own, after, say, steps=None):
-        """steps: {setting: how much its minus and plus change it}."""
+    def __init__(self, name, ease, own, after, say, steps=None, explain=None):
+        """steps: {setting: how much its minus and plus change it}. explain(key): whether its settings get a symbol and are explained."""
+        self.explain = explain or (lambda key: False)
         self.name, self.ease, self.after, self.say, self.steps = name, ease, after, say, steps or {}
         self.own = lambda key: _added(key).own(key) if _is_added(key) else own(key)
 
@@ -91,6 +105,18 @@ class Form:
                 for k, line in enumerate(lines):
                     front.text(x + indent, y - (k + 1) * step + 4 * ui, line, size * (0.9 if kind == 'MONO' else 1), (*_mix(WARM, INK, 0.55), 1) if kind == 'WARN' else ink)
             return len(lines) * step + 9 * ui, paint
+        if kind == 'VALUE':                 # a number with its symbol and its name: (symbol, name, value)
+            values = front.wrap(one[3], size, wide * 0.54)
+
+            def paint(x, y, _right):
+                front.icon(one[1], x + 1 * ui, y - step + 2.5 * ui, 12 * ui, (*_mix(tone, INK, 0.3), 1))
+                front.text(x + 22 * ui, y - step + 4 * ui, front.fit(one[2], size, wide * 0.44 - 26 * ui), size, (*SOFT, 1))
+                for k, line in enumerate(values):
+                    front.text(x + wide * 0.44, y - (k + 1) * step + 4 * ui, line, size, (*INK, 1), True)
+                front.box(x + 22 * ui, y - len(values) * step - 3 * ui, x + wide, y - len(values) * step - 2.2 * ui, (*tone, 0.14))
+            return len(values) * step + 8 * ui, paint
+        if kind == 'GO':
+            return self.leads(front, one, wide, tone, ui, size, step)
         if kind == 'FACT':
             values = front.wrap(one[2], size, wide * 0.6)
 
@@ -248,9 +274,56 @@ class Form:
             if own is None:
                 return 0.0, lambda x, y, right: None
         label = one[3] if len(one) > 3 else None
+        if self.explain(key):
+            return self.explained(front, kind, one[1], key, own, wide, tone, ui, size, step, region, view, label)
         if kind == 'SLIDE':
             return self.slider(front, one[1], key, own, wide, tone, ui, size, step, region, view)
         return self.setting(front, one[1], key, own, wide, tone, ui, size, step, region, view, label)
+
+    def explained(self, front, kind, name, key, own, wide, tone, ui, size, step, region, view, label):
+        """A setting with its symbol, what it does, and when to change it."""
+        prop, pad = own.bl_rna.properties[name], 32 * ui
+        icon, what, when, title = meaning(key, own, prop)
+        room = wide - pad
+        if kind == 'SLIDE':
+            tall, inner = self.slider(front, name, key, own, room, tone, ui, size, step, region, view)
+        else:
+            tall, inner = self.setting(front, name, key, own, room, tone, ui, size, step, region, view, label or title or None, what)
+        more = front.wrap(when, 9.5 * ui, room - 14 * ui) if when else []
+        whole = tall + (13 * len(more) + (4 if more else 0)) * ui + 6 * ui
+
+        def paint(x, y, right):
+            holo.cell(front, x + 10 * ui, y - 11 * ui, 12.5 * ui, tone, 0.0, 0.0, 0.22, 1.0, False)
+            front.icon(icon, x + 4.5 * ui, y - 16.5 * ui, 11 * ui, (*_mix(tone, INK, 0.5), 1))
+            inner(x + pad, y, right)
+            low = y - tall + 8 * ui
+            if more:
+                front.icon('NEXT', x + pad, low - 10 * ui, 7 * ui, (*tone, 1))
+            for k, line in enumerate(more):
+                front.text(x + pad + 14 * ui, low - (k + 1) * 13 * ui + 3 * ui, line, 9.5 * ui, (*_mix(tone, INK, 0.62), 1))
+            front.box(x + pad, y - whole + 7 * ui, x + wide, y - whole + 7.8 * ui, (*tone, 0.16))
+        return whole, paint
+
+    def leads(self, front, one, wide, tone, ui, size, step):
+        """A line that leads to another page, or to a part: (symbol, title, note, action, what)."""
+        _k, icon, title, note, action, what = one
+        room = wide - 62 * ui
+        small = front.wrap(note, 9.5 * ui, room) if note else []
+        tall = max(step + 13 * ui * len(small) + 12 * ui, 38 * ui)
+
+        def paint(x, y, _right):
+            lit, low = self.lit((action, what)), y - tall + 5 * ui
+            front.box(x - 4 * ui, low, x + wide + 4 * ui, y + 2 * ui, (*_mix(WHITE, tone, 0.06 + 0.16 * lit), 0.9), 8 * ui, (*tone, 0.3 + 0.5 * lit))
+            middle = (low + y + 2 * ui) / 2
+            holo.cell(front, x + 17 * ui, middle, 14 * ui, tone, lit, 0.0, 0.2, 1.0, False)
+            front.icon(icon, x + 11 * ui, middle - 6 * ui, 12 * ui, (*_mix(tone, INK, 0.5), 1))
+            top = middle + (step + 13 * ui * len(small)) / 2
+            front.text(x + 40 * ui, top - step + 4 * ui, front.fit(title, size, room, 0, True), size, (*INK, 1), True)
+            for k, line in enumerate(small):
+                front.text(x + 40 * ui, top - step - (k + 1) * 13 * ui + 4 * ui, line, 9.5 * ui, (*_mix(SOFT, INK, 0.2), 1))
+            front.icon('NEXT', x + wide - (13 - 2 * lit) * ui, middle - 4.5 * ui, 9 * ui, (*_mix(tone, INK, 0.35), 1))
+            front.spot(x - 4 * ui, low, x + wide + 4 * ui, y + 2 * ui, action, what)
+        return tall, paint
 
     def chip(self, front, x, low, long, text, on, action, what, tone, ui, size):
         lit = self.lit((action, what))
@@ -324,10 +397,11 @@ class Form:
         value = prop.soft_min + part * (prop.soft_max - prop.soft_min)
         setattr(own, what[1], round(value) if prop.type == 'INT' else round(value, 3))
 
-    def setting(self, front, name, page, own, wide, tone, ui, size, step, region, view, label=None):
+    def setting(self, front, name, page, own, wide, tone, ui, size, step, region, view, label=None, told=None):
+        """told: what it does, in place of the description that Blender shows."""
         prop, what = own.bl_rna.properties[name], (page, name)
         label = label or prop.name
-        hint = front.wrap(prop.description, 9.5 * ui, wide) if prop.description else []
+        hint = front.wrap(told or prop.description, 9.5 * ui, wide) if told or prop.description else []
         small, deep = 13 * ui, 13 * ui * len(hint)
 
         def describe(x, y):
@@ -351,7 +425,10 @@ class Form:
                 chips.append((item, x, y, long))
                 x += long + 7 * ui
             chosen = next((i for i in prop.enum_items if i.identifier == getattr(own, name)), None)
-            hint = front.wrap(chosen.description or prop.description, 9.5 * ui, wide) if chosen and (chosen.description or prop.description) else []
+            if told:
+                hint = front.wrap(told, 9.5 * ui, wide) + (front.wrap(f"{chosen.name}: {chosen.description}", 9.5 * ui, wide) if chosen and chosen.description else [])
+            else:
+                hint = front.wrap(chosen.description or prop.description, 9.5 * ui, wide) if chosen and (chosen.description or prop.description) else []
             deep = small * len(hint)
 
             def paint(x, top, _right):

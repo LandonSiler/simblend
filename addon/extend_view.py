@@ -6,7 +6,7 @@ import time
 
 import bpy
 
-from . import config_pages, extend, guide, guide_text, holo, updater, views
+from . import config_pages, extend, guide, guide_text, help_text, holo, updater, views
 from .canvas import ICONS, Canvas, margins, stencil
 from .forms import GREEN, GREY, Form, scroll_bar
 from .guide import CYAN, ICE, INK, SOFT, WARM, _mix, _smooth
@@ -19,7 +19,7 @@ STATES = {'ON': ("ON", GREEN), 'OFF': ("OFF", GREY), 'FAULT': ("STOPPED BY AN ER
 TONES = {'flow_controller': (0.5, 0.42, 0.95), 'flow_ai': (0.95, 0.5, 0.2), 'flow_aquaponics': (0.1, 0.65, 0.55)}
 RAIL = 246
 
-now = views.Own({'page': config_pages.SIM, 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'sure': False, 'note': ("", False, 0.0), 'mark': None, 'open': True, 'look': True, 'hold': None}, fresh={'pick', 'note', 'hold', 'sure'})
+now = views.Own({'page': config_pages.SIM, 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'sure': False, 'note': ("", False, 0.0), 'mark': None, 'open': True, 'look': True, 'sim': True, 'hold': None}, fresh={'pick', 'note', 'hold', 'sure'})
 _ease, _canvas = views.Own({}, None), {}
 
 
@@ -73,7 +73,7 @@ def _changed():
 
 
 STEPS = {'time_scale': 1, 'length': 1, 'frame_start': 1, 'substeps': 1, 'chem_steps': 1, 'particles': 100, 'memory': 100, 'fit_most': 5}
-form = Form('EXTENSION', _ease, _own, _changed, say, STEPS)
+form = Form('EXTENSION', _ease, _own, _changed, say, STEPS, config_pages.explained)
 put = form.put
 
 
@@ -101,15 +101,28 @@ def _sign(pen, row, x, y, size, color):
         pen.icon(key if key in ICONS else 'LINKS', x, y, size, color)
 
 
+def _list(page):
+    """The list of the menu that a page lies in: sim, look or open, or nothing for one that lies in none."""
+    if page in config_pages.PAGES:
+        return 'sim' if page == config_pages.SIM else config_pages.PAGES[page][4]
+    return "" if page == updater.KEY else 'open'
+
+
 def _rail(pen, x0, y0, x1, y1, ui):
     """The categories. Look and All Extensions open and fold, with what they hold indented below them."""
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.75), low=(1, 1, 1, 0.35))
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
     top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "SIM CONFIG", "\u74b0\u5883\u8a2d\u5b9a", ui)
-    folds, all_ = {w: _ease.setdefault(('AT', 'FOLD', w), float(now[w])) for w in ('look', 'open')}, extend.rows()
+    folds, all_ = {w: _ease.setdefault(('AT', 'FOLD', w), float(now[w])) for w in ('sim', 'look', 'open')}, extend.rows()
     pages = [(key, name, color, None, icon, 1.0, inside) for key, (name, _line, icon, color, inside) in config_pages.PAGES.items()]
-    rows = [p[:6] for p in pages if not p[6]] + [('look', "Look", CYAN, None, 'STATE', 1.0)]        # (page, name, color, state, symbol, how far it is open)
-    rows += [(*p[:4], {'icon': p[4], 'id': p[0]}, folds['look']) for p in pages if p[6] and folds['look'] > 0.01]
+    low_ = (top - y0 - 14 * ui) < 20 * ui * (len(pages) + len(all_) + 3)
+    if low_:                # a low editor only opens the list that the page lies in
+        folds = {w: float(w == _list(now['page'])) for w in folds}
+
+    def inside(which):
+        return [(*p[:4], {'icon': p[4], 'id': p[0]}, folds[which]) for p in pages if p[6] == which and folds[which] > 0.01]
+    # (page, name, color, state, symbol, how far it is open)
+    rows = [p[:6] for p in pages if p[0] == config_pages.SIM] + inside('sim') + [p[:6] for p in pages if p[0] == config_pages.PART] + [('look', "Look", CYAN, None, 'EYE', 1.0)] + inside('look')
     rows.append((None, "All Extensions", CYAN, None, 'PUZZLE', 1.0))
     if folds['open'] > 0.01:
         rows += [(r['id'], r['name'], color_of(r), extend.state(r), r, folds['open']) for r in all_]
@@ -120,10 +133,9 @@ def _rail(pen, x0, y0, x1, y1, ui):
     for key, title, color, state, sign, much in rows:
         child = isinstance(sign, dict)
         left = a + (20 * ui if child else 0)
-        head = {None: 'open', 'look': 'look'}.get(key)          # what a click on its arrow opens
+        head = {None: 'open', 'look': 'look', config_pages.SIM: 'sim'}.get(key)          # what a click on its arrow opens
         low, lit = high - tall * much + min(5 * ui, tall * 0.14) * much, _lit(('PAGE', key))
-        inside = now['page'] in config_pages.PAGES and config_pages.PAGES[now['page']][4] if head == 'look' else now['page'] not in {None, updater.KEY, *config_pages.PAGES}
-        chosen = now['page'] == key or bool(head) and not now[head] and inside
+        chosen = now['page'] == key or bool(head) and folds[head] < 0.5 and _list(now['page']) == head
         if low < y0:
             break
         pen.fade = much ** 2
@@ -147,7 +159,7 @@ def _rail(pen, x0, y0, x1, y1, ui):
             pen.circle(c - 18 * ui, middle + 4 * ui, 4 * ui, (*STATES[state][1], 1), 16)
         pen.fade = 1.0
         if much > 0.5:
-            pen.spot(left, low, c, high, *(('FOLD', head) if head == 'look' else ('PAGE', key)))
+            pen.spot(left, low, c, high, *(('PAGE', config_pages.FLUID) if head == 'look' and low_ else ('FOLD', head) if head == 'look' else ('PAGE', key)))
         if head:                                    # the arrow turns as the list folds
             glow, turn, r = _lit(('FOLD', head)), math.radians(-90 * folds[head]), 4.5 * ui
             x, y = c - 18 * ui, middle + 4 * ui
@@ -155,7 +167,8 @@ def _rail(pen, x0, y0, x1, y1, ui):
                 pen.circle(x, y, 10 * ui, (*CYAN, 0.22 * glow), 20)
             pen.line([(x + r * (px * math.cos(turn) - py * math.sin(turn)), y + r * (px * math.sin(turn) + py * math.cos(turn))) for px, py in ((-0.5, 1), (0.6, 0), (-0.5, -1))],
                      (*_mix(CYAN, INK, 0.3 + 0.4 * glow), 1))
-            pen.spot(c - 32 * ui, low, c, high, 'FOLD', head)
+            if not low_:
+                pen.spot(c - 32 * ui, low, c, high, 'FOLD', head)
             stem = low
         high -= tall * much
 
@@ -332,12 +345,48 @@ def _detail(under, over, body, front, row, room, region, ui):
     count, gap = max(min(int((right - left) / (330 * ui)), 3), 1), 18 * ui
     count = min(count, len(blocks := _blocks(front, row, state, color, lambda n: (right - left - gap * (n - 1)) / n, count, ui, region, (y0, high))))
     each = (right - left - gap * (count - 1)) / count
-    tall = guide.columns(body, front, blocks, left, each, gap, count, y0, high, age, now['scroll'], ui)
+    head = _chain(body, front, row['id'], left, right, high + now['scroll'], (y0, high), color, ui, _smooth(age / 0.4))
+    tall = head + guide.columns(body, front, blocks, left, each, gap, count, y0, high, age, now['scroll'] - head, ui)
     now['most'] = max(tall + 30 * ui - (high - y0), 0.0)
     box = left - 10 * ui, y0, x1, high + 6 * ui
     front.cut(box)
     scroll_bar(now, over, x1, y0, high, ui)
     return box
+
+
+def _chain(under, over, key, x0, x1, y1, view, color, ui, come):
+    """How a field works, from left to right, above the panels of its page. Returns how much height it takes."""
+    steps = help_text.CHAINS.get(key)
+    each = (x1 - x0) / len(steps) if steps else 0
+    if each < 96 * ui:
+        return 0.0
+    size, room = 9.5 * ui, min(each - 24 * ui, 230 * ui)
+    notes = [over.wrap(s[2], size, room) for s in steps]
+    tall = (106 + 13 * max(map(len, notes))) * ui
+    low, r = y1 - tall, 23 * ui
+    if y1 < view[0] or low > view[1]:
+        return tall + 18 * ui
+    under.fade = over.fade = come
+    holo.panel(under, x0, low, x1, y1, color, ui, 0.0, 12, fill=0.05)
+    y = y1 - 38 * ui
+    for k, (icon, name, _note_, *goes) in enumerate(steps):
+        x = x0 + each * (k + 0.5)
+        page = goes[0] if goes else None
+        lit = _lit(('PAGE', page)) if page else 0.0
+        if k + 1 < len(steps):
+            a, b = x + r + 7 * ui, x + each - r - 7 * ui
+            holo.beam(under, [(a, y), (b, y)], color, ui, 0.25)
+            under.line([((a + b) / 2 - 4 * ui, y + 6 * ui), ((a + b) / 2 + 3 * ui, y), ((a + b) / 2 - 4 * ui, y - 6 * ui)], (*_mix(color, INK, 0.2), 0.9))
+        holo.cell(under, x, y, r, color, max(lit, 0.12), 0.0, 0.26)
+        over.icon(icon, x - 10 * ui, y - 10 * ui, 20 * ui, (*_mix(INK, color, 0.5), 1))
+        name = over.fit(name, 11.5 * ui, each - 10 * ui, 0, True)
+        over.text(x - over.wide(name, 11.5 * ui, 0, True) / 2, y - 44 * ui, name, 11.5 * ui, (*INK, 1), True)
+        for n, line in enumerate(notes[k]):
+            over.text(x - over.wide(line, size) / 2, y - (59 + 13 * n) * ui, line, size, (*_mix(SOFT, INK, 0.2), 1))
+        if page:
+            over.spot(x - each / 2 + 6 * ui, low + 4 * ui, x + each / 2 - 6 * ui, y1 - 4 * ui, 'PAGE', page)
+    under.fade = over.fade = 1.0
+    return tall + 18 * ui
 
 
 def _blocks(front, row, state, color, width, count, ui, region, view):
@@ -497,6 +546,16 @@ def click(context, action, what):
                 go(what)
         elif action == 'FOLD':
             now[what] = not now[what]
+        elif action == 'SELECT':
+            obj = context.scene.objects.get(what)
+            if obj and context.mode == 'OBJECT' and obj.visible_get():
+                for other in context.selected_objects:
+                    other.select_set(False)
+                obj.select_set(True)
+                context.view_layer.objects.active = obj
+                go(config_pages.PART)
+            else:
+                say(f"{what} can't be selected now. It is hidden, or Blender is not in Object Mode", True)
         elif action == 'LIVE':
             net = context.scene.flow_net
             net.live = not net.live
@@ -555,8 +614,8 @@ def show(context, page=None, area=None):
         now['opened'] = now['clock']
     if page:
         go(page)
-    if now['page'] in config_pages.PAGES and config_pages.PAGES[now['page']][4]:
-        now['look'] = True
+    if now['page'] in config_pages.PAGES and _list(now['page']):
+        now[_list(now['page'])] = True
     return True
 
 

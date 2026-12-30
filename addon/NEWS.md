@@ -1,5 +1,12 @@
 # What is new
 
+## 0.35.0
+- Sim Config is made for someone who opens it for the first time. The simulation has a page for each field: Electricity, Fluids, Chemistry and Structure, besides Connections, and Accuracy and Speed. Each page begins with a picture of how that field works, lists its parts in your scene and explains the words that it uses.
+- Every setting of the simulation, of a part and of a structure has a symbol, says in plain words what it does, and when to change it.
+- Simulation, the first page, shows the four steps from a mesh to a result. The speed of time can be picked as a minute, an hour or a day for each second of playback.
+- Selected Part sorts its settings into what it does, limits, losses, size and direction. The types of parts are grouped by what they are for, and each value has its name.
+- In a low editor, the menu of Sim Config opens only the list that you are in, so that nothing is cut off.
+
 ## 0.34.0
 - Extensions can add pages of their own to every tab: Network, Breadboard, Oscilloscope, Parts Guide, Chemistry, Structure and Modules. They stand under Extensions in the menu at the left, or in the header where there is no room for a menu. They can also add panels beside the settings of a selected piece or part.
 - New extension that comes with SimBlend: Prices. Structure > Cost tells what the material of a structure costs, by piece and by material. Each listed price has its source and month, and you can type your own over it.

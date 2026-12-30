@@ -13,7 +13,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, display, examples, extend, extend_view, field, fix, geometry, grow, leads, live, loads, loads_view, look, matter, mend, \
+from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, display, examples, extend, extend_view, field, fix, geometry, grow, help_text, leads, live, loads, loads_view, look, matter, mend, \
     model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, stepdown, styles, sun, tags, guide, \
     workspace
 from .pace import timed
@@ -630,6 +630,18 @@ class FlowNet(bpy.types.PropertyGroup):
     fluid_carriers: PointerProperty(type=bpy.types.Object)
     summary: StringProperty()
     warnings: StringProperty()
+
+
+def _tooltips():
+    """What Blender shows on hover, for the settings that would show nothing."""
+    for kind, group in (('PART', FlowPart), ('', FlowNet)):
+        for name, prop in group.__annotations__.items():
+            text = help_text.SETTINGS.get((kind, name)) or help_text.SETTINGS.get(name)
+            if text and 'default' in prop.keywords and not prop.keywords.get('description'):
+                prop.keywords['description'] = text[1].rstrip(".")
+
+
+_tooltips()
 
 
 def add_starters(net):
