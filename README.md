@@ -9,7 +9,7 @@ The user guide is [addon/README.md](addon/README.md), and the scripting guide is
 | Folder | Contents |
 |---|---|
 | `addon/` | The add-on itself |
-| `addon/extensions/` | Aquaponics, SimBlend Controller and SimBlend Assistant |
+| `addon/extensions/` | Aquaponics, Prices, SimBlend Controller and SimBlend Assistant |
 | `tests/` | The tests, from 0.20.0 on. They need a built zip and Blender |
 | `tools/` | The script that builds the zip |
 | `aquaponics_data/` | The aquaponics data set as it was first made |
@@ -42,5 +42,5 @@ that changes are easy to follow.
 ## Run the tests
 
 ```
-python tests/run_tests.py --blender <path to blender> --zip dist/simblend-0.33.0.zip
+python tests/run_tests.py --blender <path to blender> --zip dist/simblend-0.34.0.zip
 ```
