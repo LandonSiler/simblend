@@ -1,4 +1,4 @@
-# SimBlend 0.30.0
+# SimBlend 0.31.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.30.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.31.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -811,13 +811,14 @@ changes and you see what it is. Scripts and add-ons can also build, change, simu
 
 The **Structure** tab shows how much of their strength beams, columns, slabs and walls use.
 
-The list at the left has four pages, with all pieces and how hard they work below them:
+The list at the left has five pages, with all pieces and how hard they work below them:
 
 - **Results** shows the bending, the forces and the numbers of the piece that you click.
 - **Add a Piece** has columns, beams, slabs, walls, loads and two examples. A click builds one onto the selected piece: a beam lies down on a column, a
   column goes below a beam or slab with the length that fits, and everything else stands on top. **Goes Where It Fits** at the top switches to the 3D
   cursor instead. **My Own Meshes** takes the meshes that you selected in the 3D view.
 - **Selected Piece** changes its material, size, loads and joints, duplicates it, leaves it out or deletes it.
+- **Theory Materials** holds printed plastics: what was measured, its sources, and your own test results.
 - **Settings** holds what is shown, what counts as a load, the ground and the accuracy.
 
 Pieces that touch are joined. What stands on the ground is held by it, as a column on its footing.
@@ -836,6 +837,23 @@ hard it is: a hard floor, gravel, silty sand, clay or soft clay. The soils come 
 | Wood | Douglas fir, southern pine, spruce-pine-fir, glulam 24F-V4 | NDS |
 | Reinforced concrete | 3,000, 4,000 and 6,000 psi | ACI 318 |
 | Masonry without steel | Clay brick, concrete block with filled cores | TMS 402 |
+
+**Theory materials**
+
+PLA and PETG from a filament printer and Anycubic's plant-based resin have no building code, so they stand apart. Every number was measured and names its source, which you can
+open from the page. Nothing is guessed: what no one measured says so, and is counted with a value that is on the safe side.
+
+- Each strength is a range, from the weakest to the strongest average found for solid prints. A piece shows how much of its **breaking** strength it uses as a weak print and as a strong
+  one. **Count With** picks the end that the colors and the bending follow. There is no safety margin in these numbers.
+- **How it is printed** matters most: along the layers or across them for PLA and PETG, and the layer height for resin.
+- **Add a result** takes your own bend, pull or press tests, or a known value. For a bend test, lay a printed bar on two supports, hang weight on its middle, and enter how far it
+  went down and where it broke. Strength is 3 F L / (2 b d^2) and stiffness F L^3 / (4 b d^3 s), as in ASTM D790.
+- One or two results can only widen the range. From three on they replace it: the range is then where 95% of your next prints should lie (the prediction interval of the NIST handbook, on logarithms).
+- With five strengths and three stiffnesses, **Move to the Main List** puts the plastic beside steel and wood. It then counts with the low end of your range.
+- Results are saved in the file and on your computer, so **Get My Saved Results** brings them into another scene.
+- Not counted: heat, sunlight, hollow infill, notches, and how long the load stays. Plastic under a lasting load goes on bending. In one study printed PLA under 15 MPa broke after
+  1.2 to 2.3 hours, and a piece that is pulled harder than that says **Not for long**. For PETG and the resin I found no such numbers.
+- Between and across the layers, shear is counted with 58% of the strength when pulled (von Mises), and columns with Johnson's and Euler's formulas.
 
 A long mesh works as a beam or column, a flat one as a slab or wall. The cross-section is measured from the mesh, so an I-beam or a tube
 counts as what it is. The colors in the 3D view go from ice blue over violet to pink at 100% of the allowed strength, and orange beyond it. The bending is

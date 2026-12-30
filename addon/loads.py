@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Structures in the scene: which meshes carry, what they are made of, and the answer as colors and bending in the 3D view."""
+import json
 import math
+import os
 import time
 
 import bpy
 import numpy as np
 from bpy.app.handlers import persistent
-from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from mathutils import Matrix, Vector
 
-from . import building, masses, pace, statics
+from . import building, masses, pace, statics, theory
 from .masses import FOOT, INCH, LB, PSF
 
 G = 9.80665
@@ -75,7 +77,12 @@ def _sized(which, factor):
 class FlowLoad(bpy.types.PropertyGroup):
     use: EnumProperty(name="Use", items=USES, default='NONE', update=_touch)
     material: EnumProperty(name="Material", default='STEEL', update=_touch,
-                           items=[(k, masses.MATERIALS[k].name, masses.MATERIALS[k].note, 0, list(masses.MATERIALS).index(k)) for k in masses.ORDER])
+                           items=[(k, masses.MATERIALS[k].name, masses.MATERIALS[k].note, 0, list(masses.MATERIALS).index(k)) for k in masses.ORDER]
+                           + [(k, p.name, p.about, 0, 100 + n) for n, (k, p) in enumerate(theory.PLASTICS.items())])
+    way: IntProperty(name="How It Is Printed", min=0, max=9, update=_touch)
+    grade: EnumProperty(name="Count With", default='LOW', update=_touch, items=(
+        ('LOW', "Weaker Print", "The lower end of what was measured. Colors and bending in the 3D view follow this choice"),
+        ('HIGH', "Stronger Print", "The upper end of what was measured. Colors and bending in the 3D view follow this choice")))
     pinned: BoolProperty(name="Hinged Ends", default=False, update=_touch,
                          description="Its joints can turn, as with a single bolt or nails. Otherwise they are stiff, as when welded or cast")
     floor: EnumProperty(name="Used As", default='NONE', items=[(a, b, c or b) for a, b, c, _d in FLOORS], update=_fill_floor,
@@ -94,10 +101,152 @@ class FlowLoad(bpy.types.PropertyGroup):
     force_kn: FloatProperty(name="Force (kN)", **_measured('force', 1000))
     long_ft: FloatProperty(name="Length (ft)", **_sized(0, FOOT))
     long_m: FloatProperty(name="Length (m)", **_sized(0, 1))
+    long_in: FloatProperty(name="Length (in)", **_sized(0, INCH))
+    long_mm: FloatProperty(name="Length (mm)", **_sized(0, 0.001))
+    wide_in: FloatProperty(name="Width (in)", **_sized(1, INCH))
+    wide_mm: FloatProperty(name="Width (mm)", **_sized(1, 0.001))
     wide_ft: FloatProperty(name="Width (ft)", **_sized(1, FOOT))
     wide_m: FloatProperty(name="Width (m)", **_sized(1, 1))
     deep_in: FloatProperty(name="Thickness (in)", **_sized(2, INCH))
     deep_mm: FloatProperty(name="Thickness (mm)", **_sized(2, 0.001))
+
+
+class FlowTest(bpy.types.PropertyGroup):
+    """One test of a printed piece that the user did. SI units."""
+    plastic: EnumProperty(name="Plastic", items=[(k, p.name, p.about) for k, p in theory.PLASTICS.items()])
+    way: IntProperty(name="How It Was Printed", min=0, max=9)
+    kind: EnumProperty(name="Test", items=(
+        ('BEND', "Bend Test", "Lay a printed bar on two supports and hang weight on its middle. Gives strength and stiffness"),
+        ('PULL', "Pull Test", "Hang weight on a printed strip until it tears"),
+        ('PRESS', "Press Test", "Press a short printed block until it gives way"),
+        ('KNOWN', "Known Value", "A strength or stiffness from a data sheet or a test lab")))
+    what: EnumProperty(name="Value Of", items=[(k, name, "") for k, name in theory.NAMES.items()])
+    wide: FloatProperty(default=0.0127, min=0.0)          # m
+    thick: FloatProperty(default=0.00635, min=0.0)        # m
+    long: FloatProperty(default=0.1016, min=0.0)           # m
+    broke: FloatProperty(min=0.0)                       # kg
+    load: FloatProperty(min=0.0)                        # kg
+    sag: FloatProperty(min=0.0)                         # m
+    value: FloatProperty(min=0.0)                       # Pa
+    wide_in: FloatProperty(name="Width (in)", **_measured('wide', INCH))
+    wide_mm: FloatProperty(name="Width (mm)", **_measured('wide', 0.001))
+    thick_in: FloatProperty(name="Thickness (in)", **_measured('thick', INCH))
+    thick_mm: FloatProperty(name="Thickness (mm)", **_measured('thick', 0.001))
+    long_in: FloatProperty(name="Between the Supports (in)", **_measured('long', INCH))
+    long_mm: FloatProperty(name="Between the Supports (mm)", **_measured('long', 0.001))
+    broke_lb: FloatProperty(name="Broke at (lb)", description="0 if you did not break it", **_measured('broke', 0.45359237))
+    broke_kg: FloatProperty(name="Broke at (kg)", description="0 if you did not break it", **_measured('broke', 1))
+    load_lb: FloatProperty(name="With This Weight (lb)", description="A smaller weight, for the stiffness", **_measured('load', 0.45359237))
+    load_kg: FloatProperty(name="With This Weight (kg)", description="A smaller weight, for the stiffness", **_measured('load', 1))
+    sag_in: FloatProperty(name="Its Middle Went Down by (in)", **_measured('sag', INCH))
+    sag_mm: FloatProperty(name="Its Middle Went Down by (mm)", **_measured('sag', 0.001))
+    value_psi: FloatProperty(name="Value (psi)", **_measured('value', masses.PSI))
+    value_mpa: FloatProperty(name="Value (MPa)", **_measured('value', 1e6))
+
+
+TEST = 'plastic', 'way', 'kind', 'what', 'wide', 'thick', 'long', 'broke', 'load', 'sag', 'value'
+
+
+def found_in(test):
+    """{what: Pa} that a test tells."""
+    return theory.measured(test.kind, test.wide, test.thick, test.long, test.broke * 9.80665, test.load * 9.80665, test.sag, test.what, test.value)
+
+
+def tests(scene):
+    return [(t.plastic, t.way, found_in(t)) for t in scene.flow_loads.tests]
+
+
+def proved(scene, key, way):
+    return f"{key}:{way}" in scene.flow_loads.proved.split()
+
+
+def stuff_of(scene, load, some=None):
+    """What a piece is made of: the name of a material, or for a printed plastic the Material that its range and the user's tests give."""
+    if load.material not in theory.PLASTICS:
+        return load.material
+    way = min(load.way, len(theory.PLASTICS[load.material].ways) - 1)
+    return theory.stuff(load.material, way, load.grade, tests(scene) if some is None else some, proved(scene, load.material, way))
+
+
+# The user's results are in the scene, so that a file gives the same answer everywhere, and in one file on the computer for the next scene
+
+def _shelf_file():
+    return os.path.join(bpy.utils.user_resource('DATAFILES', path="flow_modules", create=True), "materials", "tests.json")
+
+
+def saved_tests():
+    """(list of dicts, list of what is in the main list) that are saved on this computer."""
+    try:
+        with open(_shelf_file(), encoding="utf-8") as file:
+            told = json.load(file)
+        rows = [{k: r[k] for k in TEST} for r in told['tests'] if r['plastic'] in theory.PLASTICS]
+        return rows, [str(p) for p in told.get('proved', [])]
+    except (OSError, ValueError, KeyError, TypeError):
+        return [], []
+
+
+def _save_tests(rows, main):
+    path = _shelf_file()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w", encoding="utf-8") as file:
+        json.dump({'format': "simblend_tests", 'version': 1, 'tests': rows, 'proved': main}, file, indent=1)
+    os.replace(path + ".new", path)
+
+
+def _row(test):
+    return {k: round(v, 9) if isinstance(v := getattr(test, k), float) else v for k in TEST}
+
+
+def add_test(scene, row, save=True):
+    made = scene.flow_loads.tests.add()
+    for k in TEST:
+        setattr(made, k, row[k])
+    if save:
+        rows, main = saved_tests()
+        _save_tests([*rows, _row(made)], main)
+    now['touched'] = True
+    return made
+
+
+def drop_test(scene, index):
+    row = _row(scene.flow_loads.tests[index])
+    scene.flow_loads.tests.remove(index)
+    rows, main = saved_tests()
+    if row in rows:
+        rows.remove(row)
+        _save_tests(rows, main)
+    now['touched'] = True
+
+
+def unused_tests(scene):
+    """Saved results that this scene does not have."""
+    have, out = [_row(t) for t in scene.flow_loads.tests], []
+    for row in saved_tests()[0]:
+        if row in have:
+            have.remove(row)
+        else:
+            out.append(row)
+    return out
+
+
+def take_tests(scene):
+    for row in (rows := unused_tests(scene)):
+        add_test(scene, row, False)
+    for one in saved_tests()[1]:
+        key, _colon, way = one.partition(":")
+        if key in theory.PLASTICS and way.isdigit() and theory.ready(key, int(way), tests(scene))[0]:
+            prove(scene, key, int(way), True, False)
+    return len(rows)
+
+
+def prove(scene, key, way, on, save=True):
+    """Move a plastic to the main list, or back to theory."""
+    s, one = scene.flow_loads, f"{key}:{way}"
+    s.proved = " ".join([p for p in s.proved.split() if p != one] + ([one] if on else []))
+    if save:
+        rows, main = saved_tests()
+        _save_tests(rows, [p for p in main if p != one] + ([one] if on else []))
+    now['touched'] = True
 
 
 def _switch(self, _context):
@@ -113,6 +262,9 @@ class FlowLoads(bpy.types.PropertyGroup):
     place: EnumProperty(name="New Pieces Go", default='FIT', items=(
         ('FIT', "Where They Fit", "A beam lies down on the selected column, a column goes below the selected beam or slab and gets as long as it has to be"),
         ('CURSOR', "At the 3D Cursor", "Where you put the 3D cursor")))
+    tests: CollectionProperty(type=FlowTest)
+    draft: PointerProperty(type=FlowTest)
+    proved: StringProperty()                            # plastics with enough of the user's results, as "PLA:0 PETG:1"
     metric: BoolProperty(name="Metric Units", default=False, update=lambda s, c: redraw())
     own_weight: BoolProperty(name="Own Weight", default=True, update=_touch, description="The structure also carries itself")
     fluids: BoolProperty(name="Weigh the Tanks", default=True, update=_touch,
@@ -180,6 +332,7 @@ def _read(scene):
     s = scene.flow_loads
     unit = scene.unit_settings.scale_length or 1.0
     depsgraph = bpy.context.evaluated_depsgraph_get()
+    done = tests(scene)
     pieces, pushes, key = [], [], [s.own_weight, s.ground, s.soil, s.level, s.side, s.side_angle, s.detail, unit]
     for o in members(scene):
         if not o.visible_get() and o.hide_get():
@@ -193,8 +346,10 @@ def _read(scene):
         points, tris, turn = _mesh(o, depsgraph, unit)
         if len(points) < 4:
             continue
-        key.append((o.name, l.use, l.material, l.pinned, l.area, l.line, points.tobytes()))
-        pieces.append((o.name, points, tris, turn, dict(kind=l.use, material=l.material, pinned=l.pinned, area_load=l.area, line_load=l.line, mass=l.mass)))
+        stuff = stuff_of(scene, l, done)
+        print_ = () if isinstance(stuff, str) else (l.way, stuff.weak, stuff.name, *(getattr(m, k) for m in (stuff, stuff.other) for k in ('e', 'pull', 'push', 'bend')))
+        key.append((o.name, l.use, l.material, print_, l.pinned, l.area, l.line, points.tobytes()))
+        pieces.append((o.name, points, tris, turn, dict(kind=l.use, material=stuff, pinned=l.pinned, area_load=l.area, line_load=l.line, mass=l.mass)))
     if pieces:
         from . import geometry
         for o in tanks(scene):
@@ -290,11 +445,36 @@ def say(kind, value, metric):
     return f"{'0' if float(text.replace(',', '')) == 0 else text} {unit}"
 
 
+def ends(p):
+    """The share of its breaking strength that a printed piece uses as a weak print and as a strong one."""
+    return max(p.use, p.use_other), min(p.use, p.use_other)
+
+
+def _pulled(p):
+    return float(p.stress_high.max()) if p.kind == 'BEAM' else float(p.stress.max())
+
+
+def limit(p):
+    """In words, what 100% means. Building codes keep a margin, and for printed plastic there is no code."""
+    return "breaking strength" if p.stuff.theory else "allowed strength"
+
+
 def verdict(p, b):
     """(short, a sentence) on how a piece does."""
     spare = p.stuff.spare
     if p.name in b.loose:
         return "Not held", "Nothing keeps it in place. Let it touch a column, a wall or the ground"
+    if p.stuff.theory:
+        weak, strong = ends(p)
+        tested = p.stuff.name.endswith("tested")
+        if strong > 1:
+            return "Breaks", "Even a strong print would break" + ("" if tested else ", by theory")
+        if weak > 1:
+            return "Depends", "A strong print holds this, a weak one breaks"
+        if p.stuff.lasts and _pulled(p) >= p.stuff.lasts[0]:
+            return "Not for long", "It holds at first. " + p.stuff.lasts[1]
+        return ("Holds", "Even a weak print holds this" if weak < 0.5 else "It holds, but a weak print has little to spare") if p.stuff.lasts \
+            else ("Holds", ("Even a weak print holds this" if weak < 0.5 else "It holds, but a weak print has little to spare") + ". How long is not known")
     if p.use < 0.5 and getattr(p, 'lifts', False):
         return "Strong", "It has plenty of strength left. A part of it lifts off the ground"
     if p.use < 0.5 and getattr(p, 'rests', None) and not p.free:
@@ -316,6 +496,8 @@ def advice(p, b):
         return ""
     if p.name in b.loose:
         return "Move it until it touches, or turn off Hinged Ends"
+    if p.stuff.theory and p.stuff.across:
+        return "Print it lying down, so that the load runs along the layers. That is where a print is strongest"
     if p.kind == 'PLATE':
         return "Make it thicker: twice as thick is four times as strong. Or put a beam under it"
     if p.slide_use > 0.95 * p.use:
@@ -500,7 +682,7 @@ def draw_scale():
     bad = bool(b.loose) or b.use > 1
     tone = tuple(shade(1.0 if bad else 0.4))
     holo.panel(pen, left, low, left + wide, low + tall, tone, ui, 0.3, 10, deep=False)
-    title = f"{len(b.loose)} not held" if b.loose else f"Uses {b.use:.0%} of the allowed strength"
+    title = f"{len(b.loose)} not held" if b.loose else f"Uses {b.use:.0%} of the {limit(worst)}"
     pen.text(left + 14 * ui, low + tall - 22 * ui, pen.fit(title, 12 * ui, wide - 28 * ui, 0, True), 12 * ui, (*guide.INK, 1), True)
     line = f"{b.loose[0]} touches nothing that holds it" if b.loose else "Nothing bends" if b.sway < 1e-8 \
         else f"{worst.name} works hardest. Bend drawn {larger(scene.flow_loads, b):,.0f}x"
@@ -509,7 +691,7 @@ def draw_scale():
     each = (wide - 28 * ui) / n
     for k in range(n):
         pen.box(a + k * each, low + 20 * ui, a + (k + 1) * each + 0.5, low + 27 * ui, (*shade(1.25 * (k + 0.5) / n), 1))
-    for share, text in ((0, "0"), (0.5, "50%"), (1.0, "Allowed")):
+    for share, text in ((0, "0"), (0.5, "50%"), (1.0, "Breaks" if worst.stuff.theory else "Allowed")):
         x = a + share / 1.25 * n * each
         pen.line([(x, low + 17 * ui), (x, low + 29 * ui)], (*guide.INK, 0.6))
         pen.text(x - (0 if not share else pen.wide(text, 8 * ui) / 2), low + 7 * ui, text, 8 * ui, (*guide.INK, 0.9))
@@ -655,6 +837,8 @@ def result(scene):
     pieces = {}
     for p in b.solid:
         row = {'kind': p.word, 'material': p.stuff.name, 'use': round(p.use, 4), 'verdict': verdict(p, b)[0], 'advice': advice(p, b), 'kg': round(p.weight, 3), 'bends_mm': round(p.sag * 1000, 4)}
+        if p.stuff.theory:
+            row.update(theory=True, use_of="its breaking strength, no margin", use_weak_print=round(ends(p)[0], 4), use_strong_print=round(ends(p)[1], 4))
         if p.kind == 'BEAM':
             row.update(length_m=round(p.long, 4), moment_nm=round(float(np.hypot(p.force[4], p.force[5]).max()), 3), shear_n=round(float(np.hypot(p.force[1], p.force[2]).max()), 3),
                        axial_n=round(float(p.force[0][np.abs(p.force[0]).argmax()]), 3), stress_mpa=round(float(max(p.stress_high.max(), -p.stress_low.min())) / 1e6, 4))
@@ -688,10 +872,12 @@ PROFILES = {
     'JOIST': ("Lumber 2x10", _box(1.5, 9.25), None, 12, False, 'FIR'),
     'POST': ("Lumber Post 4x4", _box(3.5, 3.5), None, 8, True, 'FIR'),
     'GLULAM': ("Glued Beam 5x12", _box(5.125, 12), None, 20, False, 'GLULAM'),
+    'PRINT': ("Printed Bar", _box(1, 0.5), None, 8 / 12, False, 'PLA'),
     'PILLAR': ("Concrete Column 12x12", _box(12, 12), None, 10, True, 'CONCRETE'),
 }
 FLATS = {'SLAB': ("Concrete Slab", (16 * FOOT, 12 * FOOT, 6 * INCH), 'CONCRETE'), 'WALL': ("Brick Wall", (12 * FOOT, 8 * INCH, 9 * FOOT), 'BRICK'),
-         'DECK': ("Wood Deck", (12 * FOOT, 8 * FOOT, 1.5 * INCH), 'FIR'), 'PLATE': ("Steel Plate", (4 * FOOT, 4 * FOOT, 0.375 * INCH), 'MILD')}
+         'DECK': ("Wood Deck", (12 * FOOT, 8 * FOOT, 1.5 * INCH), 'FIR'), 'PLATE': ("Steel Plate", (4 * FOOT, 4 * FOOT, 0.375 * INCH), 'MILD'),
+         'TILE': ("Printed Plate", (6 * INCH, 6 * INCH, 0.25 * INCH), 'PLA')}
 
 
 # What there is to add, in the order of building: (title, icon of Blender, [(key, name, what for)])
@@ -699,6 +885,7 @@ SHELF = (
     ("Columns", 'EMPTY_SINGLE_ARROW', (('W8', "Steel Column", "W8x31, 10 ft"), ('TUBE', "Steel Tube", "4 x 4 x 1/4 in, 8 ft"), ('POST', "Lumber Post", "4x4, 8 ft"), ('PILLAR', "Concrete Column", "12 x 12 in, 10 ft"))),
     ("Beams", 'MESH_CUBE', (('W12', "Steel Beam", "W12x26, 16 ft"), ('JOIST', "Lumber Joist", "2x10, 12 ft"), ('GLULAM', "Glued Beam", "5x12, 20 ft"))),
     ("Slabs and Walls", 'MESH_PLANE', (('SLAB', "Concrete Slab", "16 x 12 ft, 6 in thick"), ('DECK', "Wood Deck", "12 x 8 ft"), ('PLATE', "Steel Plate", "4 x 4 ft, 3/8 in thick"), ('WALL', "Brick Wall", "12 x 9 ft"))),
+    ("3D Printed", 'MOD_BUILD', (('PRINT', "Printed Bar", "8 x 1 x 1/2 in, PLA"), ('TILE', "Printed Plate", "6 x 6 in, 1/4 in thick, PLA"))),
     ("Loads", 'IMPORT', (('WEIGHT', "Weight", "220 lb that you can change"), ('PUSH', "Push", "A force from any side"))),
 )
 
@@ -743,7 +930,7 @@ def _put(context, name, mesh, at, use, material=None, **more):
     obj.flow_load.use = use
     if material:
         obj.flow_load.material = material
-        obj.color = (*masses.MATERIALS[material].color, 1)
+        obj.color = (*(theory.PLASTICS.get(material) or masses.MATERIALS[material]).color, 1)
     for key, value in more.items():
         setattr(obj.flow_load, key, value)
     return obj
@@ -831,7 +1018,7 @@ def fit(context, key):
                 return found, span[2], False, False
         else:
             foot = [mid[0], mid[1], high[2]]
-            if key in {'SLAB', 'DECK', 'PLATE'}:        # over the whole frame, if there is one
+            if key in {'SLAB', 'DECK', 'PLATE', 'TILE'}:        # over the whole frame, if there is one
                 same = [(l, h) for l, h in boxes if abs(h[2] - high[2]) < 0.02 and (l[2] > level + 0.05 or h[2] - l[2] > 1)]
                 if len(same) > 1:
                     l, h = np.min([row[0] for row in same], 0), np.max([row[1] for row in same], 0)
@@ -1020,7 +1207,7 @@ class FLOW_OT_load_copy(_InObjectMode, bpy.types.Operator):
         a = context.object.flow_load
         for o in context.selected_objects:
             if o != context.object:
-                for key in ('use', 'material', 'pinned', 'area', 'line', 'mass', 'force'):
+                for key in ('use', 'material', 'way', 'grade', 'pinned', 'area', 'line', 'mass', 'force'):
                     setattr(o.flow_load, key, getattr(a, key))
         return {'FINISHED'}
 
@@ -1072,7 +1259,7 @@ class FLOW_MT_load_add(bpy.types.Menu):
             col.operator("flow_sim.load_example", text=name, icon='PRESET').kind = key
 
 
-CLASSES = (FlowLoad, FlowLoads, FLOW_OT_load_add, FLOW_OT_load_example, FLOW_OT_load_use, FLOW_OT_load_copy, FLOW_OT_load_do, FLOW_MT_load_add)
+CLASSES = (FlowLoad, FlowTest, FlowLoads, FLOW_OT_load_add, FLOW_OT_load_example, FLOW_OT_load_use, FLOW_OT_load_copy, FLOW_OT_load_do, FLOW_MT_load_add)
 _handles = []
 
 

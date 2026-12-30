@@ -1,5 +1,12 @@
 # What is new
 
+## 0.31.0
+- Structure: Theory Materials, a page for printed plastics that no building code covers: PLA, PETG and plant-based resin. Each strength is a range from a weak to a strong print, measured, with links to its sources.
+- Pieces of plastic show how much of their breaking strength they use as a weak and as a strong print, by the way they are printed.
+- Add your own bend, pull and press tests. From three results on they replace the published range, in the numbers and in the 3D view. With enough of them, the plastic can move to the main list.
+- Add a Piece has a printed bar and a printed plate, and small pieces are measured in inches or millimeters.
+- Structure: a hinged beam on a rock or another fixed support no longer counts as loose.
+
 ## 0.30.0
 - The sidebar of the 3D view has one short page, Sim, instead of Sim and Look: run and check, the main settings of the selected part, and the look.
 - Everything else moved into the tabs. Sim Config now has pages for Simulation, Selected Part, Fluid, Electricity and Labels, with sliders, color fields and explanations.

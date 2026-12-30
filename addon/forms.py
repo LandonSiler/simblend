@@ -108,6 +108,38 @@ class Form:
                 for dx, k, text, icon, action, what in rows:
                     self.button(front, x + dx, y - (28 + 32 * k) * ui, text, icon, action, what, ui, tone)
             return (38 + 32 * y) * ui, paint
+        if kind == 'RANGE':                 # from a lowest to a highest value: (title, low, high, end of the scale, single values, text, note, whether they are the user's)
+            _k, title, low, high, top, dots, text, note, own_ = one
+            glow = GREEN if own_ else tone
+
+            def paint(x, y, _right):
+                front.text(x, y - step + 2 * ui, title, size, (*INK, 1), True)
+                front.text(x + wide - front.wide(text, size, 0, True), y - step + 2 * ui, text, size, (*_mix(glow, INK, 0.45), 1), True)
+                line, a, b = y - step - 11 * ui, x + wide * low / top, x + wide * high / top
+                front.box(x, line - 3.5 * ui, x + wide, line + 3.5 * ui, (*_mix(WHITE, GREY, 0.28), 1), 3.5 * ui)
+                a, b = min(a, b - 5 * ui), max(b, a + 5 * ui)
+                front.box(a - 3 * ui, line - 6.5 * ui, b + 3 * ui, line + 6.5 * ui, (*glow, 0.18), 6.5 * ui)
+                front.fan([(a, line - 3.5 * ui), (b, line - 3.5 * ui), (b, line + 3.5 * ui), (a, line + 3.5 * ui)], (*glow, 1), low=(*_mix(glow, WHITE, 0.45), 1))
+                for end in (a, b):
+                    front.box(end - 1 * ui, line - 7 * ui, end + 1 * ui, line + 7 * ui, (*_mix(glow, INK, 0.35), 1))
+                for value in dots:
+                    at = x + wide * min(value / top, 1)
+                    front.circle(at, line, 4.5 * ui, (*WHITE, 1), 16)
+                    front.circle(at, line, 3 * ui, (*WARM, 1), 14)
+                front.text(x, line - 21 * ui, note, 9 * ui, (*SOFT, 1))
+            return step + 41 * ui, paint
+        if kind == 'TESTED':                # a result of the user, and a button that removes it: (number, title, what it tells)
+            lines = front.wrap(one[3], 10 * ui, wide - 40 * ui)
+
+            def paint(x, y, _right):
+                front.text(x, y - step + 3 * ui, one[2], size, (*INK, 1), True)
+                for k, line in enumerate(lines):
+                    front.text(x, y - step - (12 + 14 * k) * ui, line, 10 * ui, ink)
+                a, low, lit = x + wide - 26 * ui, y - 28 * ui, self.lit(('TEST_DROP', one[1]))
+                front.box(a, low, a + 24 * ui, low + 24 * ui, (*_mix(WHITE, WARM, 0.35 * lit), 1), 12 * ui, (*WARM, 0.9))
+                front.icon('MINUS', a + 7.5 * ui, low + 7.5 * ui, 9 * ui, (*INK, 1))
+                front.spot(a, low, a + 24 * ui, low + 24 * ui, 'TEST_DROP', one[1])
+            return step + (12 + 14 * len(lines)) * ui, paint
         if kind == 'CHIPS':                 # ready-made choices: (title, [(text, whether it is on, action, what)])
             rows, x, y = [], 0.0, 0
             for text, on, action, what in one[2]:

@@ -166,6 +166,7 @@ class Building:
 
     def _shapes(self):
         for p in self.solid:
+            p.edge = set()
             p.bed, p.more, p.rows = [], [], {}          # from where to where a beam lies on the ground, and points for that
             m = p.stuff = masses.MATERIALS[p.material] if isinstance(p.material, str) else p.material
             if p.kind == 'BEAM':
@@ -480,6 +481,12 @@ class Building:
                 return
             for k in some:
                 n = p.nodes[k]
+                if p.pinned and not p.stands:           # it can bend freely over the edge, but not roll over
+                    rock = self.frame.node(self.frame.nodes[n])
+                    self.frame.hold(rock, (0, 1, 2, 3, 4, 5))
+                    self.frame.joint(n, rock, turns=p.axes[:1])
+                    p.edge.add(n)
+                    continue
                 self.frame.hold(n, dofs)
                 if p.pinned and p.stands:
                     self.frame.hold(n, (5,))
@@ -669,7 +676,22 @@ class Building:
         p.free = float(max(spans)) if spans else 0.0
         radius = min(p.shape.radius)
         p.slim = p.free / radius
-        reach = masses.allowed_push(m, p.free, radius)
+        use, reach = self._beam_shares(p, m, axial, edges, area, shapes, My, Mz)
+        p.uses = np.maximum(use, slide / m.slide)
+        p.slide_use, p.reach = float((slide / m.slide).max()), reach
+        p.use = float(p.uses.max())
+        if m.other:
+            p.use_other = float(np.maximum(self._beam_shares(p, m.other, axial, edges, area, shapes, My, Mz)[0], slide / m.other.slide).max())
+        p.moves = f.u[p.nodes]
+        chord = p.moves[0, :3] + (p.moves[-1, :3] - p.moves[0, :3]) * (p.at / p.long)[:, None]
+        bow = p.moves[:, :3] - chord
+        p.sag = float(np.linalg.norm(bow - np.outer(bow @ p.axes[0], p.axes[0]), axis=1).max())
+        p.shift = float(np.linalg.norm(p.moves[:, :3], axis=1).max())
+
+    @staticmethod
+    def _beam_shares(p, m, axial, edges, area, shapes, My, Mz):
+        """The share of the strength that pulling, pressing and bending use at each point, and what it takes when pressed."""
+        reach = masses.allowed_push(m, p.free, min(p.shape.radius))
         if m.bars:                                      # reinforced concrete: moments against the bars
             box = [(s.wide[1] - s.wide[0], s.high[1] - s.high[0]) for s in shapes]
             strong = np.array([masses.bar_moment(m, a, b) for a, b in box])
@@ -681,14 +703,7 @@ class Building:
             use = np.where(axial > 0, axial / m.pull, -axial / reach) + bent / m.bend
             if m.group == "Mineral":                    # brick: what pressing leaves of the pull, and the pressed side
                 use = np.maximum((axial + bent) / m.pull, -axial / reach + bent / (m.push * 4 / 3))
-        p.uses = np.maximum(use, slide / m.slide)
-        p.slide_use, p.reach = float((slide / m.slide).max()), reach
-        p.use = float(p.uses.max())
-        p.moves = f.u[p.nodes]
-        chord = p.moves[0, :3] + (p.moves[-1, :3] - p.moves[0, :3]) * (p.at / p.long)[:, None]
-        bow = p.moves[:, :3] - chord
-        p.sag = float(np.linalg.norm(bow - np.outer(bow @ p.axes[0], p.axes[0]), axis=1).max())
-        p.shift = float(np.linalg.norm(p.moves[:, :3], axis=1).max())
+        return use, reach
 
     @staticmethod
     def _joined(parts):
@@ -717,7 +732,7 @@ class Building:
             mid, r = (s[..., 0] + s[..., 1]) / 2, np.hypot((s[..., 0] - s[..., 1]) / 2, s[..., 2])
             a, b = mid + r, mid - r
             most = np.maximum(most, np.maximum(abs(a), abs(b)))
-            if m.group == "Metal":
+            if m.group in {"Metal", "Plastic"}:
                 use = np.maximum(use, np.sqrt(a * a - a * b + b * b) / m.bend)
             elif m.group == "Wood":
                 use = np.maximum(use, np.maximum(abs(a), abs(b)) / m.bend)
@@ -729,6 +744,8 @@ class Building:
             use = np.maximum(abs(M[..., 0]), abs(M[..., 1])) + abs(M[..., 2])
             use = use / reach + press / masses.allowed_push(m, min(p.size[:2]), t / math.sqrt(12))
         p.uses, p.stress, p.use = use, most, float(use.max())
+        if m.other:
+            p.use_other = p.use * m.bend / m.other.bend
         nodes = p.net[p.net >= 0]
         p.moves = np.zeros((*p.net.shape, 6))
         p.moves[p.net >= 0] = f.u[nodes]

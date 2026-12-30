@@ -408,6 +408,13 @@ def structures(b):
         stiff = E * 1e-6 / 12 / 0.91
         b.row(area, f"Square plate {name}: middle goes down", -f.u[8 * 17 + 8, 2] * stiff / 1000 / 16, move, "q a^4 / D", 'timoshenko', 1.0)
         b.row(area, f"Square plate {name}: bending in the middle", f.moment_shell(8 * 16 + 8, -1, -1)[0][0] / 4000, bend, "q a^2", 'timoshenko', 1.5)
+    # A printed bar on two supports, as in a bend test, and a printed column. Both against its weakest strengths
+    theory = importlib.import_module(f"{b.package}.theory")
+    print_ = theory.stuff('PLA', 0)
+    build = Building([block("Bar", (0, 0, 0.005), (0.202, 0.02, 0.01), material=print_, pinned=True), *(block("Rock", (x, 0, -0.05), (0.002, 0.03, 0.1), kind='SUPPORT') for x in (-0.1, 0.1))],
+                     on_ground=False, own_weight=False, gap=0.0005).solve(pushes=[((0, 0, 0.005), (0, 0, -100))])
+    b.row(area, "Printed PLA bar of 20 x 10 mm, 0.2 m between supports, 100 N in the middle: share of its breaking strength", build.solid[0].use, 3 * 100 * 0.2 / (2 * 0.02 * 0.01 ** 2) / 42.5e6, "", 'law', 2.0, "3 F L / (2 b d^2) as in ASTM D790, over 42.5 MPa")
+    b.row(area, "That bar bends by", build.solid[0].sag * 1000, 100 * 0.2 ** 3 / (4 * 1.71e9 * 0.02 * 0.01 ** 3) * 1000, "mm", 'law', 5.0, "F L^3 / (4 b d^3 E) as in ASTM D790, which leaves out shear and the ends")
     # Shapes and the rules of the codes
     loads = importlib.import_module(f"{b.package}.loads")
     ring = np.array(loads._wide(12.2, 6.49, 0.38, 0.23))

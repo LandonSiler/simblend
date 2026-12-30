@@ -11,7 +11,7 @@ import numpy as np
 from .statics import Section
 
 PSI, KSI, PSF, LB, FOOT, INCH = 6894.757, 6.894757e6, 47.88026, 4.448222, 0.3048, 0.0254
-GROUPS = ("Metal", "Wood", "Mineral")
+GROUPS = ("Metal", "Wood", "Mineral", "Plastic")
 
 
 class Material:
@@ -22,6 +22,7 @@ class Material:
         self.name, self.group, self.e, self.nu, self.density = name, group, e, nu, density
         self.pull, self.push, self.bend, self.slide, self.spare = pull, push, bend, slide, spare
         self.color, self.note, self.gives, self.e_min, self.bars, self.crush = color, note, gives, e_min, bars, crush
+        self.theory, self.other = None, None            # a plastic of theory.py, and the other end of its range
         self.curve = None       # how a column of stainless steel buckles: (alpha, beta 1, beta 2)
         self.loose = group == "Mineral" and not bars
         self.g = e / (2 * (1 + nu)) if group != "Wood" else e / 16      # along the grain wood shears easily
@@ -89,6 +90,9 @@ def allowed_push(m, length, radius):
         k = euler / m.push
         half = (1 + k) / (2 * c)
         return m.push * (half - math.sqrt(max(half * half - k / c, 0.0)))
+    if m.group == "Plastic":                            # Johnson's formula for short columns and Euler's for slim ones, without a margin
+        euler = math.pi ** 2 * m.e / slim ** 2
+        return m.push * (1 - m.push / (4 * euler)) if euler > m.push / 2 else euler
     if m.bars:                                          # ACI 318: 0.35 of the gross stiffness for walls and slim columns
         euler = math.pi ** 2 * 0.35 * m.e / slim ** 2 * 0.75 / 1.6
         return min(m.push, euler)

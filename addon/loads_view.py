@@ -6,7 +6,7 @@ import time
 import bpy
 import numpy as np
 
-from . import guide, holo, loads, masses
+from . import guide, holo, loads, masses, theory, theory_page
 from .canvas import Canvas, margins, stencil
 from .forms import Form
 from .guide import CYAN, INK, SOFT, WARM, WHITE, _mix, _smooth
@@ -14,7 +14,7 @@ from .pace import timed, touch
 
 EDITOR = 'FlowStructureTree'
 RAIL = 238
-VIEWS = (('RESULT', "Results", 'SPEED'), ('NEW', "Add a Piece", 'PLUS'), ('EDIT', "Selected Piece", 'TARGET'), ('SETUP', "Settings", 'TUNE'))
+VIEWS = (('RESULT', "Results", 'SPEED'), ('NEW', "Add a Piece", 'PLUS'), ('EDIT', "Selected Piece", 'TARGET'), ('THEORY', "Theory Materials", 'STATE'), ('SETUP', "Settings", 'TUNE'))
 now = {'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'clock': 0.0, 'tick': 0.0, 'opened': 0.0, 'piece': None, 'spot': None, 'view': 'RESULT', 'cards': 0.0, 'aim': 0.0, 'far': 0.0, 'side': 0.0, 'note': ("", False, -99.0)}
 _ease, _canvas = {}, {}
 _laid = {}              # {part of the page: (what its look depends on, the drawing)}, only the last of each
@@ -39,6 +39,8 @@ def _own(key):
     """What has the settings of a page: the whole structure, or the selected object."""
     if key == 'ALL':
         return bpy.context.scene.flow_loads
+    if key == 'DRAFT':
+        return bpy.context.scene.flow_loads.draft
     obj = _object()
     return obj.flow_load if obj else None
 
@@ -53,7 +55,7 @@ def _changed():
     redraw()
 
 
-STEPS = {'long_ft': 1, 'long_m': 0.25, 'wide_ft': 1, 'wide_m': 0.25, 'deep_in': 0.5, 'deep_mm': 10, 'area_psf': 10, 'area_kpa': 0.5, 'line_plf': 50, 'line_knm': 1,
+STEPS = {'thick_in': 0.05, 'thick_mm': 0.5, 'broke_lb': 1, 'broke_kg': 0.5, 'load_lb': 1, 'load_kg': 0.5, 'sag_in': 0.01, 'sag_mm': 0.5, 'long_in': 0.5, 'long_mm': 10, 'wide_in': 0.125, 'wide_mm': 1, 'long_ft': 1, 'long_m': 0.25, 'wide_ft': 1, 'wide_m': 0.25, 'deep_in': 0.5, 'deep_mm': 10, 'area_psf': 10, 'area_kpa': 0.5, 'line_plf': 50, 'line_knm': 1,
          'mass_lb': 100, 'mass_kg': 50, 'force_lb': 100, 'force_kn': 0.5, 'side': 5, 'side_angle': 15, 'level': 0.1, 'bend': 10}
 form = Form('LOADS', _ease, _own, _changed, say, STEPS)
 
@@ -204,7 +206,7 @@ def _gauge(pen, x, y, r, p, b, ui):
     text = "?" if loose else f"{p.use:.0%}" if p.use < 10 else ">999%"
     size = r * 0.42 * min(1, 4 / max(len(text), 4) * 1.15)
     pen.text(x - pen.wide(text, size, 0, True) / 2, y - size * 0.25, text, size, (*INK, 1), True)
-    small = "OF THE ALLOWED"
+    small = "OF BREAKING" if p.stuff.theory else "OF THE ALLOWED"
     pen.text(x - (pen.wide(small, 6.5 * ui) + 13 * 0.6 * ui) / 2, y - r * 0.42, small, 6.5 * ui, (*_mix(tone, INK, 0.5), 1), True, apart=0.6 * ui)
 
 
@@ -228,6 +230,9 @@ def _facts(p, b, metric):
                  ("Stress", say_('stress', float(p.stress.max()), metric))]
         if p.area_load:
             rows.append(("Load on top", say_('spread', p.area_load, metric)))
+    if p.stuff.theory:
+        weak, strong = loads.ends(p)
+        rows[1:1] = [("Weak print uses", f"{weak:.0%}"), ("Strong print uses", f"{strong:.0%}")]
     rows.append(("Bends by", say_('length', p.sag, metric)))
     if p.sag > 1e-9 and not (p.kind == 'BEAM' and p.stands):
         ratio = (p.long if p.kind == 'BEAM' else p.size[0]) / p.sag
@@ -416,7 +421,7 @@ def _strip(pen, p, b, x0, y0, x1, y1, ui, metric):
         for low, high in p.rests:
             pen.box(a + (c - a) * low / p.long, y - thick / 2 - 7 * ui, a + (c - a) * high / p.long, y - thick / 2 - 3 * ui, (*INK, 0.7))
         for n_, x in zip(p.nodes, p.at):
-            if n_ in b.frame.held and not any(low <= x <= high for low, high in p.rests):
+            if (n_ in b.frame.held or n_ in p.edge) and not any(low <= x <= high for low, high in p.rests):
                 px = a + (c - a) * x / p.long
                 pen.box(px - 7 * ui, y - thick / 2 - 7 * ui, px + 7 * ui, y - thick / 2 - 3 * ui, (*INK, 0.7))
     ends = ("Foot", "Top") if p.stands else ("0", loads.say('length', p.long, metric))
@@ -545,7 +550,7 @@ def _empty(pen, room, ui):
         ("Use My Meshes", "Select them in the 3D view, then click here. Long ones turn into beams, flat ones into slabs", 'CHECK', 'USE', "", (0.92, 0.42, 0.68))))
 
 
-TONES = ((0.10, 0.62, 0.90), (0.42, 0.44, 0.96), (0.62, 0.42, 0.92), (0.92, 0.42, 0.68), (0.95, 0.55, 0.25))
+TONES = ((0.10, 0.62, 0.90), (0.42, 0.44, 0.96), (0.62, 0.42, 0.92), (0.92, 0.42, 0.68), (0.95, 0.55, 0.25), (0.10, 0.68, 0.60))
 
 
 def _glyph(pen, key, x, y, size, tone):
@@ -577,7 +582,7 @@ def _glyph(pen, key, x, y, size, tone):
             pen.line([(x - s, y - s * 0.8), (x - s, y + s * 0.8)], (*ink, 0.9))
             pen.line([(x + s, y - s * 0.8), (x + s, y + s * 0.8)], (*ink, 0.9))
             return
-        thick = {'SLAB': 0.34, 'DECK': 0.2, 'PLATE': 0.1}[key] * s
+        thick = {'SLAB': 0.34, 'DECK': 0.2, 'PLATE': 0.1, 'TILE': 0.14}[key] * s
         top = [(x - s, y), (x, y - s * 0.5), (x + s, y), (x, y + s * 0.5)]
         pen.fan(top, (*tone, 0.4), low=(*tone, 0.16))
         pen.line(top, (*ink, 1), True)
@@ -637,6 +642,22 @@ def guide_edge(x0, x1, ui):
     return min(max((x1 - x0) * 0.04, 24 * ui), 90 * ui)
 
 
+def _material(l, metric):
+    """The main list, which has allowed values from building codes, and Theory below it."""
+    scene = bpy.context.scene
+    main = [(masses.MATERIALS[k].name, l.material == k, 'PICK', ('ONE', 'material', k)) for k in masses.ORDER]
+    for one in scene.flow_loads.proved.split():
+        key, _colon, way = one.partition(":")
+        if key in theory.PLASTICS:
+            plastic = theory.PLASTICS[key]
+            main.append((f"{plastic.name}, tested, {plastic.ways[int(way)][0].lower()}", l.material == key and l.way == int(way), 'MADE_OF', (key, int(way))))
+    printed = l.material in theory.PLASTICS
+    out = [("Material", "材料", 'STATE', TONES[0], [('CHIPS', "With published rules", main)] + ([] if printed else [('TEXT', masses.MATERIALS[l.material].note + ".")])),
+           ("Theory", "理論", 'BOOK', TONES[5], [('CHIPS', "Printed plastic", [(p.name, l.material == k, 'PICK', ('ONE', 'material', k)) for k, p in theory.PLASTICS.items()]),
+            ('TEXT', "Measured, but without rules from a building code. Results are a range from a weak to a strong print.")])]
+    return out + ([theory_page.piece(scene, l, metric, TONES[5])] if printed else [])
+
+
 def _edit_plans(obj, b, metric):
     """The panels of the selected object."""
     l, u = obj.flow_load, lambda us, si: ('SET', si if metric else us)
@@ -647,8 +668,9 @@ def _edit_plans(obj, b, metric):
         return [("Not part of the structure yet", "追加", 'PLUS', CYAN, [('TEXT', f"{obj.name} carries nothing and weighs on nothing."), ('ACT', [("Use It", 'CHECK', 'USE', "")])])]
     if l.use in {'AUTO', 'BEAM', 'PLATE'}:
         plate = p.kind == 'PLATE' if p else l.use == 'PLATE'
-        size = [u('long_ft', 'long_m')] + ([u('wide_ft', 'wide_m'), u('deep_in', 'deep_mm')] if plate else [])
-        plans.append(("Material", "材料", 'STATE', TONES[0], [('SET', 'material')]))
+        small = max(obj.dimensions) * (bpy.context.scene.unit_settings.scale_length or 1.0) < 0.9
+        size = [u('long_in', 'long_mm') if small else u('long_ft', 'long_m')] + ([u('wide_in', 'wide_mm') if small else u('wide_ft', 'wide_m'), u('deep_in', 'deep_mm')] if plate else [])
+        plans += _material(l, metric)
         plans.append(("Size", "寸法", 'TARGET', TONES[1], size + ([('TEXT', "A column keeps its foot where it is. To move it, use the 3D view.")] if p and p.stands else [])))
         plans.append(("What it carries", "荷重", 'UPDATE', TONES[2], [('SET', 'floor'), u('area_psf', 'area_kpa')] if plate else [u('line_plf', 'line_knm')]))
     elif l.use == 'PUSH':
@@ -709,8 +731,10 @@ def draw():
         title, line = obj.name if obj else "Selected Piece", "Changes count at once. Undo works as always" if obj else "Click a piece in the list or in the 3D view"
         buttons = [("Add a Piece", 'PLUS', 'VIEW', 'NEW', False)]
         if p and obj and p.name == obj.name:
-            line = f"{p.word}. {loads.verdict(p, b)[0]}, {'not held' if p.name in b.loose else f'uses {p.use:.0%} of the allowed strength'}"
+            line = f"{p.word}. {loads.verdict(p, b)[0]}, {'not held' if p.name in b.loose else f'uses {p.use:.0%} of its {loads.limit(p)}'}"
             buttons.append(("See Its Results", 'SPEED', 'VIEW', 'RESULT', True))
+    elif view == 'THEORY':
+        title, line, buttons = "Theory Materials", "Printed plastics: what was measured, where it comes from, and your own tests", []
     elif view == 'SETUP':
         title, line, buttons = "Settings", "For the whole structure in this scene", []
     else:
@@ -736,6 +760,9 @@ def draw():
             ("What counts", "荷重", 'UPDATE', TONES[2], [('SET', 'own_weight'), ('SET', 'fluids'), ('SET', 'side')] + ([('SET', 'side_angle')] if s.side else [])),
             ("Ground", "地面", 'GROUND', TONES[1], [('SET', 'ground')] + ([('SET', 'soil'), ('SET', 'level')] if s.ground else [])),
             ("Building", "精度", 'BUILD', TONES[3], [('SET', 'place'), ('SET', 'detail')])])
+    elif view == 'THEORY':
+        box = page
+        _forms(body, front, page, ui, region, 'DRAFT', theory_page.plans(scene, metric))
     elif view == 'EDIT' and obj:
         box = page
         _forms(body, front, page, ui, region, 'ONE', _edit_plans(obj, b, metric))
@@ -828,14 +855,19 @@ def click(context, action, what):
     try:
         if form.click(action, what):
             pass
+        elif theory_page.click(context, action, what, say):
+            form.leave()
         elif action == 'VIEW':
+            obj = _object()
+            if what == 'THEORY' and obj and obj.flow_load.material in theory.PLASTICS:
+                s.draft.plastic, s.draft.way = obj.flow_load.material, obj.flow_load.way
             go(what)
         elif action == 'PIECE':
             obj = context.scene.objects.get(what)
             if obj and context.mode == 'OBJECT':
                 form.leave()
                 loads._select(context, [obj])
-            if now['view'] in {'NEW', 'SETUP'}:
+            if now['view'] in {'NEW', 'SETUP', 'THEORY'}:
                 go('RESULT')
             now.update(piece=what, opened=now['clock'])
         elif action == 'MAKE':

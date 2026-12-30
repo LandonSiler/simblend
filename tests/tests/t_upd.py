@@ -33,7 +33,7 @@ b=bytearray(d); b[len(d)//3]^=255; open(W+'/simblend_9.0.0.zip','wb').write(byte
 open(W+'/simblend_9.0.0.zip','wb').write(d[:len(d)//2]); os.utime(W+'/simblend_9.0.0.zip',(1,1)); ck('half',look()[0] is None)
 with zipfile.ZipFile(W+'/simblend_9.0.0.zip','w') as z: z.writestr('../x.py','')
 os.utime(W+'/simblend_9.0.0.zip',(1,1)); ck('outside','outside' in look()[1]); os.remove(W+'/simblend_9.0.0.zip')
-new=make('SimBlend_0.30.1 (1).zip','0.30.1',news='# n\n## 0.30.1\n- A\n- B\n## 0.0.1\n- C'); make('simblend_0.30.0.zip','0.30.0'); r=look()[0]; ck('newest',r and r['version']=='0.30.1' and r['news']==['A','B'] and not r['restart'],r)
+new=make('SimBlend_0.99.1 (1).zip','0.99.1',news='# n\n## 0.99.1\n- A\n- B\n## 0.0.1\n- C'); make('simblend_0.31.0.zip','0.31.0'); r=look()[0]; ck('newest',r and r['version']=='0.99.1' and r['news']==['A','B'] and not r['restart'],r)
 ck('wheels',U.check(make('w.zip','0.40.0',man=lambda t:t.replace('pyflakes-4.1.0','pyflakes-4.2.0')))['restart'])
 # settings to keep
 X=imp('extend'); own=bpy.context.preferences.addons[P].preferences; own.scenery='DUSK'; own.auto_mesh=False; X.switch('flow_ai',True); s=X.settings('flow_ai'); s.key='sk-1'; s.effort='low'
@@ -45,9 +45,9 @@ def state(ver):
 bpy.ops.wm.save_userpref()
 U=imp('updater'); row,fault=U.swap(W+'/w.zip'.replace('w.','b.') if 0 else make('g.zip','0.32.0',man=lambda t:t.replace('blender_version_min = "4.5.0"','blender_version_min = "9.1.0"'))); ck('refused before anything',"needs Blender" in fault and state(V0) and imp('updater') is U,fault)
 # a good one
-row,fault=U.swap(new); ck('updated',fault=='' and state('0.30.1'),fault); U=imp('updater'); ck('kept old',U.previous() and U.previous()[1]==V0,U.previous()); ck('one copy',sum('flow_sim' in k for k in bpy.context.preferences.addons.keys())==1)
-row,fault=U.swap(U.previous()[0],skip='0.30.1'); ck('went back',fault=='' and state(V0),fault); U=imp('updater'); ck('kept new',U.previous()[1]=='0.30.1'); own=bpy.context.preferences.addons[P].preferences; ck('skips',own.updates.skip=='0.30.1')
-U._now['found']=look()[0]; ck('no notice',U.offered() is None and U.found()); own.updates.skip=''; ck('notice',U.offered()['version']=='0.30.1')
+row,fault=U.swap(new); ck('updated',fault=='' and state('0.99.1'),fault); U=imp('updater'); ck('kept old',U.previous() and U.previous()[1]==V0,U.previous()); ck('one copy',sum('flow_sim' in k for k in bpy.context.preferences.addons.keys())==1)
+row,fault=U.swap(U.previous()[0],skip='0.99.1'); ck('went back',fault=='' and state(V0),fault); U=imp('updater'); ck('kept new',U.previous()[1]=='0.99.1'); own=bpy.context.preferences.addons[P].preferences; ck('skips',own.updates.skip=='0.99.1')
+U._now['found']=look()[0]; ck('no notice',U.offered() is None and U.found()); own.updates.skip=''; ck('notice',U.offered()['version']=='0.99.1')
 print([r[:2] for r in own.updates.page()]); ck('page',any(r[0]=='BUTTON' and 'Update' in r[1] for r in own.updates.page()))
 repo=U._repo(); repo.use_remote_url=True; ck('managed','Blender itself' in U.managed()); repo.use_remote_url=False
 # broken ones last, because what is left of them stays in this Blender
