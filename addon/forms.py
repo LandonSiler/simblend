@@ -4,7 +4,7 @@ import math
 
 import bpy
 
-from . import field, guide
+from . import field, guide, views
 from .guide import CYAN, INK, SOFT, WARM, WHITE, _mix
 
 TINTS = {'COLOR', 'COLOR_GAMMA'}
@@ -190,7 +190,7 @@ class Form:
 
     def box(self, front, spot, own, prop, what, ui, region, view, size=11):
         """The field that a number or a text is typed into."""
-        key = (self.name, *what)
+        key = (self.name, views.key(), *what)
         if field.now['key'] == key:
             field.now['box'] = region.x + spot[0], region.y + max(spot[1], view[0]), region.x + spot[2], region.y + min(spot[3], view[1])
         else:
@@ -370,7 +370,7 @@ class Form:
         elif action == 'NATIVE':
             bpy.ops.flow_sim.native('INVOKE_DEFAULT', key=what[0], name=what[1])
         elif action == 'WRITE':
-            if field.now['key'] != (self.name, *what):
+            if field.now['key'] != (self.name, views.key(), *what):
                 self.write(what)
         else:
             return False
@@ -383,28 +383,28 @@ class Form:
 
     def leave(self):
         """Keep what is being typed on this page."""
-        if field.now['key'] and field.now['key'][0] == self.name:
+        if field.now['key'] and field.now['key'][:2] == (self.name, views.key()):
             self.finish()
 
     def write(self, what):
         own = self.own(what[0])
         if own is None:
             return
-        key = (self.name, *what)
+        key = (self.name, views.key(), *what)
         field.kept[key] = self.shown(own, own.bl_rna.properties[what[1]])
 
         def done(text):
             field.now['text'] = text
             self.finish()
-        field.begin(key, done, closed=lambda: self.store(what), blank=True, secret=_subtype(own.bl_rna.properties[what[1]]) == 'PASSWORD')
+        field.begin(key, done, closed=lambda: self.store(what, key[1]), blank=True, secret=_subtype(own.bl_rna.properties[what[1]]) == 'PASSWORD')
 
-    def store(self, what):
-        text = field.kept.pop((self.name, *what), None)
+    def store(self, what, view=None):
+        text = field.kept.pop((self.name, view or views.key(), *what), None)
         own = self.own(what[0])
         if text is not None and own is not None and text != self.shown(own, own.bl_rna.properties[what[1]]):
             self.put(*what, text)
 
     def finish(self):
-        what = field.now['key'][1:]
+        _name, view, *what = field.now['key']
         field.stop()
-        self.store(what)
+        self.store(tuple(what), view)

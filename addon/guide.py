@@ -6,7 +6,7 @@ import time
 import bpy
 import numpy as np
 
-from . import bench, boards, datasheets, guide_text, holo, model, models, nodes, pinout
+from . import bench, boards, datasheets, guide_text, holo, model, models, nodes, pinout, views
 from .canvas import Canvas, clipped, margins, stencil
 from .canvas import step as step_of
 from .pace import timed, touch
@@ -21,10 +21,10 @@ PICTURE = 384       # pixels of a model's picture
 
 # What is on the screen. hover and the like go from 0 to 1 and follow their goals over a few frames.
 SCOPE = 'FlowScopeTree'
-now = {'back': False, 'page': None, 'chapter': 'ALL', 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0,
-       'clock': 0.0, 'tick': 0.0, 'added': None, 'home': 0.0, 'from': None, 'rail': 0.0, 'rail_most': 0.0, 'side': 0.0, 'electric': None}
-_ease = {}          # {what: how far it is lit up}
-_turn = {}          # {role: how far its model is turned}
+now = views.Own({'back': False, 'page': None, 'chapter': 'ALL', 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0,
+       'clock': 0.0, 'tick': 0.0, 'added': None, 'home': 0.0, 'from': None, 'rail': 0.0, 'rail_most': 0.0, 'side': 0.0, 'electric': None}, fresh={'pick', 'added'})
+_ease = views.Own({}, None)          # {what: how far it is lit up}
+_turn = views.Own({}, None)          # {role: how far its model is turned}
 _canvas = {}        # {region pointer: Canvas with the places to click}
 names, field_names, roles = {}, None, ()       # filled by __init__
 
@@ -707,6 +707,7 @@ def _chip(pen, x, y, wide, text, role, ui, lit=None):
 
 
 @timed("Parts Guide")
+@views.here
 def draw():
     context = bpy.context
     space = context.space_data
@@ -800,13 +801,16 @@ def _animate():
     if not found:
         _pictures.clear()
         return None
+    return 1 / 40 if any(views.each(found, _move)) else 0.15
+
+
+def _move(area):
     at = time.perf_counter()
     busy = step(min(at - now['tick'], 0.1))
     now['tick'] = at
     if busy:
-        for _window, area in found:
-            area.tag_redraw()
-    return 1 / 40 if busy else 0.15
+        area.tag_redraw()
+    return busy
 
 
 def _redraw(*_):
@@ -835,6 +839,7 @@ def show(context, role=None, area=None, fresh=False):
     if not fresh:
         found = sorted(places(), key=lambda row: (row[1] != asks, row[0] != context.window))
         if found:
+            views.enter(found[0][1])
             if found[0][1] != asks:
                 now.update({'from': 'BENCH' if bench else None, 'back': False})
             turn_to(role)
@@ -843,6 +848,7 @@ def show(context, role=None, area=None, fresh=False):
         or next((a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type == nodes.TREE), None)
     if area is None:
         return False
+    views.enter(area)
     if area.spaces.active.tree_type != EDITOR:
         bench = area.spaces.active.tree_type == bench_view.EDITOR
         now.update({'from': 'BENCH' if bench else None, 'back': bench})
@@ -938,6 +944,8 @@ class FLOW_OT_guide_watch(bpy.types.Operator):
         if time.perf_counter() - cls.seen < 0.5:
             return {'PASS_THROUGH'}
         self.area, self.region = context.area, context.region
+        views.enter(self.area)
+        self.view = views.key()
         done = self.modal(context, event)
         if 'FINISHED' in done:
             return done
@@ -960,9 +968,11 @@ class FLOW_OT_guide_watch(bpy.types.Operator):
 
     def cancel(self, _context):
         FLOW_OT_guide_watch.seen = -1.0
+        views.back(self.view)
         now['pick'] = None
 
     def modal(self, context, event):
+        views.back(self.view)
         spot = self._over(context, event)
         if spot is None:
             self.cancel(context)
@@ -1082,6 +1092,7 @@ class FLOW_OT_electric(bpy.types.Operator):
     bl_description = "Everything for circuits: Breadboard, Oscilloscope and Parts Guide. Opens the one that you used last"
 
     def execute(self, context):
+        views.enter(context.area)
         kind = context.space_data.tree_type if context.space_data and context.space_data.type == 'NODE_EDITOR' else None
         if any(kind == row[2] for row in electric()):
             return {'FINISHED'}
@@ -1101,7 +1112,8 @@ def draw_tabs(self, context):
     width = context.area.width / context.preferences.system.ui_scale
     (first, more), wide, inside = split(width, kind), roomy(width, kind), [r for r in electric() if r[2] == kind]
     if inside:
-        now['electric'] = kind
+        with views.at(context.area):
+            now['electric'] = kind
     for name, icon, editors in first:
         if name != "flow_sim.electric":
             row.operator(name, icon=icon, depress=kind in editors)

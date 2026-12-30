@@ -1,4 +1,4 @@
-# SimBlend 0.31.0
+# SimBlend 0.32.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.31.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.32.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -47,6 +47,10 @@ manage them, open the **Sim Config** tab and press **Move Over** on each. Settin
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace on the Sim page of the 3D view sidebar (press N).
+
+## Several views side by side
+
+Split an editor (drag from its corner, or right click its edge) and each half keeps its own tab, page, scroll position and zoom. So Results can stay open in one while you work in Add a Piece in the other. A new view begins where the last one you used is. What is simulated is the same everywhere: a setting, a part or a test result that you change in one view is changed in all. When a file is opened, the views begin at their first page again.
 
 ## The Sim tab
 

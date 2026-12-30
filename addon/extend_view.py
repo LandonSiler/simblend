@@ -6,7 +6,7 @@ import time
 
 import bpy
 
-from . import config_pages, extend, guide, guide_text, holo, updater
+from . import config_pages, extend, guide, guide_text, holo, updater, views
 from .canvas import ICONS, Canvas, margins, stencil
 from .forms import GREEN, GREY, Form, scroll_bar
 from .guide import CYAN, ICE, INK, SOFT, WARM, _mix, _smooth
@@ -19,8 +19,8 @@ STATES = {'ON': ("ON", GREEN), 'OFF': ("OFF", GREY), 'FAULT': ("STOPPED BY AN ER
 TONES = {'flow_controller': (0.5, 0.42, 0.95), 'flow_ai': (0.95, 0.5, 0.2), 'flow_aquaponics': (0.1, 0.65, 0.55)}
 RAIL = 246
 
-now = {'page': config_pages.SIM, 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'sure': False, 'note': ("", False, 0.0), 'mark': None, 'open': True, 'look': True, 'hold': None}
-_ease, _canvas = {}, {}
+now = views.Own({'page': config_pages.SIM, 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'sure': False, 'note': ("", False, 0.0), 'mark': None, 'open': True, 'look': True, 'hold': None}, fresh={'pick', 'note', 'hold', 'sure'})
+_ease, _canvas = views.Own({}, None), {}
 
 
 def _lit(what):
@@ -381,6 +381,7 @@ def _blocks(front, row, state, color, width, count, ui, region, view):
 
 
 @timed("Extensions")
+@views.here
 def draw():
     context = bpy.context
     if context.space_data.tree_type != EDITOR:
@@ -452,8 +453,13 @@ def step(seconds):
 
 @timed("Extensions timer")
 def _animate():
-    if not places():
+    found = places()
+    if not found:
         return None
+    return 1 / 40 if any(views.each(found, _step_on)) else 0.25
+
+
+def _step_on(area):
     at = time.perf_counter()
     busy = step(min(at - now['tick'], 0.1))
     now['tick'] = at
@@ -466,8 +472,8 @@ def _animate():
     mark = told, tuple((r['id'], extend.state(r)) for r in extend.rows())
     if busy or mark != now['mark']:
         now['mark'] = mark
-        redraw()
-    return 1 / 40 if busy else 0.25
+        area.tag_redraw()
+    return busy
 
 
 # ---- what the buttons do
@@ -542,6 +548,7 @@ def show(context, page=None, area=None):
         (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in guide.own() | {guide.nodes.TREE}), None))
     if area is None:
         return False
+    views.enter(area)
     if area.spaces.active.tree_type != EDITOR:
         extend.rows(True)
         guide.turn(area, EDITOR)
@@ -660,6 +667,8 @@ class FLOW_OT_extensions_watch(bpy.types.Operator):
         if time.perf_counter() - cls.seen < 0.5:
             return {'PASS_THROUGH'}
         self.area, self.region = context.area, context.region
+        views.enter(self.area)
+        self.view = views.key()
         done = self.modal(context, event)
         if 'FINISHED' in done:
             return done
@@ -681,9 +690,11 @@ class FLOW_OT_extensions_watch(bpy.types.Operator):
 
     def cancel(self, _context):
         FLOW_OT_extensions_watch.seen = -1.0
+        views.back(self.view)
         now['pick'] = now['hold'] = None
 
     def modal(self, context, event):
+        views.back(self.view)
         spot = self._over(context, event)
         if spot is None:
             self.cancel(context)

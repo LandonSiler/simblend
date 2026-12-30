@@ -616,7 +616,7 @@ def build(spec, scene=None, clear=False, undo=True):
     before.keep()
     if empty:
         from . import bench_view
-        bench_view.now['zoom'] = 0.0        # so that the breadboard shows all of it
+        bench_view.now.all(zoom=0.0)        # so that the breadboard shows all of it
     _done("Build Network", undo)
     return made
 

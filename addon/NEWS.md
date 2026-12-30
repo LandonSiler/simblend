@@ -1,5 +1,10 @@
 # What is new
 
+## 0.32.0
+- Every open view keeps its own page. With two Structure views you can have Results in one and Add a Piece in the other. The same goes for every other SimBlend tab, with its own scroll position, zoom and selection of what is shown.
+- The simulation, its settings and the results stay shared, so a change in one view shows in all of them at once.
+- Structure: the diagrams and numbers of Results no longer crowd each other in a narrow view.
+
 ## 0.31.0
 - Structure: Theory Materials, a page for printed plastics that no building code covers: PLA, PETG and plant-based resin. Each strength is a range from a weak to a strong print, measured, with links to its sources.
 - Pieces of plastic show how much of their breaking strength they use as a weak and as a strong print, by the way they are printed.

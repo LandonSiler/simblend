@@ -6,7 +6,7 @@ import time
 
 import bpy
 
-from . import bonds, chem_pages, chem_web, chemistry, config_pages, elements, guide, holo, matter, reactor
+from . import bonds, chem_pages, chem_web, chemistry, config_pages, elements, guide, holo, matter, reactor, views
 from .canvas import Canvas, margins, stencil
 from .canvas import step as step_of
 from .forms import Form, scroll_bar
@@ -42,10 +42,10 @@ DOSES = 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200
 GROUP_TONES = {'ACID': (0.96, 0.45, 0.42), 'BASE': (0.42, 0.45, 0.96), 'SALT': (0.16, 0.68, 0.92), 'METAL': (0.62, 0.52, 0.42), 'GAS': (0.30, 0.74, 0.76), 'SOLID': (0.90, 0.64, 0.16),
                'OTHER': (0.72, 0.42, 0.90), 'ALIVE': GREEN}
 
-now = {'web': None, 'view': None, 'aim': None, 'start': None, 'framed': None, 'middle': (0, 0), 'lit': None, 'hub': None, 'drag': None,
-       'page': None, 'group': 'TABLE', 'open': None, 'unfold': {'ALL': 0.0, 'KINDS': 0.0}, 'back': [], 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'note': ("", False, 0.0), 'mark': None}
+now = views.Own({'web': None, 'view': None, 'aim': None, 'start': None, 'framed': None, 'middle': (0, 0), 'lit': None, 'hub': None, 'drag': None,
+       'page': None, 'group': 'TABLE', 'open': None, 'unfold': {'ALL': 0.0, 'KINDS': 0.0}, 'back': [], 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'note': ("", False, 0.0), 'mark': None}, fresh={'pick', 'drag', 'note'})
 glass = {}              # {chemical: grams in each liter} that the user puts together
-_ease, _canvas, _tests, _made, _last = {}, {}, {}, {}, {}
+_ease, _canvas, _tests, _made, _last = views.Own({}, None), {}, {}, {}, {}
 
 
 # ---- what the library knows, in the order that the pages need it
@@ -1281,6 +1281,7 @@ def _chosen():
 
 
 @timed("Chemistry")
+@views.here
 def draw():
     context = bpy.context
     if context.space_data.tree_type != EDITOR:
@@ -1370,16 +1371,22 @@ def step(seconds):
 
 @timed("Chemistry timer")
 def _animate():
-    if not places():
+    found = places()
+    if not found:
         return None
+    busy = max(views.each(found, _step_on))
+    return 1 / busy if busy else 0.25
+
+
+def _step_on(area):
     at = time.perf_counter()
     busy = step(min(at - now['tick'], 0.1))
     now['tick'] = at
     mark = config_pages.digest(config_pages.reactions()) if now['page'] is None and now['group'] == 'MINE' else None
     if busy or mark != now['mark']:
         now['mark'] = mark
-        redraw()
-    return 1 / busy if busy else 0.25
+        area.tag_redraw()
+    return busy
 
 
 # ---- what the buttons do
@@ -1576,6 +1583,7 @@ def show(context, page=None, area=None):
         (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in guide.own() | {guide.nodes.TREE}), None))
     if area is None:
         return False
+    views.enter(area)
     if area.spaces.active.tree_type != EDITOR:
         guide.turn(area, EDITOR)
         now['opened'] = now['clock']
@@ -1622,6 +1630,8 @@ class FLOW_OT_chemistry_watch(bpy.types.Operator):
         if time.perf_counter() - cls.seen < 0.5:
             return {'PASS_THROUGH'}
         self.area, self.region = context.area, context.region
+        views.enter(self.area)
+        self.view = views.key()
         done = self.modal(context, event)
         if 'FINISHED' in done:
             return done
@@ -1643,6 +1653,7 @@ class FLOW_OT_chemistry_watch(bpy.types.Operator):
 
     def cancel(self, _context):
         FLOW_OT_chemistry_watch.seen = -1.0
+        views.back(self.view)
         now['pick'] = now['drag'] = None
 
     def _move(self, spot, pick, event):
@@ -1673,6 +1684,7 @@ class FLOW_OT_chemistry_watch(bpy.types.Operator):
         return False
 
     def modal(self, context, event):
+        views.back(self.view)
         spot = self._over(context, event)
         if spot is None:
             self.cancel(context)

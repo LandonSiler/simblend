@@ -287,7 +287,12 @@ def _inner(pen, ring, x0, y0, x1, y1, deep, tone, alpha, turn):
 
 def readout(pen, x, y, label, value, tone, ui, size=11.5, room=None):
     """A small label above a value. Returns where it ends."""
-    end = pen.text(x, y + 14 * ui, label.upper(), 7.5 * ui, (*mix(tone, INK, 0.25), 1), True, apart=1 * ui)
+    name, apart = label.upper(), 1 * ui
+    if room and pen.wide(name, 7.5 * ui, 0, True) + len(name) * apart > room:      # little room: closer letters, then small ones
+        apart = 0.0
+        if pen.wide(name, 7.5 * ui, 0, True) > room:
+            name = pen.fit(label, 8 * ui, room, 0, True)
+    end = pen.text(x, y + 14 * ui, name, 7.5 * ui, (*mix(tone, INK, 0.25), 1), True, apart=apart)
     value = pen.fit(value, size * ui, room, 0, True) if room else value
     return max(end, pen.text(x, y, value, size * ui, (*INK, 1), True))
 

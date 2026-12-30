@@ -7,7 +7,7 @@ import time
 import bpy
 import numpy as np
 
-from . import api, bench, field, guide, guide_text, holo, modules
+from . import api, bench, field, guide, guide_text, holo, modules, views
 from .canvas import Canvas, margins, stencil
 from .canvas import step as step_of
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _smooth
@@ -31,9 +31,9 @@ FIELDS = {              # name: (title, hint, height), in the order in which Ent
     'notes': ("More Information", "Part numbers, what to connect, links, anything else", 74)}
 DRAG = 6                # pixels before a press becomes a drag
 
-now = {'page': None, 'chapter': 'ALL', 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0,
-       'form': None, 'sure': False, 'note': ("", False, 0.0), 'added': None, 'drag': None, 'list': None, 'read': 0.0, 'side': 0.0, 'shot': None}
-_ease, _turn, _canvas = {}, {}, {}
+now = views.Own({'page': None, 'chapter': 'ALL', 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0,
+       'form': None, 'sure': False, 'note': ("", False, 0.0), 'added': None, 'drag': None, 'list': None, 'read': 0.0, 'side': 0.0, 'shot': None}, fresh={'pick', 'drag', 'note', 'form', 'sure'})
+_ease, _turn, _canvas = views.Own({}, None), views.Own({}, None), {}
 _failed = {}            # {key: why there is no picture}
 
 
@@ -466,6 +466,7 @@ def _form(under, over, body, front, room, region, ui):
 
 
 @timed("Modules")
+@views.here
 def draw():
     context = bpy.context
     space = context.space_data
@@ -515,7 +516,7 @@ def stamp(pictures, cards, clip):
 
 def draw_drag():
     """The model that hangs on the mouse while a module is dragged."""
-    drag, region = now['drag'], bpy.context.region
+    drag, region = next((d['drag'] for d in now.kept.values() if d['drag']), None), bpy.context.region       # it may hang over any view
     if not drag or not drag['moving'] or region != drag['region'] or "%" + drag['key'] not in guide._shapes:
         return
     ui = bpy.context.preferences.system.ui_scale
@@ -576,15 +577,22 @@ def _animate():
         for role in [r for r in guide._pictures if r.startswith("%")]:
             guide._pictures.pop(role)
         return None
+    fresh = _make_missing()
+    if fresh:
+        for _window, area in found:
+            area.tag_redraw()
+    return 1 / 40 if any(views.each(found, _step_on)) or fresh else 0.15
+
+
+def _step_on(area):
     at = time.perf_counter()
     busy = step(min(at - now['tick'], 0.1))
     now['tick'] = at
-    if _make_missing() or now['form'] and _preview():
+    if now['form'] and _preview():
         busy = True
     if busy:
-        for _window, area in found:
-            area.tag_redraw()
-    return 1 / 40 if busy else 0.15
+        area.tag_redraw()
+    return busy
 
 
 def _form_parts(scene):
@@ -686,7 +694,7 @@ def add(context, key, at=None):
             obj.select_set(True)
             layer.objects.active = obj
     if any(bench.is_bench(o) for o in made.values()):
-        bench_view.now['zoom'] = 0.0
+        bench_view.now.all(zoom=0.0)
         if at is None:
             bench_view.frame(context)
     bench_view.wake(context)
@@ -715,7 +723,8 @@ def click(context, action, what):
     elif action == 'HOME':
         go(page=now['form']['key'] if now['form'] else None)
     elif action == 'LINK':
-        guide.show(context, what, context.area)
+        with views.at(None):
+            guide.show(context, what, context.area)
     elif action == 'SAVE':
         open_form(what)
     elif action == 'EDIT':
@@ -755,6 +764,7 @@ def show(context, area=None):
         (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in guide.own() | {guide.nodes.TREE}), None))
     if area is None:
         return False
+    views.enter(area)
     if area.spaces.active.tree_type != EDITOR:
         guide.turn(area, EDITOR)
         now['opened'] = now['clock']
@@ -840,6 +850,7 @@ class FLOW_OT_module_drag(bpy.types.Operator):
 
     def invoke(self, context, event):
         self.start = event.mouse_x, event.mouse_y
+        views.enter(context.area)
         now['drag'] = {'key': self.key, 'moving': False, 'region': None, 'at': (0, 0), 'text': ""}
         context.window_manager.modal_handler_add(self)
         return {'RUNNING_MODAL'}
@@ -859,6 +870,7 @@ class FLOW_OT_module_drag(bpy.types.Operator):
             area.tag_redraw()
 
     def modal(self, context, event):
+        views.enter(context.area)
         drag = now['drag']
         if drag is None or event.type in {'ESC', 'RIGHTMOUSE'}:
             self._end(context)
@@ -918,6 +930,8 @@ class FLOW_OT_modules_watch(bpy.types.Operator):
         if time.perf_counter() - cls.seen < 0.5:
             return {'PASS_THROUGH'}
         self.area, self.region = context.area, context.region
+        views.enter(self.area)
+        self.view = views.key()
         done = self.modal(context, event)
         if 'FINISHED' in done:
             return done
@@ -939,9 +953,11 @@ class FLOW_OT_modules_watch(bpy.types.Operator):
 
     def cancel(self, _context):
         FLOW_OT_modules_watch.seen = -1.0
+        views.back(self.view)
         now['pick'] = None
 
     def modal(self, context, event):
+        views.back(self.view)
         spot = self._over(context, event)
         if spot is None:
             self.cancel(context)

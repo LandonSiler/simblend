@@ -6,7 +6,7 @@ import time
 import bpy
 import numpy as np
 
-from . import guide, holo, loads, masses, theory, theory_page
+from . import guide, holo, loads, masses, theory, theory_page, views
 from .canvas import Canvas, margins, stencil
 from .forms import Form
 from .guide import CYAN, INK, SOFT, WARM, WHITE, _mix, _smooth
@@ -15,9 +15,9 @@ from .pace import timed, touch
 EDITOR = 'FlowStructureTree'
 RAIL = 238
 VIEWS = (('RESULT', "Results", 'SPEED'), ('NEW', "Add a Piece", 'PLUS'), ('EDIT', "Selected Piece", 'TARGET'), ('THEORY', "Theory Materials", 'STATE'), ('SETUP', "Settings", 'TUNE'))
-now = {'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'clock': 0.0, 'tick': 0.0, 'opened': 0.0, 'piece': None, 'spot': None, 'view': 'RESULT', 'cards': 0.0, 'aim': 0.0, 'far': 0.0, 'side': 0.0, 'note': ("", False, -99.0)}
-_ease, _canvas = {}, {}
-_laid = {}              # {part of the page: (what its look depends on, the drawing)}, only the last of each
+now = views.Own({'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'clock': 0.0, 'tick': 0.0, 'opened': 0.0, 'piece': None, 'spot': None, 'view': 'RESULT', 'cards': 0.0, 'aim': 0.0, 'far': 0.0, 'side': 0.0, 'note': ("", False, -99.0)}, fresh={'pick', 'note'})
+_ease, _canvas = views.Own({}, None), {}
+_laid = views.Own({}, None)              # {part of the page: (what its look depends on, the drawing)}, only the last of each
 
 
 def places():
@@ -299,11 +299,16 @@ def _facts_low(pen, p, b, x0, y0, x1, y1, ui, metric):
         holo.readout(pen, x, y, label, value, tone, ui, 10.5, each - 8 * ui)
 
 
+def _head(x0, x1, ui):
+    """How much of a diagram its title takes. A narrow one has the largest value below it."""
+    return (27 if x1 - x0 >= 170 * ui else 42) * ui
+
+
 def _curve(pen, p, x0, y0, x1, y1, title, x, v, tone, unit, metric, ui, note=""):
     """One diagram along a beam. The upper side of the picture is where v is above 0."""
     come = round(_smooth((now['clock'] - now['opened']) / 0.6), 2)
     _keep(pen, title, (x0, y0, x1, y1, metric, come), lambda pen: _curve_still(pen, p, x0, y0, x1, y1, title, x, v, tone, unit, metric, ui, note, come))
-    low, high = y0 + 14 * ui, y1 - 27 * ui
+    low, high = y0 + 14 * ui, y1 - _head(x0, x1, ui)
     if not _still() and np.abs(v).max() > 0 and high - low >= 12 * ui:
         top, bottom = max(float(v.max()), 0.0), min(float(v.min()), 0.0)
         k = (high - low) / max(top - bottom, 1e-30)
@@ -313,7 +318,7 @@ def _curve(pen, p, x0, y0, x1, y1, title, x, v, tone, unit, metric, ui, note="")
 
 def _curve_still(pen, p, x0, y0, x1, y1, title, x, v, tone, unit, metric, ui, note, come):
     holo.panel(pen, x0, y0, x1, y1, tone, ui, 0.05, 8, deep=False, fill=0.04)
-    a, c, low, high = x0 + 18 * ui, x1 - 18 * ui, y0 + 14 * ui, y1 - 27 * ui
+    a, c, low, high = x0 + 18 * ui, x1 - 18 * ui, y0 + 14 * ui, y1 - _head(x0, x1, ui)
     pen.text(x0 + 16 * ui, y1 - 17 * ui, title.upper(), 8 * ui, (*_mix(tone, INK, 0.35), 1), True, apart=1 * ui)
     top, bottom = max(float(v.max()), 0.0), min(float(v.min()), 0.0)
     span = max(top - bottom, 1e-30)
@@ -339,7 +344,7 @@ def _curve_still(pen, p, x0, y0, x1, y1, title, x, v, tone, unit, metric, ui, no
         pen.circle(px, py, 3 * ui, (*WHITE, 1))
         pen.circle(px, py, 2 * ui, (*tone, 1))
         wide = pen.wide(text, 10.5 * ui, 0, True)
-        pen.text(c - wide, y1 - 18 * ui, text, 10.5 * ui, (*INK, 1), True)
+        pen.text(*((c - wide, y1 - 18 * ui) if x1 - x0 >= 170 * ui else (x0 + 16 * ui, y1 - 32 * ui)), text, 10.5 * ui, (*INK, 1), True)
 
 
 def _beam(pen, p, b, x0, y0, x1, y1, ui, metric):
@@ -700,6 +705,7 @@ def _forms(body, front, room, ui, region, key, plans):
 
 
 @timed("Structure")
+@views.here
 def draw():
     context = bpy.context
     if context.space_data.tree_type != EDITOR:
@@ -840,14 +846,20 @@ def step(seconds):
 
 @timed("Structure timer")
 def _animate():
-    if not places():
+    found = places()
+    if not found:
         return None
+    busy = max(views.each(found, _step_on))
+    return 1 / busy if busy else 0.25
+
+
+def _step_on(area):
     at = time.perf_counter()
     busy = step(min(at - now['tick'], 0.1))
     now['tick'] = at
     if busy:
-        redraw()
-    return 1 / busy if busy else 0.25
+        area.tag_redraw()
+    return busy
 
 
 def click(context, action, what):
@@ -904,6 +916,7 @@ def show(context):
         (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in guide.own() | {guide.nodes.TREE}), None)
     if area is None:
         return False
+    views.enter(area)
     if area.spaces.active.tree_type != EDITOR:
         guide.turn(area, EDITOR)
         now['opened'] = now['clock']
@@ -944,6 +957,8 @@ class FLOW_OT_structure_watch(bpy.types.Operator):
         if time.perf_counter() - cls.seen < 0.5:
             return {'PASS_THROUGH'}
         self.area, self.region = context.area, context.region
+        views.enter(self.area)
+        self.view = views.key()
         done = self.modal(context, event)
         if 'FINISHED' in done:
             return done
@@ -965,9 +980,11 @@ class FLOW_OT_structure_watch(bpy.types.Operator):
 
     def cancel(self, _context):
         FLOW_OT_structure_watch.seen = -1.0
+        views.back(self.view)
         now['pick'] = None
 
     def modal(self, context, event):
+        views.back(self.view)
         spot = self._over(context, event)
         if spot is None:
             self.cancel(context)

@@ -12,7 +12,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, StringProperty
 
-from . import bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, hover, leads, live, components, model, models, nodes, pin_label, pin_menu, pinout, scenery, signals
+from . import bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, hover, leads, live, components, model, models, nodes, pin_label, pin_menu, pinout, scenery, signals, views
 from .canvas import Canvas, clipped, margins, stencil
 from .canvas import step as step_of
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix
@@ -30,10 +30,11 @@ SHORT = {'HIGH': "ON", 'LOW': "OFF", 'BLINK': "BLINK", 'PWM': "PWM", 'FADE': "FA
          'PULLUP': "PULL UP"}
 
 # Where the view is, in steps on the bench, and what the mouse does there
-now = {'x': 31.0, 'y': 2.0, 'zoom': 0.0, 'pick': None, 'mouse': None, 'tool': None, 'turn': 0, 'open': 'BOARDS', 'drag': None,
-       'tick': 0.0, 'note': "", 'region': None, 'menu': None,
+now = views.Own({'x': 31.0, 'y': 2.0, 'zoom': 0.0, 'pick': None, 'mouse': None, 'tool': None, 'turn': 0, 'open': 'BOARDS', 'drag': None,
+       'note': "", 'region': None, 'menu': None,
        'scroll': 0.0, 'most': 0.0, 'rail': 0.0, 'rail_most': 0.0, 'tray': (0.0, 0.0, 0.0), 'spun': 0.0,
-       'code': "", 'side': 1e9}       # the board whose program is open, and where that panel begins
+       'code': "", 'side': 1e9}, fresh={'pick', 'mouse', 'tool', 'drag', 'menu', 'region', 'note'})       # the board whose program is open, and where that panel begins
+_rode = [0.0]       # when the dots in the wires last moved, for all views together
 _spin = {}          # {page: [how far its model in the grid is turned, how lit up it is]}
 _shapes, _bounds, _canvas, _rides = {}, {}, {}, {}
 
@@ -521,7 +522,7 @@ def pace(amps):
 def _ride(scene, pins):
     """Move the dots and the motors on while the animation plays."""
     at = time.perf_counter()
-    gone, now['tick'] = min(at - now['tick'], 0.1), at
+    gone, _rode[0] = min(at - _rode[0], 0.1), at
     screen = bpy.context.screen
     if not (screen and screen.is_animation_playing):
         return
@@ -981,6 +982,7 @@ def _landing(pen, eye, ui):
 
 
 @timed("Breadboard")
+@views.here
 def draw():
     context = bpy.context
     space = context.space_data
@@ -1268,6 +1270,7 @@ def show(context, area=None):
         (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in guide.own() | {nodes.TREE}), None))
     if area is None:
         return False
+    views.enter(area)
     space = area.spaces.active
     if space.tree_type != EDITOR:
         guide.turn(area, EDITOR)
@@ -1290,7 +1293,8 @@ def look_up(context, page):
     """Open a page. In a guide that is open already, if there is one, and a note says so."""
     if any(area != context.area for _window, area in guide.places()):
         now['note'] = f"{guide.names[page]} is open in the Parts Guide"
-    return guide.show(context, page, context.area)
+    with views.at(None):
+        return guide.show(context, page, context.area)
 
 
 # ---- changes
@@ -1392,7 +1396,7 @@ def make(context, kind, place, tint=None):
     obj = bench_make.add(context.scene, kind, place.x, place.y, place.x2, place.y2, place.turn, place.board, tint)
     select(context, obj)
     if first:
-        now['zoom'] = 0.0
+        now.all(zoom=0.0)
         frame(context)
     wake(context)
     after(context, f"Add {bench.KINDS[kind].label}")
@@ -1420,7 +1424,7 @@ def frame(context):
 def plan(context, key):
     made = bench_plans.build(context.scene, key)
     select(context, None)
-    now['zoom'] = 0.0
+    now.all(zoom=0.0)
     frame(context)
     wake(context)
     after(context, f"Add {bench_plans.PLANS[key][0]}")
@@ -1446,6 +1450,10 @@ def _here(context):
 def look(context, region, x, y):
     """The mouse is at x, y of a region. Called by hover.py."""
     ui = context.preferences.system.ui_scale
+    views.enter(next((a for _w, a in places() if any(r == region for r in a.regions)), None))
+    for other in now.kept.values():
+        if other['mouse'] and other['region'] != region.as_pointer():
+            other.update(mouse=None, pick=None)
     pen, old = _canvas.get(region.as_pointer()), now['pick']
     now['mouse'], now['region'] = (x, y), region.as_pointer()
     scenery.touch()
@@ -1467,8 +1475,10 @@ def look(context, region, x, y):
 
 def away():
     """The mouse left the breadboard."""
-    if now['mouse']:
-        now.update(mouse=None, pick=None)
+    found = [d for d in now.kept.values() if d['mouse']]
+    for d in found:
+        d.update(mouse=None, pick=None)
+    if found:
         redraw()
 
 
@@ -1495,6 +1505,7 @@ class FLOW_OT_bench_press(bpy.types.Operator):
         return _here(context)
 
     def invoke(self, context, event):
+        views.enter(context.area)
         self.region, self.start = context.region, (event.mouse_region_x, event.mouse_region_y)
         self.ui = context.preferences.system.ui_scale
         now['note'] = ""
@@ -1578,6 +1589,7 @@ class FLOW_OT_bench_press(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def modal(self, context, event):
+        views.enter(context.area)
         drag = now['drag']
         if drag is None:
             return {'CANCELLED'}
@@ -1837,6 +1849,7 @@ class FLOW_OT_bench_key(bpy.types.Operator):
         return _here(context)
 
     def invoke(self, context, event):
+        views.enter(context.area)
         ui, do = context.preferences.system.ui_scale, self.action
         eye, spot = Eye(context.region, ui), (event.mouse_region_x, event.mouse_region_y)
         scene = context.scene
@@ -2219,6 +2232,7 @@ def _freshen():
 
 @persistent
 def _on_load(*_):
+    views.reset()
     now.update(zoom=0.0, pick=None, tool=None, drag=None, note="", menu=None)
     for store in (_shapes, _canvas, _rides, _stale):
         store.clear()
