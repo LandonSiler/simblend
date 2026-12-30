@@ -1,5 +1,12 @@
 # What is new
 
+## 0.36.0
+- The menus of Structure, Chemistry, Modules and Parts Guide always list the pages that extensions add, such as Cost, however low the view is. A menu that is longer than its view scrolls with the mouse wheel, and an arrow at its foot shows that it goes on.
+- In a low view, the menu of Sim Config opens one list at a time. Click All Extensions, Look or the arrow of Simulation to open that one.
+- Prices: each field shows the price that counts, in gray while it is the listed one, in place of 0. Empty a field to go back to the listed price. Update Prices also stands in the Latest Prices panel, below its explanation.
+- An empty Network begins with a question: What do you want to simulate? Electricity, Fluids, Chemistry and Structure each build a small example that you can change. Below them you can add a part, use the selected meshes, or read how it works.
+- The menus of the Breadboard and of Modules have a symbol for each entry.
+
 ## 0.35.0
 - Sim Config is made for someone who opens it for the first time. The simulation has a page for each field: Electricity, Fluids, Chemistry and Structure, besides Connections, and Accuracy and Speed. Each page begins with a picture of how that field works, lists its parts in your scene and explains the words that it uses.
 - Every setting of the simulation, of a part and of a structure has a symbol, says in plain words what it does, and when to change it.

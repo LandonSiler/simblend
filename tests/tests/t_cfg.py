@@ -69,11 +69,23 @@ ev.click(C,'PICK',('@SIM','time_scale',3600.0)); ck('an hour',N.time_scale==3600
 sp=spots(draw('@SIM')); ck('steps',{('PAGE','@PART'),('PAGE','@LINKS'),('PAGE','@LABELS'),('PAGE','@VOLTS'),('PAGE','@LOADS')}<=sp)
 # menu: lists fold, and a low editor opens only the one that is needed
 def rail(high):
-    c=cn.Canvas(1.0); ev._rail(c,0,0,246,high,1.0); return {(s[4],s[5]) for s in c.spots}
-ev._ease.clear(); ev.go('@SIM'); ck('all',{('PAGE',k) for k in cp.PAGES}<=rail(1000))
-ev.click(C,'PAGE','@FLUID'); r=rail(300); ck('low look',{('PAGE','@FLUID'),('PAGE','@LABELS'),('PAGE','@SIM'),('PAGE','@PART'),('PAGE','updates')}<=r and ('PAGE','@VOLTS') not in r,r)
-ev.click(C,'PAGE','@WATER'); r=rail(300); ck('low sim',{('PAGE',k) for k in cp.PAGES if cp.PAGES[k][4]!='look'}|{('PAGE','updates')}<=r,r)
-ev.click(C,'FOLD','sim'); ck('fold',not ev.now['sim']); ev._ease[('AT','FOLD','sim')]=0.0; ck('folded',('PAGE','@VOLTS') not in rail(1000)); ev.show_=1; ev.click(C,'FOLD','sim')
+    """All that the menu shows, from its top to its foot"""
+    out,ev.now['rail']=set(),0.0
+    while True:
+        c=cn.Canvas(1.0); ev._rail(c,0,0,246,high,1.0); out|={(s[4],s[5]) for s in c.spots}
+        ck('in its room',all(-1<=s[1] and s[3]<=high for s in c.spots))
+        if ev.now['rail']>=ev.now['rail_most']: return out
+        ev.now['rail']+=40
+heads={('PAGE','@SIM'),('PAGE','@PART'),('FOLD','look'),('PAGE',None),('PAGE','updates')}; exts={('PAGE',r['id']) for r in g('extend').rows()}
+ev._ease.clear(); ev.go('@SIM'); ck('all',{('PAGE',k) for k in cp.PAGES}|exts<=rail(1000))
+for high in (200,300,420):
+    ev.click(C,'PAGE','@FLUID'); r=rail(high); ck(f'low look {high}',heads|{('PAGE','@FLUID'),('PAGE','@LABELS')}<=r and ('PAGE','@VOLTS') not in r,r)
+    ev.click(C,'PAGE','@WATER'); r=rail(high); ck(f'low sim {high}',heads|{('PAGE',k) for k in cp.PAGES if cp.PAGES[k][4] in ('','sim')}<=r and not exts&r,r)
+    ev.click(C,'FOLD','open'); r=rail(high); ck(f'low extensions {high}',len(exts)>3 and heads|exts<=r and ('PAGE','@VOLTS') not in r and ev.now['page']=='@WATER',r)
+    ev.click(C,'FOLD','open'); r=rail(high); ck(f'low closed {high}',heads<=r and not exts&r)
+    ev.click(C,'PAGE',None); r=rail(high); ck(f'low all {high}',exts<=r); ev.now['clock']+=1
+ck('folds of a tall one stay',ev.now['sim'] and ev.now['open']); rail(1000)
+ev.click(C,'PAGE','@WATER'); ev.click(C,'FOLD','sim'); ck('fold',not ev.now['sim']); ev._ease[('AT','FOLD','sim')]=0.0; ck('folded',('PAGE','@VOLTS') not in rail(1000)); ev.click(C,'FOLD','sim')
 # tooltips in Blender itself
 ck('tooltips',all(N.bl_rna.properties[n].description for n in ('particles','density','viscosity','frame_start')) and all(M.FlowPart.bl_rna.properties[n].description for n in ('volts','watts','psi','metal','opened')))
 ck('own reactions',bpy.ops.flow_sim.chemistry.get_rna_type() is not None); ck('structure op',hasattr(bpy.types,'FLOW_SIM_OT_structure'))

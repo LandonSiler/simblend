@@ -22,7 +22,7 @@ PLACES = {('STRUCTURE', 'EDIT'), ('STRUCTURE', 'SETUP'), ('CHEMISTRY', 'PART')}
 MARK = "EXT:"                       # begins the key of settings that belong to an extension
 VIOLET = (0.5, 0.42, 0.95)
 _pages, _panels, _said = {}, {}, set()      # {"extension:name": Page}, {(tab, place): [(extension, func, own)]}
-now = views.Own({'page': None, 'pick': None, 'hold': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'clock': 0.0, 'tick': 0.0, 'opened': 0.0, 'left': 0.0,
+now = views.Own({'page': None, 'pick': None, 'hold': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'clock': 0.0, 'tick': 0.0, 'opened': 0.0, 'left': 0.0, 'first': 0, 'foot': 0.0, 'turn': 90.0,
                  'mark': None, 'looked': 0.0, 'note': ("", False, -99.0)}, fresh={'pick', 'hold', 'note'})
 _ease, _canvas, _owns = views.Own({}, None), {}, {}
 
@@ -169,13 +169,32 @@ def panels(tab, place, color=VIOLET):
 
 def strip(pen, x0, y0, x1, ui, tab, lit):
     """The added pages at the foot of the menu of a tab. Returns where the rest of the menu ends."""
-    rows = pages(tab)
-    if not rows or _low(bpy.context.area, bpy.context.preferences.system.ui_scale):
+    every = pages(tab)
+    now['foot'] = 0.0
+    if not every:
         return y0
-    a, c, each, open_ = x0 + 14 * ui, x1 - 14 * ui, 31 * ui, now['page']
-    top = y0 + 12 * ui + each * len(rows)
+    high = bpy.context.region.height if bpy.context.region else 900 * ui
+    a, c, each, open_ = x0 + 14 * ui, x1 - 14 * ui, (31 if high > 480 * ui else 27) * ui, now['page']
+    fit = min(max(int((0.4 * high - 30 * ui) / each), 1), len(every))        # the rest of the menu needs room too
+    now['first'] = min(max(now['first'], 0), len(every) - fit)
+    rows = every[now['first']:now['first'] + fit]
+    top = y0 + 12 * ui + each * fit
     pen.text(a, top + 7 * ui, "EXTENSIONS", 8 * ui, (*_mix(VIOLET, INK, 0.3), 1), True, apart=1.2 * ui)
-    pen.line([(a + 88 * ui, top + 10 * ui), (c, top + 10 * ui)], (*VIOLET, 0.3))
+    end = c
+    if fit < len(every):
+        now['foot'] = top + 18 * ui
+        for sign, icon, x, more in ((1, 'DOWN', c - 20 * ui, now['first'] + fit < len(every)), (-1, 'UP', c - 42 * ui, now['first'] > 0)):
+            glow = lit(('ADDED_ROW', sign)) if more else 0.0
+            pen.box(x, top + 1 * ui, x + 19 * ui, top + 19 * ui, (*VIOLET, 0.12 + 0.2 * glow if more else 0.05), 9 * ui)
+            _arrow(pen, x + 9.5 * ui, top + 10 * ui, sign, ui, (*_mix(VIOLET, INK, 0.4), 1.0 if more else 0.3))
+            if more:
+                pen.spot(x, top, x + 20 * ui, top + 20 * ui, 'ADDED_ROW', sign)
+        text = f"{now['first'] + 1}-{now['first'] + fit} of {len(every)}" if fit > 1 else f"{now['first'] + 1} of {len(every)}"
+        end = c - 50 * ui - pen.wide(text, 8.5 * ui)
+        pen.text(end, top + 7 * ui, text, 8.5 * ui, (*SOFT, 1))
+        end -= 8 * ui
+    if end > a + 92 * ui:
+        pen.line([(a + 88 * ui, top + 10 * ui), (end, top + 10 * ui)], (*VIOLET, 0.3))
     for k, one in enumerate(rows):
         high = top - k * each
         low, on, glow = high - each + 4 * ui, one.id == open_, lit(('ADDED', one.id))
@@ -190,18 +209,52 @@ def strip(pen, x0, y0, x1, ui, tab, lit):
     return top + 18 * ui
 
 
-def _low(area, ui):
-    """Whether the menu of a tab has no room for more. Then the header has the added pages."""
-    return area.height < 500 * ui
+def _arrow(pen, x, y, down, ui, color):
+    pen.line([(x - 4 * ui, y + 2 * ui * down), (x, y - 2 * ui * down), (x + 4 * ui, y + 2 * ui * down)], color)
+
+
+def reel(pen, state, x1, low, top, tall, ui):
+    """How far the menu of a tab is scrolled, when it is taller than its room. Shows that there is more."""
+    most = max(tall - (top - low), 0.0)
+    state['rail_most'], now['turn'] = most if most > 1 else 0.0, max(top - low - 30 * ui, 14 * ui)
+    state['rail'] = min(max(state['rail'], 0.0), state['rail_most'])
+    if most > 1:
+        room = top - low
+        size = room * room / tall
+        high = top - (room - size) * state['rail'] / most
+        pen.box(x1 - 8 * ui, high - size, x1 - 5 * ui, high, (*CYAN, 0.6), 1.5 * ui)
+        more(pen, x1, low, state['rail'] < most - 1, ui)
+    return state['rail']
+
+
+def more(pen, x1, low, below, ui):
+    """An arrow at the foot of a menu that goes on below."""
+    if below:
+        pen.circle(x1 - 22 * ui, low + 9 * ui, 8 * ui, (1, 1, 1, 0.9), 20)
+        _arrow(pen, x1 - 22 * ui, low + 9 * ui, 1, ui, (*_mix(CYAN, INK, 0.35), 1))
+
+
+def roll(state, spot, move):
+    """The wheel over the menu of a tab. Returns whether the menu took it."""
+    if spot[0] >= state['side']:
+        return False
+    if spot[1] < now['foot']:
+        now['first'] += 1 if move > 0 else -1
+    elif state.get('rail_most'):
+        turn = now['turn']          # no row is jumped over in a very low view
+        state['rail'] = min(max(state['rail'] + min(max(move, -turn), turn), 0.0), state['rail_most'])
+    else:
+        return False
+    return True
 
 
 def header(layout, context):
-    """Buttons for the pages of a tab that has no menu, or no room for them there."""
+    """Buttons for the pages of a tab that has no menu, or no room for one."""
     ui = context.preferences.system.ui_scale
     tab = editors().get(context.space_data.tree_type)
     rows = pages(tab)
     least = {'STRUCTURE': 720, 'CHEMISTRY': 760, 'MODULES': 440, 'PARTS_GUIDE': 440}.get(tab)
-    if not rows or least and context.area.width > least * ui and not _low(context.area, ui):
+    if not rows or least and context.area.width > least * ui:
         return
     with views.at(context.area):
         open_ = now['page']
@@ -409,6 +462,8 @@ def click(context, action, what, tell=None):
     tell = tell or say
     if action == 'ADDED':
         open_(what)
+    elif action == 'ADDED_ROW':
+        now['first'] += what
     elif action == 'CLOSE':
         close()
     elif action == 'ADDED_DO':

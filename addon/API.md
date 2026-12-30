@@ -237,7 +237,7 @@ def register():
 | `('CHOICE', title, [(text, on, what)])` | Choices |
 | `('SET', setting, owner, name)` | A setting with its description |
 | `('SLIDE', setting, owner)` | A number to drag |
-| `('FIELD', setting, owner, name, note)` | A setting in one line, with a small field |
+| `('FIELD', setting, owner, name, note, shown)` | A setting in one line, with a small field. `shown` stands in the field, in gray, while the setting is 0 |
 | `('BUTTON', text, operator, properties, what to say afterwards)` | Runs an operator |
 
 Settings belong to the extension's own `Settings`. For others, such as properties that you put on the scene, give `own=function` to `add_page` or `add_panel`: it gets the

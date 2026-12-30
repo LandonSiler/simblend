@@ -52,7 +52,9 @@ lay=draw('@FLUID'); s=next(s for c in lay for s in c.spots if s[4]=='SLIDE' and 
 ev.click(C,'STYLE',('FLUID',list(g('styles').every('FLUID'))[1])); ck('style',N.look.style==list(g('styles').every('FLUID'))[1]); ev.click(C,'TAGS','Neon'); ck('label style',N.tags.style=='Neon')
 # menu: folds, pages, extensions
 for w in (300,420,1000):
-    c=cn.Canvas(1.0); ev._rail(c,0,0,246,w,1.0); sp={(s[4],s[5]) for s in c.spots}; ck(f'menu {w}',{('PAGE',k) for k in (cp.PAGES if w>900 else ('@SIM','@PART'))}|{('PAGE','updates'),('PAGE',None)}<=sp,sp)
+    sp=set()
+    for at in range(0,400,40): ev.now['rail']=at; c=cn.Canvas(1.0); ev._rail(c,0,0,246,w,1.0); sp|={(s[4],s[5]) for s in c.spots}
+    ck(f'menu {w}',{('PAGE',k) for k in (cp.PAGES if w>900 else ('@SIM','@PART'))}|{('PAGE','updates'),('PAGE',None)}<=sp,sp)
 ev.click(C,'FOLD','look'); ck('fold',not ev.now['look']); ev.click(C,'FOLD','look')
 for key in ('@SIM','updates',None): ev.click(C,'PAGE',key); ck(f'page {key}',ev.now['page']==key)
 ck('part button',bpy.ops.flow_sim.part_settings.get_rna_type().name=='All Settings')

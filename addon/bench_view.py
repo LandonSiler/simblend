@@ -12,7 +12,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, StringProperty
 
-from . import added, bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, hover, leads, live, components, model, models, nodes, pin_label, pin_menu, pinout, scenery, signals, views
+from . import added, bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, holo, hover, leads, live, components, model, models, nodes, pin_label, pin_menu, pinout, scenery, signals, views
 from .canvas import Canvas, clipped, margins, stencil
 from .canvas import step as step_of
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix
@@ -25,7 +25,7 @@ CARDS = {'NPN': "NPN", 'MOSFET': "FET", 'TEMPERATURE': "TEMP", 'LIGHT': "LIGHT",
 GLOWS = {'RED': (1.0, 0.2, 0.12), 'YELLOW': (1.0, 0.78, 0.1), 'GREEN': (0.15, 0.9, 0.3), 'BLUE': (0.2, 0.5, 1.0),
          'WHITE': (0.75, 0.9, 1.0)}
 CAPS = (('D', "digital output"), ('P', "PWM"), ('A', "analog input"), ('U', "pull-up"))
-RAIL, TILE = 176, 106       # width of the list of groups, and of a part in the grid
+RAIL, TILE = 208, 106       # width of the list of groups, and of a part in the grid
 SHORT = {'HIGH': "ON", 'LOW': "OFF", 'BLINK': "BLINK", 'PWM': "PWM", 'FADE': "FADE", 'RULE': "RULE", 'FOLLOW': "FOLLOW",
          'PULLUP': "PULL UP"}
 
@@ -604,6 +604,7 @@ def chosen(scene):
 # ---- the panels over the bench
 
 ROWS = [*bench.GROUPS, ('PLANS', "Ready-Made", "見本")]
+ROW_ICONS = {'BOARDS': 'CHIP', 'POWER': 'ENERGY', 'WIRES': 'LINKS', 'BASIC': 'COIL', 'INPUT': 'TARGET', 'OUTPUT': 'SUN', 'PLANS': 'PUZZLE'}
 
 
 def _rows_of(group):
@@ -725,7 +726,8 @@ def _palette(pen, room, ui):
         if open_ or lit:
             menu.fan([(a, low), (c - 8 * ui, low), (c, (low + y) / 2), (c - 8 * ui, y), (a, y)], (*CYAN, 0.3 if open_ else 0.16), low=(*CYAN, 0.08))
         menu.box(a, low, a + (4 if open_ else 3) * ui, y, (*CYAN, 1 if open_ else 0.5))
-        menu.text(a + 14 * ui, (low + y) / 2 - 4 * ui, title, 11.5 * ui, (*INK, 1), open_)
+        menu.icon(ROW_ICONS.get(key, 'PUZZLE'), a + 11 * ui, (low + y) / 2 - 6 * ui, 13 * ui, (*_mix(CYAN, INK, 0.45), 1))
+        menu.text(a + 31 * ui, (low + y) / 2 - 4 * ui, menu.fit(title, 11.5 * ui, c - a - 52 * ui, 0, open_), 11.5 * ui, (*INK, 1), open_)
         menu.icon('NEXT', c - 18 * ui, (low + y) / 2 - 4 * ui, 8 * ui, (*CYAN, 1 if open_ else 0.6))
         menu.spot(a, low, c, y, 'GROUP', key)
         y -= tall
@@ -943,10 +945,7 @@ def _welcome(pen, room, ui):
     pad_x = max(pad, 22 * ui)
     cx, cy = (room[0] + room[2]) / 2, (room[1] + room[3]) / 2
     x0, x1, top = cx - across / 2, cx + across / 2, min(cy + tall / 2, room[3] - 8 * ui)
-    for j in range(4):
-        off = (3 + 4 * j) * ui
-        pen.box(x0 - off, top - tall - off - 3 * ui, x1 + off, top + off - 3 * ui, (0.1, 0.25, 0.4, 0.035), 20 * ui)
-    pen.box(x0, top - tall, x1, top, (*WHITE, 0.9), 16 * ui, (*CYAN, 0.55), (*WHITE, 0.74))
+    holo.panel(pen, x0, top - tall, x1, top, CYAN, ui, fill=0.05)
     y = top - pad - 20 * ui
     for text, size, drop, tone in (("Build a circuit on the breadboard", 19, 0, INK),
                                    ("Drag a part in from the left, or start with one of these", 11.5, 22, SOFT)):

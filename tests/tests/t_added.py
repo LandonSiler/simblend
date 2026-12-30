@@ -44,6 +44,36 @@ bpy.types.Scene.t_added=bpy.props.PointerProperty(type=S.__class__)
 api.add_panel('flow_prices','CHEMISTRY','PART',lambda c:[('SET',"waste",'scene')],own=lambda name:bpy.context.scene.t_added)
 r=A.panels('CHEMISTRY','PART'); ok('panel with settings of the scene',r[0][4][0][2]=='EXT:flow_prices:scene' and A.own('EXT:flow_prices:scene')==bpy.context.scene.t_added,r)
 A.form.put('EXT:flow_prices:scene','waste','3'); ok('kept in the scene',near(bpy.context.scene.t_added.waste,3) and S.waste==0)
+# ---- the menu always lists them, however low or many
+def strip(tab):
+    pen=C(1.0); top=A.strip(pen,0,0,250,1.0,tab,lambda w:0.0); return pen,top,[s[5] for s in pen.spots if s[4]=='ADDED'],{s[5] for s in pen.spots if s[4]=='ADDED_ROW'}
+pen,top,seen,rows_=strip('STRUCTURE'); ok('menu lists all',seen==[p.id for p in A.pages('STRUCTURE')] and not rows_ and top>0,seen)
+for k in range(20): api.add_page('flow_prices','STRUCTURE',f'n{k}',f"N{k}",lambda c:[('TEXT',"x")])
+every=[p.id for p in A.pages('STRUCTURE')]; pen,top,seen,rows_=strip('STRUCTURE'); ok('many: leaves room, says there is more',0<len(seen)<len(every) and top<900*.45 and rows_=={1},len(seen),top,rows_)
+met=set(seen)
+for _ in every: A.click(bpy.context,'ADDED_ROW',1); met|=set(strip('STRUCTURE')[2])
+ok('each can be reached',met==set(every) and strip('STRUCTURE')[3]=={-1},len(met),len(every))
+state={'side':250.0,'rail':0.0,'rail_most':0.0}; pen=C(1.0); ok('a menu that fits',A.reel(pen,state,250,0,300,200,1.0)==0 and not state['rail_most']); A.reel(pen,state,250,0,300,500,1.0)
+strip('STRUCTURE'); f=A.now['first']; ok('wheel over the extensions',A.roll(state,(10,20),-90) and A.now['first']==f-1); ok('wheel over the rest',A.roll(state,(10,800),90) and state['rail']==90 and not A.roll(state,(400,800),90)); A.roll(state,(10,800),900); ok('and it ends',state['rail']==200)
+for k in range(20): A._pages.pop(f'flow_prices:n{k}')
+A.now['first']=0
+# every entry of each menu, in views of any height
+def menu(high,make,state,name):
+    out,state[name]=set(),0.0
+    for _ in range(150):
+        pen=C(1.0); make(pen,high); out|={(s[4],s[5]) for s in pen.spots}
+        if any(s[1]<-1 or s[3]>high for s in pen.spots): return {'outside'}
+        state[name]+=8
+    state[name]=0.0; return out
+Lo,Mo,Ch=[sys.modules[P+n] for n in ('loads_view','modules_view','chem_view')]
+for high in (190,260,400,1000):
+    r=menu(high,lambda pen,h: Lo._rail(pen,None,0,0,246,h,1.0,False),Lo.now,"scroll"); ok(f'structure {high}',{('VIEW',v[0]) for v in Lo.VIEWS}|{('ADDED','flow_prices:cost')}<=r,r)
+    r=menu(high,lambda pen,h: Mo._rail(pen,0,0,206,h,1.0),Mo.now,'rail'); ok(f'modules {high}',{('CHAPTER',v[0]) for v in Mo.CHAPTERS}|{('ADDED',p.id) for p in A.pages('MODULES')[:1]}<=r,r)
+    r=menu(high,lambda pen,h: Ch._rail(pen,0,0,224,h,1.0),Ch.now,'rail'); ok(f'chemistry {high}',{('GROUP',v[0]) for v in Ch._entries() if not v[5]}|{('ADDED',p.id) for p in A.pages('CHEMISTRY')[:1]}<=r,r)
+# ---- a field shows what counts while it is 0
+one=A._pages['flow_prices:cost']; shown=[r for p in A._plans(one.key,one.rows,one.id,A.VIOLET,one.title) for r in p[4] if r[0]=='FIELD' and r[1].startswith('own_')]
+ok('fields show the listed price',shown and all(len(r)>5 and r[5] for r in shown) and next(r[5] for r in shown if r[1]=='own_STEEL')==f"{Q.LIST['STEEL'].value*Q.moved(Q.LIST['STEEL'],R.table()['series'])[0]:.2f}",[r[5:] for r in shown])
+A.form.put('EXT:flow_prices','own_STEEL','2.5'); ok('own price',near(S.own_STEEL,2.5)); A.form.put('EXT:flow_prices','own_STEEL',''); ok('emptied goes back',S.own_STEEL==0)
 # ---- opening and closing
 A.open_('flow_prices:cost'); ok('open',A.page('FlowStructureTree') is not None and A.page('FlowModuleTree') is None); sys.modules[P+'loads_view'].go('RESULT'); ok('its own pages close it',A.page('FlowStructureTree') is None)
 # ---- what things cost, against numbers worked out by hand

@@ -137,6 +137,12 @@ def count():
     return {'rows': rows, 'sum': whole, 'tax': whole * s.tax / 100, 'missing': missing}
 
 
+def _used(key):
+    """The listed price as the field shows it while there is no own one."""
+    price = prices.LIST[key]
+    return "None yet" if price.value is None else f"{price.value * prices.moved(price, table()['series'])[0]:.2f}"
+
+
 def _about(key):
     """Where the price of a material comes from, in a line."""
     price = prices.LIST[key]
@@ -186,10 +192,10 @@ def _rows(_context):
         out.append(('TEXT', "There is no structure in this scene yet. Add pieces in the Structure tab, and this page tells what they cost."))
     out.append(('TITLE', "Price List", 'BOOK', "価格表"))
     show = list(prices.LIST) if _now['all'] or not used else used
-    out.append(('TEXT', "Type your own price into a field, for example from your shop. 0 goes back to the listed one."))
+    out.append(('TEXT', "A gray price is the listed one, and it counts. Type your own over it, for example from your shop. Empty the field to go back."))
     for key in show:
         price = prices.LIST[key]
-        out.append(('FIELD', "own_" + key, "", f"{price.name}, $ a {prices.UNITS[price.unit]}", _about(key)))
+        out.append(('FIELD', "own_" + key, "", f"{price.name}, $ a {prices.UNITS[price.unit]}", _about(key), _used(key)))
     links = list(dict.fromkeys((prices.LIST[k].source.split(",")[0], prices.LIST[k].link) for k in show if prices.LIST[k].link))
     buttons = [(f"Source: {name[:24]}", 'LINKS', ('LINK', link)) for name, link in links]
     if used:
@@ -206,7 +212,7 @@ def _rows(_context):
         out.append(('TEXT', "These are the listed prices, each from its own month."))
     out += [('TEXT', "Update Prices multiplies each listed price by how far the producer price index of its material has moved since. The Bureau of Labor Statistics publishes "
                      "these indexes each month. That gives an estimate, not a quote. Printed plastics have no index, and prices that you typed stay as they are."),
-            ('SET', "fresh")]
+            ('DO', [("Asking" if working() else "Update Prices", 'UPDATE', 'UPDATE')]), ('SET', "fresh")]
     return out
 
 
@@ -256,7 +262,7 @@ def _piece(context):
         out.append(('BIG', money(value), one.how, "Material only, without tax"))
     if piece['material'] in prices.LIST:
         price = prices.LIST[piece['material']]
-        out.append(('FIELD', "own_" + piece['material'], "", f"Your price, $ a {prices.UNITS[price.unit]}", _about(piece['material'])))
+        out.append(('FIELD', "own_" + piece['material'], "", f"Your price, $ a {prices.UNITS[price.unit]}", _about(piece['material']), _used(piece['material'])))
     return out + [('DO', [("See All Costs", 'NEXT', 'OPEN')])]
 
 

@@ -6,7 +6,7 @@ import time
 
 import bpy
 
-from . import config_pages, extend, guide, guide_text, help_text, holo, updater, views
+from . import added, config_pages, extend, guide, guide_text, help_text, holo, updater, views
 from .canvas import ICONS, Canvas, margins, stencil
 from .forms import GREEN, GREY, Form, scroll_bar
 from .guide import CYAN, ICE, INK, SOFT, WARM, _mix, _smooth
@@ -19,7 +19,7 @@ STATES = {'ON': ("ON", GREEN), 'OFF': ("OFF", GREY), 'FAULT': ("STOPPED BY AN ER
 TONES = {'flow_controller': (0.5, 0.42, 0.95), 'flow_ai': (0.95, 0.5, 0.2), 'flow_aquaponics': (0.1, 0.65, 0.55)}
 RAIL = 246
 
-now = views.Own({'page': config_pages.SIM, 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'sure': False, 'note': ("", False, 0.0), 'mark': None, 'open': True, 'look': True, 'sim': True, 'hold': None}, fresh={'pick', 'note', 'hold', 'sure'})
+now = views.Own({'side': 0.0, 'rail': 0.0, 'rail_most': 0.0, 'low': False, 'only': None, 'page': config_pages.SIM, 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'sure': False, 'note': ("", False, 0.0), 'mark': None, 'open': True, 'look': True, 'sim': True, 'hold': None}, fresh={'pick', 'note', 'hold', 'sure'})
 _ease, _canvas = views.Own({}, None), {}
 
 
@@ -108,6 +108,11 @@ def _list(page):
     return "" if page == updater.KEY else 'open'
 
 
+def _open():
+    """The list that is open in a low editor."""
+    return _list(now['page']) if now['only'] is None else now['only']
+
+
 def _rail(pen, x0, y0, x1, y1, ui):
     """The categories. Look and All Extensions open and fold, with what they hold indented below them."""
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.75), low=(1, 1, 1, 0.35))
@@ -115,9 +120,9 @@ def _rail(pen, x0, y0, x1, y1, ui):
     top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "SIM CONFIG", "\u74b0\u5883\u8a2d\u5b9a", ui)
     folds, all_ = {w: _ease.setdefault(('AT', 'FOLD', w), float(now[w])) for w in ('sim', 'look', 'open')}, extend.rows()
     pages = [(key, name, color, None, icon, 1.0, inside) for key, (name, _line, icon, color, inside) in config_pages.PAGES.items()]
-    low_ = (top - y0 - 14 * ui) < 20 * ui * (len(pages) + len(all_) + 3)
-    if low_:                # a low editor only opens the list that the page lies in
-        folds = {w: float(w == _list(now['page'])) for w in folds}
+    low_ = now['low'] = (top - y0 - 14 * ui) < 21 * ui * (len(pages) + len(all_) + 3)
+    if low_:                # a low editor opens one list at a time: the one that the page lies in, or the one that was clicked
+        folds = {w: float(w == _open()) for w in folds}
 
     def inside(which):
         return [(*p[:4], {'icon': p[4], 'id': p[0]}, folds[which]) for p in pages if p[6] == which and folds[which] > 0.01]
@@ -127,17 +132,21 @@ def _rail(pen, x0, y0, x1, y1, ui):
     if folds['open'] > 0.01:
         rows += [(r['id'], r['name'], color_of(r), extend.state(r), r, folds['open']) for r in all_]
     rows.append((updater.KEY, "Updates", CYAN, _state(updater.row()), 'UPDATE', 1.0))
-    tall = min(max((top - y0 - 14 * ui) / sum(r[5] for r in rows), 18 * ui), 36 * ui)
-    a, c, high = x0 + 14 * ui, x1 - 14 * ui, top
-    stem = high - tall + 3 * ui
+    tall = min(max((top - y0 - 14 * ui) / sum(r[5] for r in rows), 24 * ui), 36 * ui)
+    now['side'], ceiling = x1, top
+    a, c, high = x0 + 14 * ui, x1 - 14 * ui, top + added.reel(pen, now, x1, y0, top, tall * sum(r[5] for r in rows), ui)
+    stem = ceiling
     for key, title, color, state, sign, much in rows:
         child = isinstance(sign, dict)
         left = a + (20 * ui if child else 0)
         head = {None: 'open', 'look': 'look', config_pages.SIM: 'sim'}.get(key)          # what a click on its arrow opens
         low, lit = high - tall * much + min(5 * ui, tall * 0.14) * much, _lit(('PAGE', key))
         chosen = now['page'] == key or bool(head) and folds[head] < 0.5 and _list(now['page']) == head
-        if low < y0:
+        if low < y0 - 1:
             break
+        if high > ceiling + 1:
+            high -= tall * much
+            continue
         pen.fade = much ** 2
         k = max(lit * 0.6, 1.0 if chosen else 0.0)
         if k > 0.01:
@@ -159,7 +168,7 @@ def _rail(pen, x0, y0, x1, y1, ui):
             pen.circle(c - 18 * ui, middle + 4 * ui, 4 * ui, (*STATES[state][1], 1), 16)
         pen.fade = 1.0
         if much > 0.5:
-            pen.spot(left, low, c, high, *(('PAGE', config_pages.FLUID) if head == 'look' and low_ else ('FOLD', head) if head == 'look' else ('PAGE', key)))
+            pen.spot(left, low, c, high, *(('FOLD', head) if head == 'look' else ('PAGE', key)))
         if head:                                    # the arrow turns as the list folds
             glow, turn, r = _lit(('FOLD', head)), math.radians(-90 * folds[head]), 4.5 * ui
             x, y = c - 18 * ui, middle + 4 * ui
@@ -167,8 +176,7 @@ def _rail(pen, x0, y0, x1, y1, ui):
                 pen.circle(x, y, 10 * ui, (*CYAN, 0.22 * glow), 20)
             pen.line([(x + r * (px * math.cos(turn) - py * math.sin(turn)), y + r * (px * math.sin(turn) + py * math.cos(turn))) for px, py in ((-0.5, 1), (0.6, 0), (-0.5, -1))],
                      (*_mix(CYAN, INK, 0.3 + 0.4 * glow), 1))
-            if not low_:
-                pen.spot(c - 32 * ui, low, c, high, 'FOLD', head)
+            pen.spot(c - 32 * ui, low, c, high, 'FOLD', head)
             stem = low
         high -= tall * much
 
@@ -443,6 +451,7 @@ def draw():
     back, under, over, items, body, front = (Canvas(ui) for _ in range(6))
     guide.backdrop(back, 0, 0, region.width, region.height, now['clock'])
     rail = RAIL * ui if x1 - x0 > 440 * ui else 0
+    now['side'] = 0.0
     if rail:
         _rail(items, x0, y0, x0 + rail, y1, ui)
     room, box, cards = (x0 + rail, y0, x1, y1), None, None
@@ -529,7 +538,7 @@ def _step_on(area):
 
 def go(page=None):
     form.leave()
-    now.update(page=page, scroll=0.0, goal=0.0, pick=None, sure=False, note=("", False, 0.0), opened=now['clock'])
+    now.update(page=page, only=None, scroll=0.0, goal=0.0, pick=None, sure=False, note=("", False, 0.0), opened=now['clock'])
     redraw()
 
 
@@ -545,7 +554,10 @@ def click(context, action, what):
                 now['open'] |= what is None
                 go(what)
         elif action == 'FOLD':
-            now[what] = not now[what]
+            if now['low']:
+                now['only'] = "" if _open() == what else what
+            else:
+                now[what] = not now[what]
         elif action == 'SELECT':
             obj = context.scene.objects.get(what)
             if obj and context.mode == 'OBJECT' and obj.visible_get():
@@ -775,7 +787,11 @@ class FLOW_OT_extensions_watch(bpy.types.Operator):
             return {'RUNNING_MODAL'}
         if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN'}:
             move = 90 * context.preferences.system.ui_scale * (1 if kind == 'WHEELDOWNMOUSE' else -1)
-            now['goal'] += event.mouse_y - event.mouse_prev_y if kind == 'TRACKPADPAN' else move
+            move = event.mouse_y - event.mouse_prev_y if kind == 'TRACKPADPAN' else move
+            if added.roll(now, spot, move):
+                self.area.tag_redraw()
+            else:
+                now['goal'] += move
             return {'RUNNING_MODAL'}
         if kind == 'LEFTMOUSE':
             if event.value in {'PRESS', 'DOUBLE_CLICK'} and pick and pick[0] == 'SLIDE':

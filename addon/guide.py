@@ -409,6 +409,7 @@ def _rail(pen, items, x0, y0, x1, y1, ui):
         size = (top - low_end) ** 2 / (tall * len(rows))
         high = top - (top - low_end - size) * now['rail'] / now['rail_most']
         pen.box(x1 - 7 * ui, high - size, x1 - 4 * ui, high, (*CYAN, 0.6), 1.5 * ui)
+        added.more(items, x1, y0, now['rail'] < now['rail_most'] - 1, ui)
     return box
 
 
@@ -1009,8 +1010,7 @@ class FLOW_OT_guide_watch(bpy.types.Operator):
         if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN'}:
             move = 90 * context.preferences.system.ui_scale * (1 if kind == 'WHEELDOWNMOUSE' else -1)
             move = event.mouse_y - event.mouse_prev_y if kind == 'TRACKPADPAN' else move
-            if now['rail_most'] and spot[0] < now['side']:
-                now['rail'] = min(max(now['rail'] + move, 0.0), now['rail_most'])
+            if added.roll(now, spot, move):
                 self.area.tag_redraw()
             else:
                 now['goal'] += move

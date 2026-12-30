@@ -17,6 +17,7 @@ EDITOR = 'FlowModuleTree'
 CHAPTERS = (('ALL', "All Modules", CYAN), ('OWN', "My Modules", WARM), ('ELECTRIC', "Electrical", (0.95, 0.68, 0.1)),
             ('BOARDS', "With a Board", (0.5, 0.42, 0.95)), ('FLUID', "Fluid", (0.12, 0.58, 0.95)), ('CHEMISTRY', "Chemistry", (0.1, 0.68, 0.5)),
             ('EXAMPLES', "Example Scenes", (0.93, 0.45, 0.62)))
+ICONS = {'ALL': 'PUZZLE', 'OWN': 'BOOK', 'ELECTRIC': 'VOLTS', 'BOARDS': 'CHIP', 'FLUID': 'FLOW', 'CHEMISTRY': 'CHEMICAL', 'EXAMPLES': 'BUILD'}
 EXAMPLES = {            # what each shows, and the symbol of a part in it
     'ELECTRICITY': ("A generator and a battery share two loads, until a switch closes", 'GENERATOR'), 'SOLAR POWER': ("A solar panel charges a battery that runs a motor and a light. A cloud passes, and a fuse blows", 'SOLAR'),
     'AC BACKUP': ("The generator stops, and an inverter keeps the lamp on from a battery", 'INVERTER'), 'STEP DOWN': ("PWM, a resistor and a capacitor bring 120 V down to 50 V", 'PWM'),
@@ -31,7 +32,7 @@ FIELDS = {              # name: (title, hint, height), in the order in which Ent
     'notes': ("More Information", "Part numbers, what to connect, links, anything else", 74)}
 DRAG = 6                # pixels before a press becomes a drag
 
-now = views.Own({'page': None, 'chapter': 'ALL', 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0,
+now = views.Own({'side': 0.0, 'rail': 0.0, 'rail_most': 0.0, 'page': None, 'chapter': 'ALL', 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0,
        'form': None, 'sure': False, 'note': ("", False, 0.0), 'added': None, 'drag': None, 'list': None, 'read': 0.0, 'side': 0.0, 'shot': None}, fresh={'pick', 'drag', 'note', 'form', 'sure'})
 _ease, _turn, _canvas = views.Own({}, None), views.Own({}, None), {}
 _failed = {}            # {key: why there is no picture}
@@ -130,17 +131,23 @@ def _rail(pen, x0, y0, x1, y1, ui):
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
     top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "MODULES", "回路集", ui)
     y0 = added.strip(pen, x0, y0, x1, ui, 'MODULES', _lit)
-    tall, covered = min(max((top - y0 - 14 * ui) / len(CHAPTERS), 20 * ui), 40 * ui), added.page(EDITOR) is not None
+    now['side'] = x1
+    tall, covered = min(max((top - y0 - 14 * ui) / len(CHAPTERS), 26 * ui), 40 * ui), added.page(EDITOR) is not None
     a, c = x0 + 14 * ui, x1 - 14 * ui
+    ceiling = top
+    top += added.reel(pen, now, x1, y0, top, tall * len(CHAPTERS), ui)
     for n, (key, title, color) in enumerate(CHAPTERS):
         high = top - n * tall
+        if high > ceiling + 1 or high - tall + 5 * ui < y0:
+            continue
         low, chosen, lit = high - tall + 5 * ui, now['chapter'] == key and not covered, _lit(('CHAPTER', key))
         k = max(lit * 0.6, 1.0 if chosen else 0.0)
         if k > 0.01:
             pen.fan([(a, low), (c - 8 * ui, low), (c, (low + high) / 2), (c - 8 * ui, high), (a, high)], (*color, 0.26 * k), low=(*color, 0.1 * k))
         pen.box(a, low, a + (3 + 2 * k) * ui, high, (*color, 0.55 + 0.45 * k))
         middle = (low + high) / 2 - 4 * ui
-        pen.text(a + (14 + 4 * lit) * ui, middle, title, 11.5 * ui, (*_mix(SOFT, INK, 0.45 + 0.55 * k), 1), chosen)
+        pen.icon(ICONS[key], a + 11 * ui, middle - 2.5 * ui, 13 * ui, (*_mix(color, INK, 0.4), 0.75 + 0.25 * k))
+        pen.text(a + (31 + 3 * lit) * ui, middle, title, 11.5 * ui, (*_mix(SOFT, INK, 0.45 + 0.55 * k), 1), chosen)
         count = f"{len(_scenes()) if key == 'EXAMPLES' else sum(key in chapters(*row) for row in listed()):02d}"
         pen.text(c - 14 * ui - pen.wide(count, 9 * ui), middle + 0.5 * ui, count, 9 * ui, (*color, 1))
         pen.spot(a, low, c, high, 'CHAPTER', key)
@@ -481,6 +488,7 @@ def draw():
     back, under, over, items, body, front = (Canvas(ui) for _ in range(6))
     guide.backdrop(back, 0, 0, region.width, region.height, now['clock'])
     rail = RAIL * ui if x1 - x0 > 440 * ui else 0
+    now['side'] = 0.0
     if rail:
         _rail(items, x0, y0, x0 + rail, y1, ui)
     room, box, cards = (x0 + rail, y0, x1, y1), None, None
@@ -987,7 +995,11 @@ class FLOW_OT_modules_watch(bpy.types.Operator):
         kind = event.type
         if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN'}:
             move = 90 * context.preferences.system.ui_scale * (1 if kind == 'WHEELDOWNMOUSE' else -1)
-            now['goal'] += event.mouse_y - event.mouse_prev_y if kind == 'TRACKPADPAN' else move
+            move = event.mouse_y - event.mouse_prev_y if kind == 'TRACKPADPAN' else move
+            if added.roll(now, spot, move):
+                self.area.tag_redraw()
+            else:
+                now['goal'] += move
             return {'RUNNING_MODAL'}
         if kind == 'LEFTMOUSE':
             if event.value in {'PRESS', 'DOUBLE_CLICK'} and pick:

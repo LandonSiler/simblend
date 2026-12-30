@@ -823,8 +823,6 @@ def _on_draw():
     node = tree.nodes.active
     if (node.name if node else None) != _state['node'] and not _state['timer']:
         schedule()
-    if not tree.nodes:
-        _hint(context)
     _draw_grounds(context, tree)
 
 
@@ -868,23 +866,6 @@ def _open():
         ensure(bpy.context.scene)
         redraw()
     return None
-
-
-def _hint(context):
-    import blf
-    from . import scenery
-    tone = (0.10, 0.22, 0.34) if scenery.wanted() else (0.85, 0.85, 0.85)
-    size = 14 * context.preferences.system.ui_scale
-    blf.size(0, size)
-    lines = ("This network is empty.",
-             "Press Shift+A here to add a part, or select a mesh and choose Add > Selected Meshes.",
-             "Add > Examples builds a ready-made network.")
-    for k, line in enumerate(lines):
-        width = blf.dimensions(0, line)[0]
-        blf.color(0, *tone, 1.0 if k == 0 else 0.8)
-        blf.position(0, max((context.region.width - width) / 2, 10),
-                     context.region.height / 2 - k * size * 1.8, 0)
-        blf.draw(0, line)
 
 
 # ---- operators

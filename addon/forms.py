@@ -233,7 +233,7 @@ class Form:
                 if share > 0.004:
                     front.box(x, y - step - 7 * ui, x + wide * share, y - step - 2 * ui, (*tone, 0.9), 2 * ui)
             return step + 15 * ui, paint
-        if kind == 'FIELD':                 # a small field at the right of its name: (setting, key, name, note)
+        if kind == 'FIELD':                 # a small field at the right of its name: (setting, key, name, note, what it shows while it is 0)
             own = self.own(one[2])
             if own is None:
                 return 0.0, lambda x, y, right: None
@@ -247,7 +247,7 @@ class Form:
                     front.text(x, y - (k + 1) * step + 3 * ui, line, size, (*INK, 1), True)
                 for k, line in enumerate(small):
                     front.text(x, y - len(title) * step - (k + 1) * 13 * ui + 2 * ui, line, 9.5 * ui, (*SOFT, 1))
-                self.small(front, x + wide - (42 * ui if prop.type == 'BOOLEAN' else long), y - 28 * ui, long, own, one[1], what, tone, ui, size, region, view)
+                self.small(front, x + wide - (42 * ui if prop.type == 'BOOLEAN' else long), y - 28 * ui, long, own, one[1], what, tone, ui, size, region, view, one[5] if len(one) > 5 else "")
                 front.box(x, y - tall + 2 * ui, x + wide, y - tall + 2.8 * ui, (*tone, 0.16))
             return tall, paint
         if kind == 'ROW':                   # several small settings beside each other, and a button that removes the row: (key, [(setting, share of the width)], (operator, its settings))
@@ -331,17 +331,17 @@ class Form:
         front.text(x + 12 * ui, low + 8 * ui, front.fit(text, size, long - 20 * ui), size, (*(WHITE if on else INK), 1), on)
         front.spot(x, low, x + long, low + 24 * ui, action, what)
 
-    def box(self, front, spot, own, prop, what, ui, region, view, size=11):
-        """The field that a number or a text is typed into."""
+    def box(self, front, spot, own, prop, what, ui, region, view, size=11, hint=""):
+        """The field that a number or a text is typed into. hint: what it shows in place of 0."""
         key = (self.name, views.key(), *what)
         if field.now['key'] == key:
             field.now['box'] = region.x + spot[0], region.y + max(spot[1], view[0]), region.x + spot[2], region.y + min(spot[3], view[1])
         else:
-            field.kept[key] = self.shown(own, prop)
-        field.draw(front, spot, ui, key, "Empty" if prop.type == 'STRING' else "", size, _subtype(prop) == 'PASSWORD')
+            field.kept[key] = "" if hint and not getattr(own, prop.identifier) else self.shown(own, prop)
+        field.draw(front, spot, ui, key, "Empty" if prop.type == 'STRING' else hint, size, _subtype(prop) == 'PASSWORD')
         front.spot(*spot, 'WRITE', what)
 
-    def small(self, front, x, low, long, own, name, what, tone, ui, size, region, view):
+    def small(self, front, x, low, long, own, name, what, tone, ui, size, region, view, hint=""):
         """One setting without its name, 28 high."""
         prop = own.bl_rna.properties[name]
         if prop.type == 'BOOLEAN':
@@ -353,7 +353,7 @@ class Form:
         elif prop.type == 'POINTER' or _subtype(prop) in TINTS:
             self.native(front, x, low, long, own, prop, what, tone, ui, size)
         else:
-            self.box(front, (x, low, x + long, low + 28 * ui), own, prop, what, ui, region, view)
+            self.box(front, (x, low, x + long, low + 28 * ui), own, prop, what, ui, region, view, hint=hint)
 
     def native(self, front, x, low, long, own, prop, what, tone, ui, size):
         """An object or a color. A click opens Blender's own field for it."""
@@ -486,6 +486,8 @@ class Form:
             return False
         prop = own.bl_rna.properties[name]
         try:
+            if prop.type in {'INT', 'FLOAT'} and _is_added(key) and not str(value).strip():
+                value = prop.default        # an emptied field goes back
             if prop.type in {'INT', 'FLOAT'}:
                 many = getattr(prop, 'is_array', False)
                 found = [float(t) for t in str(value).replace(",", " ").split()] if many else float(str(value).strip().replace(",", "."))
@@ -541,7 +543,8 @@ class Form:
         if own is None:
             return
         key = (self.name, views.key(), *what)
-        field.kept[key] = self.shown(own, own.bl_rna.properties[what[1]])
+        prop = own.bl_rna.properties[what[1]]
+        field.kept[key] = "" if _is_added(what[0]) and prop.type in {'INT', 'FLOAT'} and not getattr(prop, 'is_array', False) and not getattr(own, what[1]) else self.shown(own, prop)
 
         def done(text):
             field.now['text'] = text

@@ -108,9 +108,15 @@ def _rail(pen, b, x0, y0, x1, y1, ui, metric):
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.75), low=(1, 1, 1, 0.35))
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
     top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "STRUCTURE", "構造解析", ui)
-    a, c, each, y0 = x0 + 14 * ui, x1 - 14 * ui, 31 * ui, added.strip(pen, x0, y0, x1, ui, 'STRUCTURE', _lit)
+    a, c, each, y0 = x0 + 14 * ui, x1 - 14 * ui, (31 if y1 - y0 > 440 * ui else 27) * ui, added.strip(pen, x0, y0, x1, ui, 'STRUCTURE', _lit)
     covered = added.page(EDITOR) is not None
+    ceiling, whole = top, each * len(VIEWS) + 10 * ui
+    joined = ceiling - whole - y0 < (120 * ui if b else 0)      # too low for a list of its own: the whole menu scrolls
+    if joined:
+        top += now['scroll']
     for k, (key, title, icon) in enumerate(VIEWS):
+        if joined and (top - k * each > ceiling + 1 or top - (k + 1) * each + 4 * ui < y0):
+            continue
         high, on, lit = top - k * each, now['view'] == key and not covered, _lit(('VIEW', key))
         low, g = high - each + 4 * ui, max(0.6 * lit, 1.0 if on else 0.0)
         if g > 0.01:
@@ -122,19 +128,26 @@ def _rail(pen, b, x0, y0, x1, y1, ui, metric):
         pen.spot(a, low, c, high, 'VIEW', key)
     top -= each * len(VIEWS) + 10 * ui
     if b is None:
+        now['most'] = max(whole - 10 * ui - (ceiling - y0), 0.0)
+        _slide(pen, x1, y0, ceiling, now['scroll'], now['most'], ui)
+        added.more(pen, x1, y0, now['scroll'] < now['most'] - 1, ui)
         return
-    pen.text(a, top - 8 * ui, "PIECES", 8 * ui, (*_mix(CYAN, INK, 0.3), 1), True, apart=1.2 * ui)
-    text = "used strength"
-    pen.text(c - 14 * ui - pen.wide(text, 8.5 * ui), top - 8 * ui, text, 8.5 * ui, (*SOFT, 1))
+    if not joined or y0 + 8 * ui < top < ceiling + 1:
+        pen.text(a, top - 8 * ui, "PIECES", 8 * ui, (*_mix(CYAN, INK, 0.3), 1), True, apart=1.2 * ui)
+        text = "used strength"
+        pen.text(c - 14 * ui - pen.wide(text, 8.5 * ui), top - 8 * ui, text, 8.5 * ui, (*SOFT, 1))
     top -= 18 * ui
     rows = sorted(b.solid, key=lambda p: (p.name not in b.loose, -p.use))
     tall = 44 * ui
     room = top - y0 - 10 * ui
-    now['most'] = max(len(rows) * tall - room, 0.0)
+    now['most'] = max(whole + 18 * ui + len(rows) * tall - (ceiling - y0) if joined else len(rows) * tall - room, 0.0)
+    if not joined:
+        ceiling = top
+        top += now['scroll']
     for k, p in enumerate(rows):
-        high = top - k * tall + now['scroll']
+        high = top - k * tall
         low = high - tall + 6 * ui
-        if high > top + 1 or low < y0:
+        if high > ceiling + 1 or low < y0:
             continue
         on, lit = p.name == now['piece'], _lit(('PIECE', p.name))
         tone = _tone(p.use) if p.name not in b.loose else SOFT
@@ -154,7 +167,8 @@ def _rail(pen, b, x0, y0, x1, y1, ui, metric):
         x = bar0 + (bar1 - bar0) / 1.25
         pen.line([(x, y - 2 * ui), (x, y + 7 * ui)], (*INK, 0.45))
         pen.spot(a, low, c, high, 'PIECE', p.name)
-    _slide(pen, x1, y0, top, now['scroll'], now['most'], ui)
+    _slide(pen, x1, y0, ceiling, now['scroll'], now['most'], ui)
+    added.more(pen, x1, y0, now['scroll'] < now['most'] - 1, ui)
 
 
 def _slide(pen, x1, y0, y1, at, most, ui):
@@ -1014,6 +1028,9 @@ class FLOW_OT_structure_watch(bpy.types.Operator):
         kind = event.type
         if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN'}:
             move = 90 * context.preferences.system.ui_scale * (1 if kind == 'WHEELDOWNMOUSE' else -1)
+            if added.roll(now, spot, move):
+                self.area.tag_redraw()
+                return {'RUNNING_MODAL'}
             which = 'goal' if spot[0] < now['side'] else 'aim'
             now[which] += event.mouse_y - event.mouse_prev_y if kind == 'TRACKPADPAN' else move
             return {'RUNNING_MODAL'}

@@ -14,7 +14,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
 from mathutils import Matrix, Vector
 
 from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, display, examples, extend, extend_view, field, fix, geometry, grow, help_text, leads, live, loads, loads_view, look, matter, mend, \
-    model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, stepdown, styles, sun, tags, guide, \
+    model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, stepdown, styles, sun, tags, guide, start as start_page, \
     workspace
 from .pace import timed
 
@@ -1906,7 +1906,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
 
 
 CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
-           *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, *modules_view.CLASSES, *extend_view.CLASSES, *chem_view.CLASSES, *loads.CLASSES, *loads_view.CLASSES, *added.CLASSES, FlowNet,
+           *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, *modules_view.CLASSES, *extend_view.CLASSES, *chem_view.CLASSES, *loads.CLASSES, *loads_view.CLASSES, *added.CLASSES, *start_page.CLASSES, FlowNet,
            FLOW_OT_run, FLOW_OT_restart, FLOW_OT_proof, FLOW_OT_proof_open,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
@@ -1962,6 +1962,7 @@ def register():
     loads_view.start()
     bench_view.start()
     added.start()
+    start_page.start()
     extend.start()
     updater.start()
 
@@ -1970,6 +1971,7 @@ def unregister():
     global _handle
     updater.stop()
     extend.stop()
+    start_page.stop()
     added.stop()
     bench_view.stop()
     loads_view.stop()

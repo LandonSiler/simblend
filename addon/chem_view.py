@@ -43,7 +43,7 @@ GROUP_TONES = {'ACID': (0.96, 0.45, 0.42), 'BASE': (0.42, 0.45, 0.96), 'SALT': (
                'OTHER': (0.72, 0.42, 0.90), 'ALIVE': GREEN}
 
 now = views.Own({'web': None, 'view': None, 'aim': None, 'start': None, 'framed': None, 'middle': (0, 0), 'lit': None, 'hub': None, 'drag': None,
-       'page': None, 'group': 'TABLE', 'open': None, 'unfold': {'ALL': 0.0, 'KINDS': 0.0}, 'back': [], 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'note': ("", False, 0.0), 'mark': None, 'narrow': False}, fresh={'pick', 'drag', 'note'})
+       'side': 0.0, 'rail': 0.0, 'rail_most': 0.0, 'page': None, 'group': 'TABLE', 'open': None, 'unfold': {'ALL': 0.0, 'KINDS': 0.0}, 'back': [], 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'note': ("", False, 0.0), 'mark': None, 'narrow': False}, fresh={'pick', 'drag', 'note'})
 glass = {}              # {chemical: grams in each liter} that the user puts together
 _ease, _canvas, _tests, _made, _last = views.Own({}, None), {}, {}, {}, {}
 
@@ -412,8 +412,10 @@ def _rail(pen, x0, y0, x1, y1, ui):
     rows, chosen = _entries(), None if added.page(EDITOR) else _place()
     much = {k: _smooth(v) for k, v in now['unfold'].items()}
     lines = sum(0.82 * much[row[5]] if row[5] else 1.0 for row in rows)
-    tall = min(max((top - y0 - 14 * ui) / max(lines, 1), 19 * ui), 38 * ui)
-    a, c, high, stem = x0 + 14 * ui, x1 - 14 * ui, top, top
+    tall = min(max((top - y0 - 14 * ui) / max(lines, 1), 24 * ui), 38 * ui)
+    now['side'], ceiling = x1, top
+    top += added.reel(pen, now, x1, y0, top, tall * lines, ui)
+    a, c, high, stem = x0 + 14 * ui, x1 - 14 * ui, top, ceiling
     for key, title, icon, color, count, inside in rows:
         child, share = inside is not None, much[inside] if inside else 1.0
         if share < 0.01:
@@ -422,8 +424,11 @@ def _rail(pen, x0, y0, x1, y1, ui):
         gap = min(5 * ui, tall * 0.14)
         left, low, lit = a + (20 * ui if child else 0), high - each + gap * share, _lit(('GROUP', key))
         on = key == chosen or not child and key in much and not much[key] and any(r[0] == chosen and r[5] == key for r in rows)
-        if low < y0:
+        if low < y0 - 1:
             break
+        if high > ceiling + 1:
+            high -= each
+            continue
         pen.fade = share ** 2
         k = max(lit * 0.6, 1.0 if on else 0.0)
         if k > 0.01:
@@ -1298,7 +1303,7 @@ def draw():
     back, under, mid, over, items, body, front = (Canvas(ui) for _ in range(7))
     guide.backdrop(back, 0, 0, region.width, region.height, now['clock'])
     rail = RAIL * ui if x1 - x0 > 760 * ui else 0
-    now['narrow'] = not rail
+    now['narrow'], now['side'] = not rail, 0.0
     if rail:
         _rail(items, x0, y0, x0 + rail, y1, ui)
     if added.page(EDITOR):
@@ -1729,6 +1734,9 @@ class FLOW_OT_chemistry_watch(bpy.types.Operator):
             now['pick'] = pick
             self.area.tag_redraw()
         kind = event.type
+        if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE'} and added.roll(now, spot, 90 * context.preferences.system.ui_scale * (1 if kind == 'WHEELDOWNMOUSE' else -1)):
+            self.area.tag_redraw()
+            return {'RUNNING_MODAL'}
         if web_open() and now['view'] and now['aim'] and self._move(spot, pick, event):
             return {'RUNNING_MODAL'}
         if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN'}:
