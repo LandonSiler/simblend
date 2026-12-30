@@ -215,7 +215,7 @@ def _contents(obj, part, net):
     grams = {matter.find(i.name.strip()) or i.name.strip(): i.grams for i in part.contents if i.grams > 0 and i.name.strip()}
     if len(grams) > 1 and net.chem_library:
         out += [('TEXT', line) for line in chem_view.glance(grams) or ("Working out what they do",)]
-    return [*out, _do("Look Them Up in Chemistry", 'flow_sim.chemistry')]
+    return [*out, _do("See Its Chemistry", 'flow_sim.chemistry', page=PART)]
 
 
 def _style(domain):

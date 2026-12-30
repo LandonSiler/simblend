@@ -13,7 +13,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_view, chemistry, components, config_pages, display, examples, extend, extend_view, field, fix, geometry, grow, leads, live, loads, loads_view, look, matter, mend, \
+from . import anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, display, examples, extend, extend_view, field, fix, geometry, grow, leads, live, loads, loads_view, look, matter, mend, \
     model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, stepdown, styles, sun, tags, guide, \
     workspace
 from .pace import timed
@@ -882,12 +882,14 @@ class FLOW_OT_list(ObjectMode, bpy.types.Operator):
     bl_description = "Add or remove a row"
     kind: EnumProperty(items=[(k, k.title(), "") for k in LISTS])
     index: IntProperty(default=-1, description="Row to remove, or -1 to add one")
+    owner: StringProperty(options={'HIDDEN', 'SKIP_SAVE'}, description="The part whose list it is, or empty for the selected one")
 
     def execute(self, context):
         owner, name = LISTS[self.kind]
-        if owner == "part" and part_object(context) is None:
+        obj = context.scene.objects.get(self.owner) if self.owner else part_object(context)
+        if owner == "part" and obj is None:
             return {'CANCELLED'}
-        rows = getattr(context.scene.flow_net if owner == "net" else part_object(context).flow_part, name)
+        rows = getattr(context.scene.flow_net if owner == "net" else obj.flow_part, name)
         if self.index < 0:
             rows.add()
         elif self.index < len(rows):
@@ -1456,6 +1458,8 @@ class FLOW_PT_part(FlowPanel, bpy.types.Panel):
                 col.label(text=line)
         if part.role != 'NONE' and not bench.is_bench(obj):
             layout.operator("flow_sim.part_settings", icon='PREFERENCES')
+            if chem_part.vessel(obj):
+                layout.operator("flow_sim.chemistry", text="Its Chemistry", icon='MOD_FLUIDSIM').page = "@PART"
 
 
 class FLOW_OT_part_settings(bpy.types.Operator):

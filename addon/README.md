@@ -1,4 +1,4 @@
-# SimBlend 0.32.0
+# SimBlend 0.33.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.32.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.33.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -70,6 +70,7 @@ Split an editor (drag from its corner, or right click its edge) and each half ke
 | Sim Config, **Simulation** | Run, circuit check, time, connections, the fluid, accuracy and detail, Accuracy Check, Speed, files |
 | Sim Config, **Selected Part** | Everything about the part: type, all settings, size, chemicals, sources and links |
 | Sim Config, **Look** | Fluid, Electricity and Labels, with every slider and color |
+| **Chemistry**, Selected Part | What is dissolved in the selected tank or pipe, its pH, what reacts in it, and its chemical settings |
 | **Chemistry**, My Reactions | Your own reactions, and the switch of the chemistry library |
 | **Structure** | Loads, materials and results |
 | **Modules**, Example Scenes | The ready-made examples, also under Add > Examples |
@@ -686,6 +687,10 @@ in Connections.
 
 The **Chemistry** tab is built up as nature is: from elements to chemicals to reactions. Its menu follows that order.
 
+- **Selected Part** is about what you selected in the 3D view: a tank, a supply, a pipe, or electrodes in a tank. It shows the pH, the temperature
+  and every ion and molecule in the water at the frame that shows, in grams and in moles for each liter. It lists the reactions that the library
+  knows between the chemicals that are in it, and has the settings: what goes in, temperature, fill, stirring, lid, and what is added over time.
+  **Its Chemistry** in the sidebar leads here. The amounts of the ions follow from the pH, by the same constants as the simulation.
 - **Periodic Table** shows all 118 elements. A bright dot marks those that are in chemicals of the library. Click one to look into its atom.
 - **Atom Viewer** shows the rings of electrons of an atom. The outer one is the valence ring: filled dots are electrons, open dots are free
   places. At the left you read what the atom does because of it, at the right what it bonds with most strongly, and why. Click a partner to

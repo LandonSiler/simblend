@@ -1,5 +1,11 @@
 # What is new
 
+## 0.33.0
+- Chemistry: Selected Part, a page about the tank, supply or pipe that is selected in the 3D view. It shows its pH on a scale, its temperature, and every ion and molecule in it with its amount, and follows the simulation as it plays.
+- The same page lists what reacts in it, and has its chemical settings: what goes in and how much, temperature, fill, stirring, lid, and what is added each hour. Click another tank on the page to go on to it.
+- Its Chemistry, in the sidebar below the selected part, opens that page.
+- Chemistry: in a narrow view, buttons at the top replace the menu that has no room there.
+
 ## 0.32.0
 - Every open view keeps its own page. With two Structure views you can have Results in one and Add a Piece in the other. The same goes for every other SimBlend tab, with its own scroll position, zoom and selection of what is shown.
 - The simulation, its settings and the results stay shared, so a change in one view shows in all of them at once.

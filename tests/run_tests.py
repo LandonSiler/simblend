@@ -17,7 +17,7 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ALL = "views theory menu load pace slice take proof chm elm atom side bed looka upd guide api fix chk pwm live scope step nodes mend ready ctl run slow sun pin bench ai mods brain bv anc join join2 keep sens ext per doc".split()
+ALL = "part views theory menu load pace slice take proof chm elm atom side bed looka upd guide api fix chk pwm live scope step nodes mend ready ctl run slow sun pin bench ai mods brain bv anc join join2 keep sens ext per doc".split()
 LIMIT = 170
 WIN = sys.platform == "win32"
 

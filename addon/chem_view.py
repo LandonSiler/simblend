@@ -6,7 +6,7 @@ import time
 
 import bpy
 
-from . import bonds, chem_pages, chem_web, chemistry, config_pages, elements, guide, holo, matter, reactor, views
+from . import bonds, chem_pages, chem_part, chem_web, chemistry, config_pages, elements, guide, holo, matter, reactor, views
 from .canvas import Canvas, margins, stencil
 from .canvas import step as step_of
 from .forms import Form, scroll_bar
@@ -20,7 +20,7 @@ GREEN, VIOLET = (0.1, 0.68, 0.5), (0.55, 0.4, 0.95)
 TONES = {'NEUTRAL': (0.2, 0.67, 0.93), 'GAS': (0.35, 0.75, 0.8), 'SOLID': (0.95, 0.68, 0.1), 'DISSOLVE': (0.25, 0.55, 0.95), 'REDOX': (0.92, 0.4, 0.55),
          'METAL': (0.8, 0.5, 0.25), 'DECAY': (0.6, 0.65, 0.72), 'LIFE': GREEN, 'CELL': VIOLET}
 GROUPS = ('ALL', "Chemicals"), ('ACID', "Acids"), ('BASE', "Bases"), ('SALT', "Salts"), ('METAL', "Metals"), ('GAS', "Gases"), \
-    ('SOLID', "Minerals and Solids"), ('OTHER', "Fuels, Dyes, Others"), ('ALIVE', "Small Life"), ('KINDS', "Reactions"), ('NATURE', "Cycles of Nature"), ('TABLE', "Periodic Table"), ('MINE', "My Reactions")
+    ('SOLID', "Minerals and Solids"), ('OTHER', "Fuels, Dyes, Others"), ('ALIVE', "Small Life"), ('KINDS', "Reactions"), ('NATURE', "Cycles of Nature"), ('TABLE', "Periodic Table"), ('MINE', "My Reactions"), ('PART', "Selected Part")
 CLASSES_OF = 'ACID', 'BASE', 'SALT', 'METAL', 'GAS', 'SOLID', 'OTHER', 'ALIVE'      # the kinds of chemicals
 GROUP_TEXT = {
     'ACID': "Acids give away H\u207a. That makes water sour, eats metals and lime, and is undone by a base.",
@@ -43,7 +43,7 @@ GROUP_TONES = {'ACID': (0.96, 0.45, 0.42), 'BASE': (0.42, 0.45, 0.96), 'SALT': (
                'OTHER': (0.72, 0.42, 0.90), 'ALIVE': GREEN}
 
 now = views.Own({'web': None, 'view': None, 'aim': None, 'start': None, 'framed': None, 'middle': (0, 0), 'lit': None, 'hub': None, 'drag': None,
-       'page': None, 'group': 'TABLE', 'open': None, 'unfold': {'ALL': 0.0, 'KINDS': 0.0}, 'back': [], 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'note': ("", False, 0.0), 'mark': None}, fresh={'pick', 'drag', 'note'})
+       'page': None, 'group': 'TABLE', 'open': None, 'unfold': {'ALL': 0.0, 'KINDS': 0.0}, 'back': [], 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'opened': 0.0, 'clock': 0.0, 'tick': 0.0, 'note': ("", False, 0.0), 'mark': None, 'narrow': False}, fresh={'pick', 'drag', 'note'})
 glass = {}              # {chemical: grams in each liter} that the user puts together
 _ease, _canvas, _tests, _made, _last = views.Own({}, None), {}, {}, {}, {}
 
@@ -378,7 +378,7 @@ def _solid(key):
 
 def _entries():
     """The menu: [(group, title, icon, color, how many, the group that it lies in)]."""
-    names, out = dict(GROUPS), [('TABLE', "Periodic Table", 'TABLE', CYAN, len(elements.TABLE), None), ('ATOM', "Atom Viewer", 'ATOM', CYAN, None, None)]
+    names, out = dict(GROUPS), [('PART', "Selected Part", 'TARGET', GREEN, None, None), ('TABLE', "Periodic Table", 'TABLE', CYAN, len(elements.TABLE), None), ('ATOM', "Atom Viewer", 'ATOM', CYAN, None, None)]
     if 'counts' not in _made:
         _made['counts'] = {g: sum(group_of(k) == g for k in everything()) for g in CLASSES_OF}, {k: sum(one[1] == k for one, *_ in links()) for k in matter.KINDS}
     held, kinds = _made['counts']
@@ -481,6 +481,9 @@ def _top(pen, room, ui, title, line, buttons, color=CYAN):
     edge, bar = 28 * ui, y1 - 58 * ui
     pen.fan([(x0, bar), (x1, bar), (x1, y1), (x0, y1)], (1, 1, 1, 0.9), low=(1, 1, 1, 0.82))
     pen.line([(x0 + edge, bar), (x1 - edge, bar)], (*color, 0.5))
+    if now['narrow'] and not any(b[2] == 'BACK' for b in buttons):      # there is no room for the menu at the left
+        buttons = (("Selected", 'TARGET', 'GROUP', 'PART', GREEN), ("Elements", 'TABLE', 'GROUP', 'TABLE', CYAN), ("Chemicals", 'CHEMICAL', 'GROUP', 'ALL', CYAN),
+                   ("Reactions", 'LINKS', 'GROUP', 'KINDS', CYAN))
     total = sum(pen.wide(t[0], 11.5 * ui, 0, True) + 50 * ui for t in buttons)
     small = min((x1 - x0 - 2 * edge) * 0.72 / max(total, 1), 1.0) * ui
     x = x1 - edge - total * small / ui + 10 * small
@@ -492,7 +495,7 @@ def _top(pen, room, ui, title, line, buttons, color=CYAN):
         pen.text(x0 + edge, y1 - 27 * ui, pen.fit(title, 16 * ui, room, 0, True), 16 * ui, (*INK, 1), True)
         pen.text(x0 + edge, y1 - 46 * ui, pen.fit(line, 10.5 * ui, room), 10.5 * ui, (*((WARM if bad else _mix(CYAN, INK, 0.4)) if line == text else SOFT), 1), line == text)
     for k, (text, icon, action, what, tone) in enumerate(buttons):
-        x = _button(pen, x, y1 - 29 * ui - 12 * small, text, icon, action, what, small, tone, k == len(buttons) - 1 and action != 'BACK') + 10 * small
+        x = _button(pen, x, y1 - 29 * ui - 12 * small, text, icon, action, what, small, tone, what == now['group'] if action == 'GROUP' else k == len(buttons) - 1 and action != 'BACK') + 10 * small
     return bar
 
 
@@ -803,7 +806,7 @@ def _home(under, mid, over, items, room, ui):
 
 
 def _changed():
-    bpy.ops.ed.undo_push(message="Change a Reaction")
+    bpy.ops.ed.undo_push(message="Change the Chemistry")
     redraw()
 
 
@@ -1294,12 +1297,15 @@ def draw():
     back, under, mid, over, items, body, front = (Canvas(ui) for _ in range(7))
     guide.backdrop(back, 0, 0, region.width, region.height, now['clock'])
     rail = RAIL * ui if x1 - x0 > 760 * ui else 0
+    now['narrow'] = not rail
     if rail:
         _rail(items, x0, y0, x0 + rail, y1, ui)
     low = y0 + SHELF * ui if glass and y1 - y0 > 330 * ui else y0
     room, page = (x0 + rail, low, x1, y1), now['page']
-    mine = page is None and now['group'] == 'MINE'
-    if mine:
+    mine, part = (page is None and now['group'] == k for k in ('MINE', 'PART'))
+    if part:
+        box = chem_part.draw(sys.modules[__name__], under, over, body, front, items, room, region, ui)
+    elif mine:
         box = _mine(body, front, items, room, region, ui)
     elif page is None:
         box = _home(under, mid, over, items, room, ui)
@@ -1316,7 +1322,7 @@ def draw():
     under.draw(1.4, clip=box)
     mid.draw(1.4, clip=box)
     over.draw(1.4, clip=box)
-    if mine or isinstance(page, int):
+    if mine or part or isinstance(page, int):
         body.draw(1.2, clip=box)
         front.draw(1.4, clip=box)
     items.draw(1.4)
@@ -1382,7 +1388,9 @@ def _step_on(area):
     at = time.perf_counter()
     busy = step(min(at - now['tick'], 0.1))
     now['tick'] = at
-    mark = config_pages.digest(config_pages.reactions()) if now['page'] is None and now['group'] == 'MINE' else None
+    mark = None
+    if now['page'] is None and now['group'] in {'MINE', 'PART'}:
+        mark = chem_part.mark() if now['group'] == 'PART' else config_pages.digest(config_pages.reactions())
     if busy or mark != now['mark']:
         now['mark'] = mark
         area.tag_redraw()
@@ -1511,6 +1519,10 @@ def click(context, action, what):
         elif action == 'DO':
             space, _dot, name = what[2].partition(".")
             getattr(getattr(bpy.ops, space), name)('INVOKE_DEFAULT', True, **dict(what[3]))
+        elif action == 'SELECT':
+            form.leave()
+            chem_part.select(context, what)
+            now.update(goal=0.0, opened=now['clock'])
         elif action == 'CHEM':
             go(('RING', what))
         elif action == 'WEB':
@@ -1608,6 +1620,11 @@ class FLOW_OT_chemistry(bpy.types.Operator):
     def execute(self, context):
         element = elements.find(self.page) if self.page else None
         found = matter.find(self.page) if self.page else None
+        if self.page == config_pages.PART:
+            if not show(context):
+                return {'CANCELLED'}
+            click(context, 'GROUP', 'PART')
+            return {'FINISHED'}
         page = ('RING', found) if found else ('ATOM', element.symbol) if element else None
         return {'FINISHED'} if show(context, page) else {'CANCELLED'}
 
@@ -1727,7 +1744,7 @@ def draw_header(layout, context):
 def _search(_self, _context):
     now['back'].clear()
     text = getattr(bpy.context.window_manager, 'flow_chem_search', "").strip()
-    if text and now['group'] in {'TABLE', *CLASSES_OF} and not (now['group'] == 'TABLE' and any(text.lower() in (e.symbol.lower(), str(e.number)) or e.name.lower().startswith(text.lower()) for e in elements.TABLE)):
+    if text and now['group'] in {'TABLE', 'PART', 'MINE', *CLASSES_OF} and not (now['group'] == 'TABLE' and any(text.lower() in (e.symbol.lower(), str(e.number)) or e.name.lower().startswith(text.lower()) for e in elements.TABLE)):
         now['group'] = 'ALL'
     go()
 

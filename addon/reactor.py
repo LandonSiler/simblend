@@ -38,6 +38,15 @@ def elements(name):
     return matter.chemistry.atoms(name) or {}, 0
 
 
+def weigh(name):
+    """g/mol of a family (by its first member), a solid or what else a mixture has."""
+    if name in EXTRA:
+        return 1.0
+    if name in FAMILIES:
+        return sum(matter.chemistry.ATOMS[k] * n for k, n in elements(name)[0].items())
+    return 100.0 if name in LOOSE else matter.chemistry.molar_mass(name)
+
+
 def closing(change):
     """(H+, water) that a change of families and solids needs, so that charge and oxygen stay in balance."""
     charge = sum(n * elements(k)[1] for k, n in change.items() if k not in LOOSE)
@@ -255,7 +264,7 @@ class Reactor:
         self.names = [*self.families, *self.solids, *self.others, *EXTRA]
         self.at = {k: n for n, k in enumerate(self.names)}
         self.nf, self.ns = len(self.families), len(self.solids)
-        self.mass = [self._weigh(k) for k in self.names]
+        self.mass = [weigh(k) for k in self.names]
         self.water = Water(self.families)
         self.main = ()
         self.rules = [r for r in map(self._rule, matter.CLOCKED) if r] + [self._own(*row) for row in self.typed]
@@ -284,13 +293,6 @@ class Reactor:
         if name and name != 'H2O' and name not in self.odd:
             self.odd.append(name)
         return {name: 1} if name and name != 'H2O' else {}
-
-    def _weigh(self, name):
-        if name in EXTRA:
-            return 1.0
-        if name in FAMILIES:
-            return sum(matter.chemistry.ATOMS[k] * n for k, n in elements(name)[0].items())
-        return 100.0 if name in LOOSE else matter.chemistry.molar_mass(name)
 
     def _molar(self, name):
         """g/mol of a chemical as people weigh it."""
@@ -827,10 +829,8 @@ def _viscosity(kelvin):
     return 2.414e-5 * 10 ** (247.8 / (kelvin - 140))
 
 
-def sample(grams, seconds=None, celsius=ROOM):
-    """What a litre of a mixture turns into: {gram amounts of solids and litres of gases that form, pH, colors...}.
-
-    grams: {chemical: grams in each litre}. It is kept from losing heat, and gas can leave. seconds: None waits as long as it needs, up to 30 days."""
+def _glass(grams, celsius):
+    """One tank of a litre with a mixture in it, that keeps its heat: (simulation, tank, reactor)."""
     flow = SimpleNamespace(contents=[SimpleNamespace(name=k, grams=g) for k, g in grams.items()], sources=(), celsius=celsius, sealed=False,
                            stirred=True, insulated=True, gas_psi=0.0)
     part = SimpleNamespace(obj=SimpleNamespace(name="Glass", flow_part=flow), role='TANK', nodes=[0], volume=0.001, capacity=0.0015, footprint=1e-5, still={})
@@ -838,6 +838,25 @@ def sample(grams, seconds=None, celsius=ROOM):
     own = Reactor(sim, [part], ())
     sim.conc = own.starting(part)[None].copy()
     own.water.setup(sim.conc[:, own.at['~C']])
+    return sim, part, own
+
+
+def begins(grams, celsius=ROOM):
+    """What a litre of water with these in it is at the first moment: ({family, solid or chemical: grams}, temperature, pH)."""
+    sim, part, own = _glass(grams, celsius)
+    row = sim.conc[0]
+    held = {k: float(row[n] * own.mass[n]) for k, n in own.at.items() if k not in EXTRA and row[n] > 0}
+    for k, n in part.still.items():
+        if k in own.at:
+            held[k] = held.get(k, 0.0) + n * own.mass[own.at[k]]
+    return held, float(row[own.at['~C']]), float(row[own.at['~pH']])
+
+
+def sample(grams, seconds=None, celsius=ROOM):
+    """What a litre of a mixture turns into: {gram amounts of solids and litres of gases that form, pH, colors...}.
+
+    grams: {chemical: grams in each litre}. It is kept from losing heat, and gas can leave. seconds: None waits as long as it needs, up to 30 days."""
+    sim, part, own = _glass(grams, celsius)
     first = own._colors(sim.conc, sim.conc[:, own.at['~pH']])[0]
     solids = lambda: {k: float(sim.conc[0, own.at[k]] + part.still.get(k, 0.0)) * own.mass[own.at[k]] for k in own.solids}
     dissolved = sim.conc[0, :own.nf].copy()
