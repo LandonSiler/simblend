@@ -49,3 +49,4 @@ Oldest first, with UTC times. `tools/build_zip.py --ref` takes the names in the 
 | v0.33.0 | a4f4ee41d736 | 2026-12-30 00:50 | SimBlend 0.33.0: chemistry of the selected part |
 | v0.34.0 | 169c912cfe15 | 2026-12-30 01:06 | SimBlend 0.34.0: Prices and pages by extensions |
 | v0.35.0 | 00c3409f6126 | 2026-12-30 01:25 | SimBlend 0.35.0: Sim Config by field |
+| v0.36.0 | efe6a7b13ed9 | 2026-12-30 01:40 | SimBlend 0.36.0: start page and scrolling menus |
