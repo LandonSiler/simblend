@@ -1,4 +1,4 @@
-# SimBlend 0.33.0
+# SimBlend 0.34.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.33.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.34.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -73,6 +73,7 @@ Split an editor (drag from its corner, or right click its edge) and each half ke
 | **Chemistry**, Selected Part | What is dissolved in the selected tank or pipe, its pH, what reacts in it, and its chemical settings |
 | **Chemistry**, My Reactions | Your own reactions, and the switch of the chemistry library |
 | **Structure** | Loads, materials and results |
+| **Structure**, Cost | What the material costs, with the price list. It comes from the extension SimBlend Prices |
 | **Modules**, Example Scenes | The ready-made examples, also under Add > Examples |
 
 Hold the mouse on a slider and drag it, or type a number beside it. Undo (Ctrl+Z) works for all of these.

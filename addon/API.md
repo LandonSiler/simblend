@@ -190,9 +190,60 @@ def unregister():
 - `unregister()` has to undo everything that `register()` did. Import your own files with `from . import other`. Python packages from elsewhere are not
   installed for you.
 - While you write it, press **Load Again** on its page. New files wait for your yes each time, and the files are in the folder that **Look at Its Files** opens.
+- An extension can add pages to the tabs of SimBlend, as described below.
 - `api.extensions()` lists the extensions, and `api.show_extension(id)` opens the page of one. Only the user can turn one on.
 
 `extensions/flow_controller` and `extensions/flow_aquaponics` in the zip are full examples.
+
+### Pages and panels in the tabs
+
+An extension can add pages to every tab, and panels to some pages that are there already. Call this in `register()`. SimBlend takes them out again when the
+extension is turned off.
+
+```python
+def rows(context):                              # what the page shows. It runs often, so it has to be quick
+    return [('TITLE', "Rain"), ('BIG', "12 mm", "Today", "Measured at noon"), ('FIELD', "speed"),
+            ('ITEM', "Tank 1", "Half full", "6 L", ('TANK', 1)), ('DO', [("Start", 'PLAY', 'START')])]
+
+
+def click(context, what):                       # what is the last value of the button or line that was clicked
+    if what == 'START':
+        return "It rains"                       # optional: a text to show. (text, True) shows it as a problem
+
+
+def register():
+    api = bpy.types.WindowManager.flow_api
+    api.add_page(KEY, 'CHEMISTRY', "rain", "Rain", rows, line="How much it rained", icon='FLOW', click=click,
+                 buttons=lambda context: [("Stop", 'PAUSE', 'STOP', True)])
+    api.add_panel(KEY, 'STRUCTURE', 'SETUP', rows, click=click)
+```
+
+- The tabs are `NETWORK`, `BREADBOARD`, `OSCILLOSCOPE`, `PARTS_GUIDE`, `CHEMISTRY`, `STRUCTURE` and `MODULES`.
+- Panels can stand in `STRUCTURE` at `EDIT` (the selected piece) or `SETUP` (its settings), and in `CHEMISTRY` at `PART` (the selected part).
+- `line` is the text below the title, and `buttons` are at the top right: `(text, icon, what, whether it is the main one)`. `line` can be a function too.
+- `add_page` returns the name of the page. `api.show_page(name)` opens it, `api.refresh()` draws all of them again, and `api.remove_pages(KEY)` takes them out.
+- The icons are those of `canvas.py`, such as `VOLTS`, `HEAT`, `FLOW`, `VOLUME`, `CHEMICAL`, `STATE`, `BUILD`, `TUNE`, `BOOK`, `TARGET`, `UPDATE`, `COPY`, `CHECK` and `PLUS`.
+- An error in one of these functions is shown on the page and printed once. SimBlend goes on.
+
+| Line | What it is |
+|---|---|
+| `('TITLE', text, icon, small text)` | Begins a panel. Icon and small text are optional |
+| `('TEXT', text)`, `('GOOD', text)`, `('WARN', text)` | A paragraph |
+| `('FACT', name, value)` | A name and its value |
+| `('BIG', value, name, note)` | One large value |
+| `('SHARE', name, 0 to 1, value)` | A part of a whole, as a bar |
+| `('ITEM', title, note, value, what)` | A line of a list. With `what` it can be clicked |
+| `('DO', [(text, icon, what)])` | Buttons |
+| `('CHOICE', title, [(text, on, what)])` | Choices |
+| `('SET', setting, owner, name)` | A setting with its description |
+| `('SLIDE', setting, owner)` | A number to drag |
+| `('FIELD', setting, owner, name, note)` | A setting in one line, with a small field |
+| `('BUTTON', text, operator, properties, what to say afterwards)` | Runs an operator |
+
+Settings belong to the extension's own `Settings`. For others, such as properties that you put on the scene, give `own=function` to `add_page` or `add_panel`: it gets the
+name that a line has as `owner`, and returns the property group. Changes to the scene can be undone.
+
+`api.pieces()` gives the pieces of the structure with material, size, volume and weight, without solving anything. `extensions/flow_prices` is a full example.
 
 ## Extensions and add-ons that run a board
 

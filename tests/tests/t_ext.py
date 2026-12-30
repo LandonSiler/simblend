@@ -7,7 +7,7 @@ R=os.environ['BLENDER_USER_RESOURCES']; shutil.rmtree(R+'/extensions',1)
 print(bpy.ops.extensions.package_install_files(filepath=Z,repo='user_default',enable_on_install=True))
 P='bl_ext.user_default.flow_sim'; M=importlib.import_module(P); X=importlib.import_module(P+'.extend'); V=importlib.import_module(P+'.extend_view'); A=bpy.types.WindowManager.flow_api
 st=lambda:{r['id']:X.state(r) for r in X.rows()}
-print(st(),X._faults); ck('first',st()=={'flow_controller':'ON','flow_aquaponics':'ON','flow_ai':'OFF'},st())
+print(st(),X._faults); ck('first',st()=={'flow_controller':'ON','flow_aquaponics':'ON','flow_ai':'OFF','flow_prices':'ON'},st())
 X.switch('flow_ai',True); s=A.settings('flow_ai'); ck('ai on',s is not None and s.model=='claude-opus-5-6'); s.key='abc'; s.outside=False
 print([r[:2] for r in s.page()]); print([r[:2] for r in A.settings('flow_controller').page()])
 ck('put',V.put('flow_ai','effort','high') and s.effort=='high'); ck('put bad',not V.put('flow_ai','effort','zz'))

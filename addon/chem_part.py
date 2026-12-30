@@ -5,7 +5,7 @@ import math
 import bpy
 import numpy as np
 
-from . import chemistry, config_pages, display, elements, guide, holo, matter, model, packs, reactor
+from . import added, chemistry, config_pages, display, elements, guide, holo, matter, model, packs, reactor
 from .forms import scroll_bar
 from .guide import CYAN, INK, SOFT, WARM, WHITE, _mix, _smooth
 
@@ -470,7 +470,7 @@ def _settings(obj, holds):
     if rest:
         lines = [('TEXT', "A pipe has no chemicals of its own. It carries what flows in from these.")] if part.role == 'PIPE' else []
         out.append(("Look at another one", "選択", 'TARGET', GREEN, [*lines, ('CHIPS', "In this scene", [(o.name, False, 'SELECT', o.name) for o in rest[:24]])]))
-    return out
+    return out + added.panels('CHEMISTRY', 'PART')
 
 
 def select(context, name):

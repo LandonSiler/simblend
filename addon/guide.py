@@ -381,6 +381,8 @@ def _rail(pen, items, x0, y0, x1, y1, ui):
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.75), low=(1, 1, 1, 0.35))
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
     top = heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "PARTS GUIDE", "部品図鑑", ui)
+    from . import added
+    y0, covered = added.strip(pen, x0, y0, x1, ui, 'PARTS_GUIDE', _lit), added.page(EDITOR) is not None
     rows = [('ALL', "All Parts", "全部", CYAN, ORDER), *guide_text.CHAPTERS]
     low_end = y0 + 14 * ui
     tall = min(max((top - low_end) / len(rows), 30 * ui), 40 * ui)
@@ -390,7 +392,7 @@ def _rail(pen, items, x0, y0, x1, y1, ui):
     a, c = x0 + 14 * ui, x1 - 14 * ui
     for k, (key, title, _small, color, parts) in enumerate(rows):
         high = top - k * tall + now['rail']
-        low, chosen, lit = high - tall + 5 * ui, now['chapter'] == key, _lit(('CHAPTER', key))
+        low, chosen, lit = high - tall + 5 * ui, now['chapter'] == key and not covered, _lit(('CHAPTER', key))
         k = max(lit * 0.6, 1.0 if chosen else 0.0)
         if k > 0.01:
             items.fan([(a, low), (c - 8 * ui, low), (c, (low + high) / 2), (c - 8 * ui, high), (a, high)],
@@ -725,6 +727,14 @@ def draw():
     if rail:
         side = _rail(over, items, x0, y0, x0 + rail, y1, ui)
     room = x0 + rail, y0, x1, y1
+    from . import added
+    if added.page(EDITOR):
+        added.paint(back, room, ui, region, bool(rail))
+        over.draw(1.4)
+        items.draw(1.4)
+        over.spots += items.spots
+        _canvas[region.as_pointer()] = over
+        return
     if now['page']:
         pictures, box = _detail(under, over, body, front, now['page'], room, ui)
     else:
@@ -821,6 +831,8 @@ def _redraw(*_):
 
 def turn_to(role):
     """Open the page of a part, or the home page with None."""
+    from . import added
+    added.close()
     now.update(page=role, scroll=0.0, goal=0.0, pick=None, added=None)
     now['opened' if role else 'home'] = now['clock']
     if role:
@@ -923,6 +935,10 @@ class FLOW_OT_network(bpy.types.Operator):
     def execute(self, context):
         if context.space_data.tree_type != nodes.TREE:
             leave(context.area)
+        else:
+            from . import added
+            views.enter(context.area)
+            added.close()
         return {'FINISHED'}
 
 
@@ -978,6 +994,11 @@ class FLOW_OT_guide_watch(bpy.types.Operator):
             self.cancel(context)
             return {'FINISHED', 'PASS_THROUGH'}
         FLOW_OT_guide_watch.seen = time.perf_counter()
+        from . import added
+        done = added.mouse(self, context, event, spot)
+        if done:
+            now['pick'] = None
+            return done
         pen = _canvas.get(self.region.as_pointer())
         found = pen.hit(*spot) if pen else None
         pick = (found[4], found[5]) if found else None
@@ -1010,6 +1031,9 @@ class FLOW_OT_guide_watch(bpy.types.Operator):
         return {'PASS_THROUGH'}
 
     def _click(self, context, action, what):
+        from . import added
+        if added.click(context, action, what):
+            return
         if action in {'PART', 'LINK'}:
             turn_to(what)
         elif action == 'CHAPTER':
@@ -1102,7 +1126,7 @@ class FLOW_OT_electric(bpy.types.Operator):
 
 def draw_tabs(self, context):
     """The sub tabs, at the left of the header."""
-    from . import bench_view, chem_view, extend_view, loads_view, modules_view, updater
+    from . import added, bench_view, chem_view, extend_view, loads_view, modules_view, updater
     kind = context.space_data.tree_type
     if kind not in own() | {nodes.TREE} and not (kind == SCOPE and tabbed(context.area)):
         return
@@ -1129,6 +1153,7 @@ def draw_tabs(self, context):
             part.menu("FLOW_MT_electric", text="", icon='DOWNARROW_HLT')
     if more:
         self.layout.menu("FLOW_MT_tabs")
+    added.header(self.layout, context)
     updater.draw_notice(self.layout)
     self.layout.separator(factor=1.2)
     if kind == nodes.TREE:

@@ -6,7 +6,7 @@ import time
 import bpy
 import numpy as np
 
-from . import guide, holo, loads, masses, theory, theory_page, views
+from . import added, guide, holo, loads, masses, theory, theory_page, views
 from .canvas import Canvas, margins, stencil
 from .forms import Form
 from .guide import CYAN, INK, SOFT, WARM, WHITE, _mix, _smooth
@@ -108,9 +108,10 @@ def _rail(pen, b, x0, y0, x1, y1, ui, metric):
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.75), low=(1, 1, 1, 0.35))
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
     top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "STRUCTURE", "構造解析", ui)
-    a, c, each = x0 + 14 * ui, x1 - 14 * ui, 31 * ui
+    a, c, each, y0 = x0 + 14 * ui, x1 - 14 * ui, 31 * ui, added.strip(pen, x0, y0, x1, ui, 'STRUCTURE', _lit)
+    covered = added.page(EDITOR) is not None
     for k, (key, title, icon) in enumerate(VIEWS):
-        high, on, lit = top - k * each, now['view'] == key, _lit(('VIEW', key))
+        high, on, lit = top - k * each, now['view'] == key and not covered, _lit(('VIEW', key))
         low, g = high - each + 4 * ui, max(0.6 * lit, 1.0 if on else 0.0)
         if g > 0.01:
             pen.fan([(a, low), (c - 9 * ui, low), (c, (low + high) / 2), (c - 9 * ui, high), (a, high)], (*CYAN, 0.26 * g), low=(*CYAN, 0.1 * g))
@@ -687,7 +688,7 @@ def _edit_plans(obj, b, metric):
                         + ([("Same for All Selected", 'CHECK', 'SAME', "")] if len(bpy.context.selected_objects) > 1 else []))]))
     if l.use in {'AUTO', 'BEAM', 'PLATE'}:
         plans.append(("How it is joined", "接合", 'LINKS', TONES[3], [('SET', 'pinned'), ('SET', 'use')]))
-    return plans
+    return plans + added.panels('STRUCTURE', 'EDIT')
 
 
 def _forms(body, front, room, ui, region, key, plans):
@@ -727,6 +728,11 @@ def draw():
     if rail:
         _rail(pen, b, x0, y0, x0 + rail, y1, ui, metric)
     room = x0 + rail, y0, x1, y1
+    if added.page(EDITOR):
+        added.paint(back, room, ui, region, bool(rail))
+        pen.draw(1.4)
+        _canvas[region.as_pointer()] = pen
+        return
     view, obj = now['view'], _object()
     loose = [o for o in context.selected_objects if o.type == 'MESH' and o.flow_load.use == 'NONE' and o.flow_part.role == 'NONE'] if context.mode == 'OBJECT' else []
     body, front, box = Canvas(ui), Canvas(ui), None
@@ -765,7 +771,7 @@ def draw():
             ("In the 3D view", "表示", 'STATE', TONES[0], [('SET', 'show'), ('SET', 'metric'), ('SET', 'wires'), ('SET', 'auto_bend')] + ([] if s.auto_bend else [('SET', 'bend')])),
             ("What counts", "荷重", 'UPDATE', TONES[2], [('SET', 'own_weight'), ('SET', 'fluids'), ('SET', 'side')] + ([('SET', 'side_angle')] if s.side else [])),
             ("Ground", "地面", 'GROUND', TONES[1], [('SET', 'ground')] + ([('SET', 'soil'), ('SET', 'level')] if s.ground else [])),
-            ("Building", "精度", 'BUILD', TONES[3], [('SET', 'place'), ('SET', 'detail')])])
+            ("Building", "精度", 'BUILD', TONES[3], [('SET', 'place'), ('SET', 'detail')]), *added.panels('STRUCTURE', 'SETUP')])
     elif view == 'THEORY':
         box = page
         _forms(body, front, page, ui, region, 'DRAFT', theory_page.plans(scene, metric))
@@ -805,6 +811,7 @@ def _switched(what):
 
 def go(view):
     form.leave()
+    added.close()
     now.update(view=view, cards=0.0, aim=0.0, opened=now['clock'], pick=None, note=("", False, -99.0))
     redraw()
 
@@ -867,6 +874,8 @@ def click(context, action, what):
     try:
         if form.click(action, what):
             pass
+        elif action in {'ADDED', 'ADDED_DO', 'DO'}:
+            added.click(context, action, what, say)
         elif theory_page.click(context, action, what, say):
             form.leave()
         elif action == 'VIEW':
@@ -879,7 +888,7 @@ def click(context, action, what):
             if obj and context.mode == 'OBJECT':
                 form.leave()
                 loads._select(context, [obj])
-            if now['view'] in {'NEW', 'SETUP', 'THEORY'}:
+            if now['view'] in {'NEW', 'SETUP', 'THEORY'} and not added.page(EDITOR):
                 go('RESULT')
             now.update(piece=what, opened=now['clock'])
         elif action == 'MAKE':
@@ -920,6 +929,8 @@ def show(context):
     if area.spaces.active.tree_type != EDITOR:
         guide.turn(area, EDITOR)
         now['opened'] = now['clock']
+    else:
+        added.close()
     return True
 
 
@@ -990,6 +1001,10 @@ class FLOW_OT_structure_watch(bpy.types.Operator):
             self.cancel(context)
             return {'FINISHED', 'PASS_THROUGH'}
         FLOW_OT_structure_watch.seen = time.perf_counter()
+        done = added.mouse(self, context, event, spot)
+        if done:
+            now['pick'] = None
+            return done
         pen = _canvas.get(self.region.as_pointer())
         found = pen.hit(*spot) if pen else None
         pick = (found[4], found[5]) if found else None

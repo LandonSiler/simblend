@@ -34,6 +34,9 @@ def selected():
 
 def own(key):
     """What has the settings that a line of a page names. A part and its rows are named too, so that typing never ends up in another one."""
+    if key.startswith("EXT:"):
+        from . import added
+        return added.own(key)
     net = bpy.context.scene.flow_net
     plain = {SIM: net, FLUID: net.look, POWER: net.power_look, LABELS: net.tags, 'NET': net}
     if key in plain:
@@ -322,7 +325,7 @@ def digest(rows):
     for _title, _jp, _icon, _color, lines in rows:
         for one in lines:
             out.append(repr(one))
-            if one[0] in {'SET', 'SLIDE'}:
+            if one[0] in {'SET', 'SLIDE', 'FIELD'}:
                 out.append(_text(own(one[2]), one[1]))
             elif one[0] == 'ROW':
                 out += [_text(own(one[1]), name) for name, _share in one[2]]

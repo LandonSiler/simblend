@@ -1,5 +1,10 @@
 # What is new
 
+## 0.34.0
+- Extensions can add pages of their own to every tab: Network, Breadboard, Oscilloscope, Parts Guide, Chemistry, Structure and Modules. They stand under Extensions in the menu at the left, or in the header where there is no room for a menu. They can also add panels beside the settings of a selected piece or part.
+- New extension that comes with SimBlend: Prices. Structure > Cost tells what the material of a structure costs, by piece and by material. Each listed price has its source and month, and you can type your own over it.
+- Update Prices moves the listed prices along with the producer price indexes of the US government. It needs no account and no key, and the last prices stay when you are offline.
+
 ## 0.33.0
 - Chemistry: Selected Part, a page about the tank, supply or pipe that is selected in the 3D view. It shows its pH on a scale, its temperature, and every ion and molecule in it with its amount, and follows the simulation as it plays.
 - The same page lists what reacts in it, and has its chemical settings: what goes in and how much, temperature, fill, stirring, lid, and what is added each hour. Click another tank on the page to go on to it.

@@ -6,7 +6,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from . import display, guide, hover, model, scope, signals, slow
+from . import added, display, guide, hover, model, scope, signals, slow
 from .canvas import Canvas, margins
 from .guide import CYAN, ICE, INK, SOFT, WHITE, _mix, _panel
 from .pace import timed
@@ -436,7 +436,7 @@ def _lane(back, lines, front, lane, picture, lights, box, ui):
 def draw():
     """Draw the scope over its whole editor."""
     context = bpy.context
-    if context.space_data.tree_type != scope.EDITOR:
+    if context.space_data.tree_type != scope.EDITOR or added.cover(scope.EDITOR):
         return
     ui, region = context.preferences.system.ui_scale, context.region
     x0, y0, x1, y1 = margins(context)

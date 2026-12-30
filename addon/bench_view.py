@@ -12,7 +12,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, StringProperty
 
-from . import bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, hover, leads, live, components, model, models, nodes, pin_label, pin_menu, pinout, scenery, signals, views
+from . import added, bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, hover, leads, live, components, model, models, nodes, pin_label, pin_menu, pinout, scenery, signals, views
 from .canvas import Canvas, clipped, margins, stencil
 from .canvas import step as step_of
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix
@@ -988,6 +988,8 @@ def draw():
     space = context.space_data
     if space.tree_type != EDITOR:
         return
+    if added.cover(EDITOR):
+        return
     scene, region, ui = context.scene, context.region, context.preferences.system.ui_scale
     room = margins(context)
     found = bench.items(scene)
@@ -1274,6 +1276,8 @@ def show(context, area=None):
     space = area.spaces.active
     if space.tree_type != EDITOR:
         guide.turn(area, EDITOR)
+    else:
+        added.close()
     return True
 
 

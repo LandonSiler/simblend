@@ -24,13 +24,24 @@ def scroll_bar(now, pen, x1, y0, y1, ui):
         pen.box(x1 - 9 * ui, high - size, x1 - 6 * ui, high, (*CYAN, 0.7), 1.5 * ui)
 
 
+def _is_added(key):
+    """Whether these settings belong to an extension, on a page of a tab."""
+    return isinstance(key, str) and key.startswith("EXT:")
+
+
+def _added(_key):
+    from . import added
+    return added
+
+
 class Form:
     """The settings of one page. ease: how much each thing glows. own(key): what has the settings of a part of the page.
     after(): called when something has changed. say(text, bad): tells the user."""
 
     def __init__(self, name, ease, own, after, say, steps=None):
         """steps: {setting: how much its minus and plus change it}."""
-        self.name, self.ease, self.own, self.after, self.say, self.steps = name, ease, own, after, say, steps or {}
+        self.name, self.ease, self.after, self.say, self.steps = name, ease, after, say, steps or {}
+        self.own = lambda key: _added(key).own(key) if _is_added(key) else own(key)
 
     def lit(self, what):
         return self.ease.get(what, 0.0)
@@ -154,6 +165,65 @@ class Form:
                 for dx, k, long, text, on, action, what in rows:
                     self.chip(front, x + dx, top - step - 32 * ui - k * 30 * ui, long, text, on, action, what, tone, ui, size)
             return step + 12 * ui + (y + 1) * 30 * ui + 10 * ui, paint
+        if kind == 'ITEM':                  # a line of a list: (title, note, value, what a click does or None)
+            _k, title, note, value, what = one
+            long = front.wide(value, size, 0, True) if value else 0.0
+            title, small = front.wrap(title, size, wide - long - 22 * ui) or [""], front.wrap(note, 9.5 * ui, wide - 14 * ui) if note else []
+            tall = len(title) * step + 13 * ui * len(small) + 9 * ui
+
+            def paint(x, y, _right):
+                lit = self.lit(('ADDED_DO', what)) if what else 0.0
+                if lit > 0.01:
+                    front.box(x - 6 * ui, y - tall + 4 * ui, x + wide + 6 * ui, y + 3 * ui, (*tone, 0.14 * lit), 7 * ui)
+                for k, line in enumerate(title):
+                    front.text(x, y - (k + 1) * step + 3 * ui, line, size, (*INK, 1), True)
+                for k, line in enumerate(small):
+                    front.text(x, y - len(title) * step - (k + 1) * 13 * ui + 2 * ui, line, 9.5 * ui, (*SOFT, 1))
+                if value:
+                    front.text(x + wide - long, y - step + 3 * ui, value, size, (*_mix(tone, INK, 0.55), 1), True)
+                front.box(x, y - tall + 2 * ui, x + wide, y - tall + 2.8 * ui, (*tone, 0.16))
+                if what:
+                    front.spot(x - 6 * ui, y - tall + 4 * ui, x + wide + 6 * ui, y + 3 * ui, 'ADDED_DO', what)
+            return tall, paint
+        if kind == 'BIG':                   # one large value: (value, what it is, note)
+            _k, value, title, note = (*one, "")[:4]
+            big, small = min(26 * ui, 26 * ui * wide / max(front.wide(value, 26 * ui, 0, True), 1)), front.wrap(note, 9.5 * ui, wide) if note else []
+
+            def paint(x, y, _right):
+                front.text(x, y - 11 * ui, title.upper(), 8 * ui, (*_mix(tone, INK, 0.35), 1), True, apart=1 * ui)
+                front.text(x, y - 40 * ui, value, big, (*INK, 1), True)
+                for k, line in enumerate(small):
+                    front.text(x, y - 46 * ui - (k + 1) * 13 * ui + 3 * ui, line, 9.5 * ui, (*SOFT, 1))
+            return (54 + 13 * len(small)) * ui, paint
+        if kind == 'SHARE':                 # a part of a whole as a bar: (title, 0 to 1, value)
+            _k, title, share, value = one
+            share = min(max(float(share), 0.0), 1.0)
+
+            def paint(x, y, _right):
+                long = front.wide(value, size, 0, True)
+                front.text(x, y - step + 3 * ui, front.fit(title, size, wide - long - 12 * ui), size, (*INK, 1))
+                front.text(x + wide - long, y - step + 3 * ui, value, size, (*_mix(tone, INK, 0.55), 1), True)
+                front.box(x, y - step - 7 * ui, x + wide, y - step - 2 * ui, (*SOFT, 0.16), 2 * ui)
+                if share > 0.004:
+                    front.box(x, y - step - 7 * ui, x + wide * share, y - step - 2 * ui, (*tone, 0.9), 2 * ui)
+            return step + 15 * ui, paint
+        if kind == 'FIELD':                 # a small field at the right of its name: (setting, key, name, note)
+            own = self.own(one[2])
+            if own is None:
+                return 0.0, lambda x, y, right: None
+            prop, what, long = own.bl_rna.properties[one[1]], (one[2], one[1]), 92 * ui
+            title = front.wrap(one[3] if len(one) > 3 and one[3] else prop.name, size, wide - long - 12 * ui) or [""]
+            small = front.wrap(one[4], 9.5 * ui, wide - long - 12 * ui) if len(one) > 4 and one[4] else []
+            tall = max(len(title) * step + 13 * ui * len(small), 28 * ui) + 9 * ui
+
+            def paint(x, y, _right):
+                for k, line in enumerate(title):
+                    front.text(x, y - (k + 1) * step + 3 * ui, line, size, (*INK, 1), True)
+                for k, line in enumerate(small):
+                    front.text(x, y - len(title) * step - (k + 1) * 13 * ui + 2 * ui, line, 9.5 * ui, (*SOFT, 1))
+                self.small(front, x + wide - (42 * ui if prop.type == 'BOOLEAN' else long), y - 28 * ui, long, own, one[1], what, tone, ui, size, region, view)
+                front.box(x, y - tall + 2 * ui, x + wide, y - tall + 2.8 * ui, (*tone, 0.16))
+            return tall, paint
         if kind == 'ROW':                   # several small settings beside each other, and a button that removes the row: (key, [(setting, share of the width)], (operator, its settings))
             own = self.own(one[1])
             if own is None:
@@ -353,7 +423,10 @@ class Form:
         except (TypeError, ValueError, OverflowError):
             self.say(f"{prop.name} can't be that", True)
             return False
-        self.after()
+        if _is_added(key):
+            _added(key).changed(key)
+        else:
+            self.after()
         return True
 
     def click(self, action, what):

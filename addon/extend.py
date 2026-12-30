@@ -218,6 +218,8 @@ def settings(key):
 
 def _drop(key, module):
     """Take an extension out again, as far as it goes."""
+    from . import added
+    added.drop(key)
     whole = ""
     try:
         if module is not None and hasattr(module, 'unregister'):

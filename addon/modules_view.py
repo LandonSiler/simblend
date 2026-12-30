@@ -7,7 +7,7 @@ import time
 import bpy
 import numpy as np
 
-from . import api, bench, field, guide, guide_text, holo, modules, views
+from . import added, api, bench, field, guide, guide_text, holo, modules, views
 from .canvas import Canvas, margins, stencil
 from .canvas import step as step_of
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _smooth
@@ -129,11 +129,12 @@ def _rail(pen, x0, y0, x1, y1, ui):
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.75), low=(1, 1, 1, 0.35))
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
     top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "MODULES", "回路集", ui)
-    tall = min(max((top - y0 - 14 * ui) / len(CHAPTERS), 20 * ui), 40 * ui)
+    y0 = added.strip(pen, x0, y0, x1, ui, 'MODULES', _lit)
+    tall, covered = min(max((top - y0 - 14 * ui) / len(CHAPTERS), 20 * ui), 40 * ui), added.page(EDITOR) is not None
     a, c = x0 + 14 * ui, x1 - 14 * ui
     for n, (key, title, color) in enumerate(CHAPTERS):
         high = top - n * tall
-        low, chosen, lit = high - tall + 5 * ui, now['chapter'] == key, _lit(('CHAPTER', key))
+        low, chosen, lit = high - tall + 5 * ui, now['chapter'] == key and not covered, _lit(('CHAPTER', key))
         k = max(lit * 0.6, 1.0 if chosen else 0.0)
         if k > 0.01:
             pen.fan([(a, low), (c - 8 * ui, low), (c, (low + high) / 2), (c - 8 * ui, high), (a, high)], (*color, 0.26 * k), low=(*color, 0.1 * k))
@@ -483,6 +484,11 @@ def draw():
     if rail:
         _rail(items, x0, y0, x0 + rail, y1, ui)
     room, box, cards = (x0 + rail, y0, x1, y1), None, None
+    if added.page(EDITOR):
+        added.paint(back, room, ui, region, bool(rail))
+        items.draw(1.4)
+        _canvas[region.as_pointer()] = items
+        return
     module = find(now['page']) if now['page'] else None
     if now['form']:
         pictures, box = _form(under, over, body, front, room, region, ui)
@@ -619,6 +625,7 @@ def _preview():
 # ---- what the buttons do
 
 def go(page=None, form=None):
+    added.close()
     if field.now['key'] and field.now['key'][0] == 'MODULE':
         field.stop()
     now.update(page=page, form=form, scroll=0.0, goal=0.0, pick=None, sure=False, added=None, opened=now['clock'], shot=None)
@@ -711,6 +718,8 @@ def _allowed(obj):
 
 
 def click(context, action, what):
+    if added.click(context, action, what, say):
+        return
     if action == 'CHAPTER':
         now['chapter'] = what
         go()
@@ -768,6 +777,8 @@ def show(context, area=None):
     if area.spaces.active.tree_type != EDITOR:
         guide.turn(area, EDITOR)
         now['opened'] = now['clock']
+    else:
+        added.close()
     return True
 
 
@@ -963,6 +974,10 @@ class FLOW_OT_modules_watch(bpy.types.Operator):
             self.cancel(context)
             return {'FINISHED', 'PASS_THROUGH'}
         FLOW_OT_modules_watch.seen = time.perf_counter()
+        done = added.mouse(self, context, event, spot)
+        if done:
+            now['pick'] = None
+            return done
         pen = _canvas.get(self.region.as_pointer())
         found = pen.hit(*spot) if pen else None
         pick = (found[4], found[5]) if found else None

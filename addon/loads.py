@@ -849,6 +849,22 @@ def result(scene):
             'moves_mm': round(b.sway * 1000, 4), 'buckles_at': None if b.factor is None else round(float(b.factor), 3), 'pieces': pieces}
 
 
+def takeoff(scene):
+    """What the structure is made of, as it was worked out last: nothing is solved for it, so a page can ask at any time.
+    {'stamp': changes with the structure, 'pieces': [...]} in SI units. size: the longest side first."""
+    b = now['building'] if now['scene'] == scene.name else None
+    if b is None or not b.ok:
+        return {'stamp': now['stamp'], 'pieces': []}
+    out = []
+    for p in b.solid:
+        m = p.stuff
+        plate = p.kind == 'PLATE'
+        out.append({'name': p.name, 'kind': p.word, 'plate': plate, 'material': p.material if isinstance(p.material, str) else m.theory, 'label': m.name, 'group': m.group,
+                    'density': m.density, 'size': [round(float(v), 6) for v in p.size], 'volume': p.volume if p.volume > 0 else float(np.prod(p.size)), 'kg': float(p.weight),
+                    'section': None if plate else float(p.shape.area), 'hollow': not plate and len(p.shape.rings) > 1})
+    return {'stamp': now['stamp'], 'pieces': out}
+
+
 # ---- adding pieces
 
 def _ring(*points):

@@ -1344,6 +1344,13 @@ def structure(scene=None):
     return loads.result(scene or bpy.context.scene)
 
 
+def pieces(scene=None):
+    """What the structure is made of: {'stamp', 'pieces': [{name, kind, plate, material, label, group, density, size, volume, kg, section, hollow}]} in SI units.
+    It takes the last result and solves nothing, so a page can ask for it each time that it is drawn. stamp changes with the structure."""
+    from . import loads
+    return loads.takeoff(scene or bpy.context.scene)
+
+
 # ---- chemistry
 
 def chemistry(find=""):
@@ -1433,6 +1440,39 @@ def show_extension(key):
     """Open the page of an extension in a node editor."""
     from . import extend_view
     return extend_view.show(bpy.context, key)
+
+
+def add_page(key, tab, name, title, rows, line="", icon='PUZZLE', buttons=None, click=None, own=None):
+    """Add a page to a tab. key: the id of the extension. tab: NETWORK, BREADBOARD, OSCILLOSCOPE, PARTS_GUIDE, CHEMISTRY, STRUCTURE or MODULES.
+    rows(context) gives its lines, buttons(context) [(text, icon, what, strong)] at its top. click(context, what) does what a button or a line asks for,
+    and can return a text to show, or (text, True) for a problem. own(name) gives settings that belong to something else than the extension.
+    Returns the name for show_page()."""
+    from . import added
+    return added.add_page(key, tab, name, title, rows, line, icon, buttons, click, own)
+
+
+def add_panel(key, tab, place, rows, click=None, own=None):
+    """Add panels to a page of a tab: STRUCTURE with EDIT (the selected piece) or SETUP, or CHEMISTRY with PART (the selected part)."""
+    from . import added
+    added.add_panel(key, tab, place, rows, click, own)
+
+
+def remove_pages(key):
+    """Take out all pages and panels of an extension. SimBlend does that by itself when an extension is turned off."""
+    from . import added
+    added.drop(key)
+
+
+def show_page(name):
+    """Open an added page in its tab."""
+    from . import added
+    return added.show(bpy.context, name)
+
+
+def refresh():
+    """Draw the added pages again, after something that they show has changed."""
+    from . import added
+    added.redraw()
 
 
 def start():

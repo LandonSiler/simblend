@@ -6,7 +6,7 @@ import time
 
 import bpy
 
-from . import bonds, chem_pages, chem_part, chem_web, chemistry, config_pages, elements, guide, holo, matter, reactor, views
+from . import added, bonds, chem_pages, chem_part, chem_web, chemistry, config_pages, elements, guide, holo, matter, reactor, views
 from .canvas import Canvas, margins, stencil
 from .canvas import step as step_of
 from .forms import Form, scroll_bar
@@ -408,7 +408,8 @@ def _rail(pen, x0, y0, x1, y1, ui):
     pen.fan([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], (1, 1, 1, 0.75), low=(1, 1, 1, 0.35))
     pen.line([(x1, y0), (x1, y1)], (*CYAN, 0.35))
     top = guide.heading(pen, x0 + 22 * ui, x1 - 22 * ui, y0, y1, "CHEMISTRY", "\u5316\u5b66\u53cd\u5fdc", ui)
-    rows, chosen = _entries(), _place()
+    y0 = added.strip(pen, x0, y0, x1, ui, 'CHEMISTRY', _lit)
+    rows, chosen = _entries(), None if added.page(EDITOR) else _place()
     much = {k: _smooth(v) for k, v in now['unfold'].items()}
     lines = sum(0.82 * much[row[5]] if row[5] else 1.0 for row in rows)
     tall = min(max((top - y0 - 14 * ui) / max(lines, 1), 19 * ui), 38 * ui)
@@ -1300,6 +1301,11 @@ def draw():
     now['narrow'] = not rail
     if rail:
         _rail(items, x0, y0, x0 + rail, y1, ui)
+    if added.page(EDITOR):
+        added.paint(back, (x0 + rail, y0, x1, y1), ui, region, bool(rail))
+        items.draw(1.4)
+        _canvas[region.as_pointer()] = items
+        return
     low = y0 + SHELF * ui if glass and y1 - y0 > 330 * ui else y0
     room, page = (x0 + rail, low, x1, y1), now['page']
     mine, part = (page is None and now['group'] == k for k in ('MINE', 'PART'))
@@ -1401,6 +1407,7 @@ def _step_on(area):
 
 def go(page=None, back=True):
     """Open a chemical, a reaction by its number, or with None the list."""
+    added.close()
     if back and page is not None and now['page'] != page:
         now['back'].append((now['page'], now['web'], len(now['web'].opened) if now['web'] else 0))
         del now['back'][:-30]
@@ -1519,6 +1526,8 @@ def click(context, action, what):
         elif action == 'DO':
             space, _dot, name = what[2].partition(".")
             getattr(getattr(bpy.ops, space), name)('INVOKE_DEFAULT', True, **dict(what[3]))
+        elif action in {'ADDED', 'ADDED_DO'}:
+            added.click(context, action, what, say)
         elif action == 'SELECT':
             form.leave()
             chem_part.select(context, what)
@@ -1599,6 +1608,8 @@ def show(context, page=None, area=None):
     if area.spaces.active.tree_type != EDITOR:
         guide.turn(area, EDITOR)
         now['opened'] = now['clock']
+    else:
+        added.close()
     if page is not None:
         go(page)
     return True
@@ -1707,6 +1718,10 @@ class FLOW_OT_chemistry_watch(bpy.types.Operator):
             self.cancel(context)
             return {'FINISHED', 'PASS_THROUGH'}
         FLOW_OT_chemistry_watch.seen = time.perf_counter()
+        done = added.mouse(self, context, event, spot)
+        if done:
+            now['pick'] = None
+            return done
         pen = _canvas.get(self.region.as_pointer())
         found = pen.hit(*spot) if pen else None
         pick = (found[4], found[5]) if found else None

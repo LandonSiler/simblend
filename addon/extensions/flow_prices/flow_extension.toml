@@ -1,0 +1,13 @@
+id = "flow_prices"
+name = "SimBlend Prices"
+version = "0.1.0"
+api = 1
+start = true
+icon = "BUILD"
+author = "SimBlend"
+line = "What the materials of a structure cost"
+about = """
+Counts what the beams, columns, slabs and walls of the Structure tab are made of, and what that costs. Open Structure and click Cost.
+The price list comes with it, with the source and date of each price. Type over any price with your own. No account and no key are needed.
+Update Prices moves the listed prices along with the producer price indexes of the US government. The result is an estimate, not a quote.
+"""
