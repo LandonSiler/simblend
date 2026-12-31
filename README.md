@@ -42,5 +42,5 @@ that changes are easy to follow.
 ## Run the tests
 
 ```
-python tests/run_tests.py --blender <path to blender> --zip dist/simblend-0.42.0.zip
+python tests/run_tests.py --blender <path to blender> --zip dist/simblend-0.42.1.zip
 ```
