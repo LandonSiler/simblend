@@ -1358,6 +1358,41 @@ def structure(scene=None):
     return loads.result(scene or bpy.context.scene)
 
 
+def fasten(first, second, what='NAIL', count=None, scene=None):
+    """Join two pieces of the structure that touch. what: a kind (NAIL, SCREW, LAG or BOLT) for the fewest that hold, a size such as 'NAIL:16d' with a count,
+    or None to take the fasteners out, so that the joint counts as one piece again. Returns what the joint carries, as in structure()['joints']."""
+    from . import fasten as rules, joints, loads
+    scene = scene or bpy.context.scene
+    pair = tuple(sorted(getattr(o, 'name', o) for o in (first, second)))
+    missing = [f"{n}: is not in the scene" for n in pair if n not in scene.objects]
+    if missing or pair[0] == pair[1]:
+        raise SpecError(missing or ["second: has to be another piece"])
+    if what is None:
+        joints.drop(scene, pair)
+        return None
+    if what not in rules.KINDS and what not in rules.SIZES:
+        raise SpecError([f"what: has to be one of {', '.join((*rules.KINDS, *rules.SIZES))}"])
+    if count is not None and (not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 400):
+        raise SpecError(["count: has to be a whole number from 1 to 400"])
+    b = joints.now_solved(scene)
+    joint = joints.contact(b, pair) if b else None
+    if joint is None:
+        raise SpecError(["These two don't touch, or one of them is not part of the structure"])
+    if joint.cannot():
+        raise SpecError([joint.cannot()])
+    if what in rules.KINDS and count is None:
+        _done, left = joints.fit(scene, [joint], b, what)
+        if left:
+            raise SpecError([left[0]])
+    else:
+        way = rules.begin(joint, what, b.least(joint)) if what in rules.KINDS else rules.Way(what, count or 4)
+        if way is None:
+            raise SpecError([f"{rules.KINDS[what][0]} can't join these two"])
+        way.count = count or way.count
+        joints.put(scene, pair, way)
+    return next((row for row in loads.result(scene).get('joints', []) if tuple(sorted(row['pieces'])) == pair), None)
+
+
 def pieces(scene=None):
     """What the structure is made of: {'stamp', 'pieces': [{name, kind, plate, material, label, group, density, size, volume, kg, section, hollow}]} in SI units.
     It takes the last result and solves nothing, so a page can ask for it each time that it is drawn. stamp changes with the structure."""

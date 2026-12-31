@@ -41,6 +41,8 @@ SOURCES = {     # key: (name, link, how to look it up)
     'purdue': ("Prof. Varma, Purdue University, CE 470, Chapter 4", "https://engineering.purdue.edu/~ahvarma/CE%20470/S17-CE470-AISC/Chapter-4/CE470-Ch-4-Compression-Design-K=1.pdf", "Examples 4.2 and 4.6, by the AISC steel code"),
     'tedds': ("Trimble Tekla Tedds, verification of a wood column", "https://help.trimble.com/doc/tekla-tedds/2026/ver_verification_example_axial_compression_of_wood_column_asd", "Its column stability factor CP, by the NDS"),
     'mst': ("Missouri S&T, timber problem 7.11", "https://web.mst.edu/jthomas/classes/5260/problem/07/011/index.html", "Its column stability factor CP, by the NDS"),
+    'awc': ("American Wood Council, design examples E2.2 and E2.5", "https://awc.org", "Structural Wood Design Examples, single shear of nails and bolts by the yield limit equations"),
+    'hud': ("US Department of Housing, Residential Structural Design Guide, chapter 7", "https://www.huduser.gov/portal/publications/destech/residential.html", "Pull-out of nails and lag screws"),
     'timoshenko': ("Timoshenko and Woinowsky-Krieger, Theory of Plates and Shells", "", "Tables 8 and 35"),
     'aisc': ("AISC Steel Construction Manual, table 1-1", "", "W12x26. The table counts the round corners between web and flange, which the mesh does not have"),
     'timmons': ("Timmons and Ebeling, Recirculating Aquaculture", "", "Ammonia = feed x protein share x 0.092"),
@@ -429,6 +431,13 @@ def structures(b):
                                                   (3.5, 108, 1725, 0.62e6, 0.2872, 'mst'), (3.5, 144, 1725, 0.62e6, 0.1678, 'mst')):
         m = wood(push, least)
         b.row(area, f"Wood post of {size} in and {long / 12:g} ft, share of its strength that buckling leaves", masses.allowed_push(m, long, size / math.sqrt(12)) / m.push, want, "", source, 0.5, "NDS 3.7.1")
+    rules = importlib.import_module(f"{b.package}.fasten")
+    for what, lot, wants in (("Nail 0.148 in thick, 2.25 in into the second piece with its point", (0.148, 2.25 - 0.148, 0.75, 4650, 4650, 90000), (658, 235, 219, 230, 105, 118)),
+                             ("Bolt of 1/2 in through two boards of 3.5 in", (0.5, 3.5, 3.5, 4800, 4800, 45000), (2100, 2100, 966, 957, 957, 663))):
+        for (mode, got), want in zip(rules.modes(*lot).items(), wants):
+            b.row(area, f"{what}, yield mode {mode}", got, want, "lb", 'awc', 0.6, "NDS 12.3.1")
+    for key, want, how in (('NAIL:16d', 1380 * 0.5 ** 2.5 * 0.162, "1380 G^2.5 D"), ('LAG:0.5x4', 1800 * 0.5 ** 1.5 * 0.5 ** 0.75, "1800 G^1.5 D^0.75")):
+        b.row(area, f"Pull-out of a {rules.SIZES[key].title} in Douglas fir, for each inch in the wood", rules.pull_out(rules.SIZES[key], 'FIR', 1 + rules.SIZES[key].tip), want, "lb", 'hud', 0.5, how)
 
 
 def everything(package, tell=print):

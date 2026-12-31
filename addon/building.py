@@ -7,7 +7,7 @@ import math
 
 import numpy as np
 
-from . import masses
+from . import fasten, masses
 from .statics import Frame, G, finish, shape
 
 KINDS = 'BEAM', 'PLATE', 'WEIGHT', 'SUPPORT'
@@ -138,7 +138,8 @@ def _even(marks, long, most):
 class Building:
     """pieces: list of Piece. After solve(), each beam and plate has .use, the share of its allowed strength, and more."""
 
-    def __init__(self, pieces, level=0.0, on_ground=True, gap=None, detail=1, own_weight=True, side=(0.0, 0.0), wait=True, soil='HARD'):
+    def __init__(self, pieces, level=0.0, on_ground=True, gap=None, detail=1, own_weight=True, side=(0.0, 0.0), wait=True, soil='HARD', fasteners=None):
+        self.fasteners, self.fixed = fasteners or {}, []       # {(name, name) in order: fasten.Way}, and the joints that they hold
         self.soil = GROUNDS[soil][1] if isinstance(soil, str) else soil
         self.pieces, self.own, self.side = pieces, own_weight, side
         self.notes, self.level = [], level
@@ -220,6 +221,10 @@ class Building:
                 if common is None:
                     continue
                 self.touches.append((a, b, common))
+        for a, b, common in self.touches:
+            way = self.fasteners.get(tuple(sorted((a.name, b.name))))
+            if way is not None and b.kind != 'SUPPORT':
+                self.fixed.append(fasten.Joint(a, b, common, self.gap).plan(way))
         for p in self.solid:
             p.pads = []                                 # (from, to, which way out of its middle line) of all that presses on a beam
         for a, b, common in self.touches:
@@ -419,8 +424,12 @@ class Building:
 
     def _join(self):
         self.joints = []
+        held = {j.names: j for j in self.fixed if not j.fault}
         for a, b, common in self.touches:
             yield
+            fixed = held.get(tuple(sorted((a.name, b.name)))) if b.kind != 'SUPPORT' else None
+            if fixed and self._fasten(fixed, common):
+                continue
             if b.kind == 'SUPPORT':
                 self._stand(a, b, common)
                 continue
@@ -440,7 +449,13 @@ class Building:
                     turns = np.array([a.axes[0], b.axes[0]]) if hinge and len(pairs) == 1 else True
                     if hinge and len(pairs) == 1 and abs(a.axes[0] @ b.axes[0]) > 0.95:
                         turns = a.axes[:1]
-                    self.joints.append((a, b, self.frame.joint(a.nodes[k], b.nodes[j], turns=turns)))
+                    more = {}
+                    if fixed and len(pairs) > 1:        # boards on top of each other, which can slide a little
+                        slide = fixed.slip() * len(fixed.spots) / len(pairs)
+                        more = dict(dirs=np.array([fixed.u, fixed.v, fixed.n]), stiff=np.array([slide, slide, 1e9, 1e6]),
+                                    at=fixed.mid + fixed.u * ((self.frame.nodes[a.nodes[k]] - fixed.mid) @ fixed.u) + fixed.v * ((self.frame.nodes[a.nodes[k]] - fixed.mid) @ fixed.v))
+                        turns = a.axes[:1]
+                    self.joints.append((a, b, self.frame.joint(a.nodes[k], b.nodes[j], turns=turns, **more)))
             elif a.kind == 'BEAM':
                 flat = None if abs(a.axes[0] @ b.axes[2]) > 0.5 else b.axes[2]
                 rows = self._rows(b, common) if flat is None else []
@@ -470,6 +485,26 @@ class Building:
                         n = self.frame.node(mid + way * x)
                         for p in (one, two):
                             self.joints.append((p, two if p is one else one, self.frame.joint(n, *self._spot(p, mid + way * x), turns=not hinge)))
+
+    def _fasten(self, j, common):
+        """A joint with fasteners gives a little. Returns False where a piece lies along the other: its many points hold as without them."""
+        ends, mid, crossed = [], j.middle(), j.a.kind == j.b.kind == 'BEAM' and abs(j.a.axes[0] @ j.b.axes[0]) < 0.9
+        for p, other in ((j.a, j.b), (j.b, j.a)):
+            if p.kind == 'BEAM':
+                if not crossed and len(self._places(p, other, common)) > 1:
+                    return False
+                ends.append((p.nodes[self._nearest(p, (mid - p.center) @ p.axes[0])], None))
+            else:
+                spot, w = self._spot(p, mid)
+                ends.append((spot, w))
+        f, axes, one, two = self.frame, np.array([j.u, j.v, j.n]), j.a, j.b
+        if ends[0][1] is not None:                      # the first side of a joint is always a single point
+            if ends[1][1] is not None:
+                return False
+            ends, one, two = ends[::-1], two, one
+        (n, _), (m, w) = ends
+        self.joints.append((one, two, f.joint(n, m, w, stiff=np.concatenate(j.stiffness()), dirs=axes, turns=axes, at=mid)))
+        return True
 
     def _under(self, p, other, common):
         """Points of a beam at a contact: one where it is short, and all along it where the two lie on each other."""
@@ -659,7 +694,15 @@ class Building:
             else:
                 p.rests, p.lifts = [], False
             (self._judge_beam if p.kind == 'BEAM' else self._judge_plate)(p)
+        for j in self.fixed:
+            yield
+            j.links = self._links(j)
+            if not j.fault:
+                j.judge(self._pushes(j))
+        for p in self.solid:
+            self._judge_holes(p)
         self.use = max(p.use for p in self.solid)
+        self.joint_use = max([j.use for j in self.fixed if not j.fault] or [0.0])
         self.sway = float(np.linalg.norm(f.u[:, :3], axis=1).max())
 
     def _moving(self):
@@ -727,6 +770,95 @@ class Building:
             if m.group == "Mineral":                    # brick: what pressing leaves of the pull, and the pressed side
                 use = np.maximum((axial + bent) / m.pull, -axial / reach + bent / (m.push * 4 / 3))
         return use, reach
+
+    def wrench(self, index, at):
+        """(force, moment) on the first piece of a joint of the frame, about a place."""
+        f, j = self.frame, self.frame.joints[index]
+        gap = j['gap'] @ np.concatenate([f.u[n] for n in (j['a'], *j['b'])])
+        hold = -j['hard'] * gap
+        n = len(j['dirs'])
+        force = hold[:n] @ j['dirs']
+        here = j['at'] if j['at'] is not None else sum(w * f.nodes[k] for w, k in zip(j['w'], j['b']))
+        return force, hold[n:] @ j['turns'] + np.cross(here - at, force), here
+
+    def _links(self, j):
+        return [k for a, b, k in self.joints if {a.name, b.name} == set(j.names)]
+
+    def suggest(self, joint, kind):
+        """The fewest fasteners of a kind for a contact, as a fasten.Way, or None."""
+        c = joint.copy()
+        c.links = self._links(c)
+        return fasten.suggest(c, kind, self._pushes, self.least(c))
+
+    @staticmethod
+    def least(joint):
+        """Along a board there is at least one fastener each foot, as floors have."""
+        long = float(max(joint.size)) / masses.FOOT
+        return math.ceil(long) + 1 if long > 2 else 1
+
+    def _pushes(self, j):
+        """What each fastener of a joint takes: rows (along u, along v, pull)."""
+        crossed = j.a.kind == j.b.kind == 'BEAM' and abs(j.a.axes[0] @ j.b.axes[0]) < 0.9
+        if crossed or len(j.links) < 2 or max(j.size) < 2 * min(j.size):
+            return j.share(*self.carried_by(j, j.middle()))
+        rows, axes = np.zeros((len(j.spots), 3)), np.array([j.u, j.v, j.n])
+        places = np.array(j.spots)
+        for index in j.links:                           # one piece lies along the other: every part of the load goes to the fasteners nearest to it
+            one = next(a for a, _b, k in self.joints if k == index)
+            force, _moment, here = self.wrench(index, j.mid)
+            far = np.abs((places - here) @ axes[int(j.size[1] > j.size[0])])
+            near = far < far.min() + 1e-3
+            rows[near] += axes @ force * (1 if one is j.a else -1) / near.sum()
+        rows[:, 2] = np.maximum(rows[:, 2], 0)
+        return rows
+
+    def carried_by(self, j, at):
+        """(force, moment) on piece a of a joint, about a place."""
+        total = np.zeros((2, 3))
+        for a, _b, index in self.joints:
+            if index in j.links:
+                force, moment, _here = self.wrench(index, at)
+                total += np.array([force, moment]) * (1 if a.name == j.a.name else -1)
+        return total[0], total[1]
+
+    def contacts(self):
+        """Every place where two pieces touch, as a fasten.Joint, those with fasteners as they are."""
+        have = {j.names: j for j in self.fixed}
+        out = []
+        for a, b, common in self.touches:
+            if b.kind != 'SUPPORT':
+                out.append(have.get(tuple(sorted((a.name, b.name)))) or fasten.Joint(a, b, common, self.gap))
+        return out
+
+    def _judge_holes(self, p):
+        """Where bolts go through a piece, less of it is left to carry (NDS 3.1.2, AISC 360 D2 and F13)."""
+        p.weak = []                                     # (place along it, share of its strength used there, share of the cut that is left)
+        holes = [h for j in self.fixed if p in (j.a, j.b) for h in j.holes(p)]
+        if p.kind != 'BEAM' or not holes:
+            return
+        s, m = p.shape, p.stuff
+        at = np.array([[(h[0] - p.center) @ d for d in p.main] for h in holes])
+        for x in sorted({round(float(v), 4) for v in at[:, 0]}):
+            area, iy, iz = s.area, s.iy, s.iz
+            for (_, wide, deep, into), (hx, y, z) in zip(holes, at):
+                if abs(hx - x) < wide:                  # holes side by side count together
+                    dy, dz = abs(into @ p.main[1]) * deep + abs(np.cross(into, p.main[0]) @ p.main[1]) * wide, abs(into @ p.main[2]) * deep + abs(np.cross(into, p.main[0]) @ p.main[2]) * wide
+                    if abs(into @ p.main[0]) > 0.7:
+                        dy = dz = wide
+                    area, iy, iz = area - dy * dz, iy - dy * dz * (z * z + dz * dz / 12), iz - dy * dz * (y * y + dy * dy / 12)
+            left = max(area / s.area, 0.05), max(iy / s.iy, 0.05), max(iz / s.iz, 0.05)
+            N, _Vy, _Vz, _T, My, Mz = (float(np.interp(x, p.x, v)) for v in p.force)
+            far = float(np.abs(s.high).max()), float(np.abs(s.wide).max())
+            bend = abs(My) * far[0] / (s.iy * left[1]) + abs(Mz) * far[1] / (s.iz * left[2])
+            pull, limit = abs(N) / (s.area * left[0]), (m.pull if N > 0 else m.push, m.bend)
+            if m.group == 'Metal':                      # at a hole steel may come close to tearing, as the rest of the piece still doesn't stretch
+                strong = fasten.STEEL.get(p.material if isinstance(p.material, str) else None, (0,))[0] * masses.KSI / 2 or m.pull
+                limit = strong, strong
+            use = float(pull / limit[0] + bend / limit[1])
+            p.weak.append((x, use, min(left)))
+            near = np.abs(p.x - x) <= max(np.abs(p.x - x).min() + 1e-6, 1.5 * holes[0][1])
+            p.uses[near] = np.maximum(p.uses[near], use)
+        p.use = float(p.uses.max())
 
     @staticmethod
     def _joined(parts):

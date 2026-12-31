@@ -6,7 +6,7 @@ import time
 import bpy
 import numpy as np
 
-from . import added, guide, holo, loads, masses, stock, theory, theory_page, views
+from . import added, fasten, guide, holo, joints, joints_page, loads, masses, stock, theory, theory_page, views
 from .canvas import Canvas, margins, stencil
 from .forms import Form, choices
 from .guide import CYAN, INK, SOFT, WARM, WHITE, _mix, _smooth
@@ -14,8 +14,8 @@ from .pace import timed, touch
 
 EDITOR = 'FlowStructureTree'
 RAIL = 238
-VIEWS = (('RESULT', "Results", 'SPEED'), ('NEW', "Add a Piece", 'PLUS'), ('EDIT', "Selected Piece", 'TARGET'), ('THEORY', "Theory Materials", 'STATE'), ('SETUP', "Settings", 'TUNE'))
-now = views.Own({'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'clock': 0.0, 'tick': 0.0, 'opened': 0.0, 'piece': None, 'spot': None, 'view': 'RESULT', 'cards': 0.0, 'aim': 0.0, 'far': 0.0, 'side': 0.0, 'note': ("", False, -99.0)}, fresh={'pick', 'note'})
+VIEWS = (('RESULT', "Results", 'SPEED'), ('NEW', "Add a Piece", 'PLUS'), ('EDIT', "Selected Piece", 'TARGET'), ('FAST', "Joints", 'BOLT'), ('THEORY', "Theory Materials", 'STATE'), ('SETUP', "Settings", 'TUNE'))
+now = views.Own({'joint': None, 'picked': (), 'pick': None, 'scroll': 0.0, 'goal': 0.0, 'most': 0.0, 'clock': 0.0, 'tick': 0.0, 'opened': 0.0, 'piece': None, 'spot': None, 'view': 'RESULT', 'cards': 0.0, 'aim': 0.0, 'far': 0.0, 'side': 0.0, 'note': ("", False, -99.0)}, fresh={'pick', 'note'})
 _ease, _canvas = views.Own({}, None), {}
 _laid = views.Own({}, None)              # {part of the page: (what its look depends on, the drawing)}, only the last of each
 
@@ -41,6 +41,8 @@ def _own(key):
         return bpy.context.scene.flow_loads
     if key == 'DRAFT':
         return bpy.context.scene.flow_loads.draft
+    if key == 'JOINT':
+        return joints.find(bpy.context.scene, now['joint'])
     obj = _object()
     return obj.flow_load if obj else None
 
@@ -56,8 +58,8 @@ def _changed():
 
 
 STEPS = {'thick_in': 0.05, 'thick_mm': 0.5, 'broke_lb': 1, 'broke_kg': 0.5, 'load_lb': 1, 'load_kg': 0.5, 'sag_in': 0.01, 'sag_mm': 0.5, 'long_in': 0.5, 'long_mm': 10, 'wide_in': 0.125, 'wide_mm': 1, 'long_ft': 1, 'long_m': 0.25, 'wide_ft': 1, 'wide_m': 0.25, 'deep_in': 0.5, 'deep_mm': 10, 'area_psf': 10, 'area_kpa': 0.5, 'line_plf': 50, 'line_knm': 1,
-         'mass_lb': 100, 'mass_kg': 50, 'force_lb': 100, 'force_kn': 0.5, 'side': 5, 'side_angle': 15, 'level': 0.1, 'bend': 10, 'stock_ft': 1, 'stock_m': 0.25, 'reach_in': 1, 'reach_cm': 2}
-form = Form('LOADS', _ease, _own, _changed, say, STEPS, lambda key: key in {'ALL', 'ONE'})
+         'mass_lb': 100, 'mass_kg': 50, 'force_lb': 100, 'force_kn': 0.5, 'side': 5, 'side_angle': 15, 'level': 0.1, 'bend': 10, 'stock_ft': 1, 'stock_m': 0.25, 'reach_in': 1, 'reach_cm': 2, 'count': 1, 'rows': 1, 'edge_in': 0.25, 'edge_mm': 5}
+form = Form('LOADS', _ease, _own, _changed, say, STEPS, lambda key: key in {'ALL', 'ONE', 'JOINT'})
 form.act = lambda action, what: click(bpy.context, action, what)
 
 
@@ -134,40 +136,42 @@ def _rail(pen, b, x0, y0, x1, y1, ui, metric):
         added.more(pen, x1, y0, now['scroll'] < now['most'] - 1, ui)
         return
     if not joined or y0 + 8 * ui < top < ceiling + 1:
-        pen.text(a, top - 8 * ui, "PIECES", 8 * ui, (*_mix(CYAN, INK, 0.3), 1), True, apart=1.2 * ui)
+        pen.text(a, top - 8 * ui, "JOINTS" if now['view'] == 'FAST' else "PIECES", 8 * ui, (*_mix(CYAN, INK, 0.3), 1), True, apart=1.2 * ui)
         text = "used strength"
         pen.text(c - 14 * ui - pen.wide(text, 8.5 * ui), top - 8 * ui, text, 8.5 * ui, (*SOFT, 1))
     top -= 18 * ui
-    rows = sorted(b.solid, key=lambda p: (p.name not in b.loose, -p.use))
+    if now['view'] == 'FAST':                           # (what a click picks, name, share, text, color, whether it is on the page)
+        rows = [(('JOINT', j.names), joints.title(j.names), 0.0 if not j.way or j.fault else j.use, joints_page.share(j), joints_page.tone_of(j), j.names == now['joint']) for j in joints_page.order(b)]
+    else:
+        rows = [(('PIECE', p.name), p.name, p.use, _percent(p, b), _tone(p.use) if p.name not in b.loose else SOFT, p.name == now['piece'])
+                for p in sorted(b.solid, key=lambda p: (p.name not in b.loose, -p.use))]
     tall = 44 * ui
     room = top - y0 - 10 * ui
     now['most'] = max(whole + 18 * ui + len(rows) * tall - (ceiling - y0) if joined else len(rows) * tall - room, 0.0)
     if not joined:
         ceiling = top
         top += now['scroll']
-    for k, p in enumerate(rows):
+    for k, (what, name, use, text, tone, on) in enumerate(rows):
         high = top - k * tall
         low = high - tall + 6 * ui
         if high > ceiling + 1 or low < y0:
             continue
-        on, lit = p.name == now['piece'], _lit(('PIECE', p.name))
-        tone = _tone(p.use) if p.name not in b.loose else SOFT
+        lit = _lit(what)
         g = max(0.6 * lit, 1.0 if on else 0.0)
         if g > 0.01:
             pen.fan([(a, low), (c - 9 * ui, low), (c, (low + high) / 2), (c - 9 * ui, high), (a, high)], (*tone, 0.24 * g), low=(*tone, 0.08 * g))
         pen.box(a, low, a + (3 + 2 * g) * ui, high, (*tone, 0.6 + 0.4 * g))
-        text = _percent(p, b)
         wide = pen.wide(text, 10.5 * ui, 0, True)
-        pen.text(a + 14 * ui, high - 15 * ui, pen.fit(p.name, 11 * ui, c - a - wide - 46 * ui, 0, on), 11 * ui, (*INK, 1), on)
+        pen.text(a + 14 * ui, high - 15 * ui, pen.fit(name, 11 * ui, c - a - wide - 46 * ui, 0, on), 11 * ui, (*INK, 1), on)
         pen.text(c - 14 * ui - wide, high - 15 * ui, text, 10.5 * ui, (*_mix(tone, INK, 0.35), 1), True)
         bar0, bar1, y = a + 14 * ui, c - 16 * ui, low + 7 * ui
         pen.box(bar0, y, bar1, y + 5 * ui, (*SOFT, 0.16), 2 * ui)
-        share = min(p.use, 1.25) / 1.25 * _smooth((now['clock'] - now['opened'] - 0.02 * k) / 0.5)
+        share = min(use, 1.25) / 1.25 * _smooth((now['clock'] - now['opened'] - 0.02 * k) / 0.5)
         if share > 0.01:
             pen.box(bar0, y, bar0 + (bar1 - bar0) * share, y + 5 * ui, (*tone, 0.95), 2 * ui)
         x = bar0 + (bar1 - bar0) / 1.25
         pen.line([(x, y - 2 * ui), (x, y + 7 * ui)], (*INK, 0.45))
-        pen.spot(a, low, c, high, 'PIECE', p.name)
+        pen.spot(a, low, c, high, *what)
     _slide(pen, x1, y0, ceiling, now['scroll'], now['most'], ui)
     added.more(pen, x1, y0, now['scroll'] < now['most'] - 1, ui)
 
@@ -769,6 +773,40 @@ def _edit_plans(obj, b, metric):
     return plans + added.panels('STRUCTURE', 'EDIT')
 
 
+def _joint(body, front, pen, page, b, j, ui, region, metric):
+    """The Joints page: pictures of the joint at the left, its fasteners at the right."""
+    x0, y0, x1, y1 = page
+    pad, gap, done = 22 * ui, 14 * ui, bool(j.way) and not j.fault
+    one = joints.find(bpy.context.scene, j.names)
+    wide = x1 - x0 > 620 * ui
+    split = x0 + min((x1 - x0) * 0.54, x1 - x0 - 310 * ui) if wide else x0
+    if wide:
+        a, c, low, high = x0 + pad, split, y0 + 14 * ui, y1 - 14 * ui
+        first = min(94 * ui, (high - low) * 0.45)
+        _keep(pen, 'JOINT', (j.names, a, c, low, high, metric, done), lambda pen: _joint_still(pen, j, a, low, c, high, first, gap, done, ui, metric))
+    elif y1 - y0 > 330 * ui:                            # narrow: the verdict above the settings
+        high = y1 - 14 * ui
+        _keep(pen, 'JOINT', (j.names, x0, x1, high, metric, done), lambda pen: joints_page.top(pen, j, x0 + pad, high - 94 * ui, x1 - pad, high, ui))
+        y1 = high - 100 * ui
+    _forms(body, front, (split, y0, x1, y1), ui, region, 'JOINT', joints_page.plans(j, one, metric, TONES, choices))
+    front.cut((split, y0, x1, y1))
+
+
+def _joint_still(pen, j, a, low, c, high, first, gap, done, ui, metric):
+    joints_page.top(pen, j, a, high - first, c, high, ui)
+    high -= first + gap
+    if not done:
+        joints_page.plain(pen, j, a, low, c, high, ui)
+    elif high - low > 330 * ui:
+        half = low + (high - low) * 0.40
+        joints_page.face(pen, j, a, half + gap / 2, c, high, ui, metric)
+        joints_page.cut(pen, j, a, low, c, half - gap / 2, ui, metric)
+    else:
+        half = a + (c - a) * 0.5
+        joints_page.face(pen, j, a, low, half - gap / 2, high, ui, metric)
+        joints_page.cut(pen, j, half + gap / 2, low, c, high, ui, metric)
+
+
 def _snap_button(s):
     return "Snap Builder Is On" if s.snap else "Snap Builder", 'LINKS', 'SNAP', "", s.snap
 
@@ -828,6 +866,9 @@ def draw():
         if p and obj and p.name == obj.name:
             line = f"{p.word}. {loads.verdict(p, b)[0]}{'' if p.name in b.loose else f', uses {p.use:.0%} of its {loads.limit(p)}'}"
             buttons.append(("See Its Results", 'SPEED', 'VIEW', 'RESULT', True))
+    elif view == 'FAST':
+        j = joints_page.chosen(b, now) if b else None
+        title, line, buttons = joints.title(j.names) if j else "Joints", "Nails, screws and bolts, and what they do to the wood or steel around them", []
     elif view == 'THEORY':
         title, line, buttons = "Theory Materials", "Printed plastics: what was measured, where it comes from, and your own tests", []
     elif view == 'SETUP':
@@ -858,6 +899,12 @@ def draw():
     elif view == 'THEORY':
         box = page
         _forms(body, front, page, ui, region, 'DRAFT', theory_page.plans(scene, metric))
+    elif view == 'FAST' and b and j:
+        box = page
+        _joint(body, front, pen, page, b, j, ui, region, metric)
+    elif view == 'FAST' and b:
+        _hint(pen, page, ui, "No two pieces touch yet", "Fasteners go where the faces of two pieces lie on each other",
+              (("Add a Piece", "Columns, beams, slabs and loads", 'PLUS', 'VIEW', 'NEW', CYAN),))
     elif view == 'EDIT' and obj:
         box = page
         _forms(body, front, page, ui, region, 'ONE', _edit_plans(obj, b, metric))
@@ -974,9 +1021,36 @@ def click(context, action, what):
             if obj and context.mode == 'OBJECT':
                 form.leave()
                 loads._select(context, [obj])
-            if now['view'] in {'NEW', 'SETUP', 'THEORY'} and not added.page(EDITOR):
+            if now['view'] in {'NEW', 'SETUP', 'THEORY', 'FAST'} and not added.page(EDITOR):
                 go('RESULT')
             now.update(piece=what, opened=now['clock'])
+        elif action == 'JOINT':
+            now.update(joint=tuple(what), cards=0.0, aim=0.0)
+            some = [o for o in (context.scene.objects.get(n) for n in what) if o]
+            if context.mode == 'OBJECT' and len(some) == 2:
+                form.leave()
+                loads._select(context, some)
+                now['picked'] = tuple(sorted(o.name for o in some))
+            if now['view'] != 'FAST' or added.page(EDITOR):
+                go('FAST')
+        elif action == 'JOINT_DO':
+            form.leave()
+            pair = now['joint'] or ("", "")
+            bpy.ops.flow_sim.joint('INVOKE_DEFAULT', True, what=what[0], kind=what[1], a=pair[0], b=pair[1])
+            one = joints.find(context.scene, now['joint'])
+            say({'FIND': f"{one.count} x {fasten.SIZES[one.size].title}" if one else "", 'ALL': "Every joint that had none has fasteners now", 'REMOVE': "The joint counts as one piece again", 'CLEAR': "All joints count as one piece again"}[what[0]])
+        elif action in {'JOINT_KIND', 'JOINT_SIZE'}:
+            one = joints.find(context.scene, now['joint'])
+            if one and action == 'JOINT_SIZE':
+                one.size = what
+            elif one and fasten.SIZES[one.size].kind != what:
+                b = loads.now['building']
+                c = joints.contact(b, now['joint']) if b else None
+                way = fasten.begin(c, what) if c and not c.cannot() else None
+                if way is None:
+                    raise ValueError(f"{fasten.KINDS[what][0]} can't join these two pieces")
+                one.size, one.count, one.way = way.size.key, way.count, 'AUTO'
+            _changed()
         elif action == 'MAKE':
             before = loads.anchor(context)
             bpy.ops.flow_sim.load_add('INVOKE_DEFAULT', True, kind=what)

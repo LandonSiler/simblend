@@ -60,7 +60,7 @@ def choices(own, key, name, title=None):
 
 def meaning(key, own, prop):
     """(symbol, what a setting does, when to change it, a plainer name) of a setting of the simulation."""
-    kind = {'FlowPart': 'PART', 'FlowLoads': 'LOADS', 'FlowLoad': 'PIECE', 'FlowTags': 'TAGS'}.get(own.bl_rna.identifier, "")
+    kind = {'FlowPart': 'PART', 'FlowLoads': 'LOADS', 'FlowLoad': 'PIECE', 'FlowTags': 'TAGS', 'FlowJoint': 'JOINT'}.get(own.bl_rna.identifier, "")
     name, role = prop.identifier, getattr(own, 'role', "") if kind == 'PART' else ""
     found = help_text.SETTINGS.get((role, name)) or help_text.SETTINGS.get((kind, name))
     if found is None and (own.bl_rna.identifier not in {'FlowLook', 'FlowTags'} or name in {'speed', 'tint', 'tint_color', 'lines'}):       # their other names mean something else
@@ -247,6 +247,38 @@ class Form:
                 front.box(x, y - tall + 2 * ui, x + wide, y - tall + 2.8 * ui, (*tone, 0.16))
                 if what:
                     front.spot(x - 6 * ui, y - tall + 4 * ui, x + wide + 6 * ui, y + 3 * ui, 'ADDED_DO', what)
+            return tall, paint
+        if kind == 'STAGE':                 # a step on a line through time: (title, date, headline, lines when open or None, a mark, what a click does, whether it is the last)
+            _k, title, date, head, lines, mark, (action, what), last = one
+            left, room = 24 * ui, wide - 24 * ui
+            small, heads = 9.5 * ui, front.wrap(head, 10.5 * ui, room - 14 * ui) if head else []
+            told = [front.wrap(t, small, room - 12 * ui) for t in lines] if lines is not None else []
+            tall = 21 * ui + 14 * ui * len(heads) + sum(13 * ui * len(t) + 5 * ui for t in told) + (6 * ui if told else 0) + 8 * ui
+
+            def paint(x, y, _right):
+                lit, cx, cy = self.lit((action, what)), x + 8 * ui, y - 11 * ui
+                if lit > 0.01:
+                    front.box(x + left - 7 * ui, y - tall + 6 * ui, x + wide + 6 * ui, y + 2 * ui, (*tone, 0.12 * lit), 7 * ui)
+                front.line([(cx, cy), (cx, y - tall + (6 * ui if last else -8 * ui))], (*tone, 0.35))
+                holo.cell(front, cx, cy, 7.5 * ui, tone, max(lit, 0.75 if mark else 0.3 if told else 0.0), 0.0, 0.5 if mark or told else 0.12)
+                end = front.text(x + left, y - 15 * ui, title, 12.5 * ui, (*INK, 1), True)
+                if mark:
+                    front.text(end + 9 * ui, y - 14.5 * ui, mark, 8.5 * ui, (*_mix(tone, INK, 0.3), 1), True)
+                front.text(x + wide - front.wide(date, small) - 16 * ui, y - 14.5 * ui, date, small, (*SOFT, 1))
+                a, b, s = x + wide - 6 * ui, y - 11 * ui, 3 * ui * (-1 if told else 1)
+                front.line([(a - 3.5 * ui, b + s / 2), (a, b - s / 2), (a + 3.5 * ui, b + s / 2)], (*_mix(tone, INK, 0.3), 1))
+                low = y - 21 * ui
+                for line in heads:
+                    low -= 14 * ui
+                    front.text(x + left, low + 3 * ui, line, 10.5 * ui, (*_mix(SOFT, INK, 0.45), 1))
+                low -= 6 * ui if told else 0
+                for some in told:
+                    front.circle(x + left + 3 * ui, low - 6.5 * ui, 1.6 * ui, (*tone, 1), 8)
+                    for line in some:
+                        low -= 13 * ui
+                        front.text(x + left + 12 * ui, low + 3 * ui, line, small, (*_mix(SOFT, INK, 0.2), 1))
+                    low -= 5 * ui
+                front.spot(x + left - 7 * ui, y - 24 * ui - 14 * ui * len(heads), x + wide + 6 * ui, y + 2 * ui, action, what)
             return tall, paint
         if kind == 'BIG':                   # one large value: (value, what it is, note)
             _k, value, title, note = (*one, "")[:4]

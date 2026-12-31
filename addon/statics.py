@@ -212,17 +212,18 @@ class Frame:
         self.shells.append(dict(n=tuple(corners), t=t, E=E, nu=nu, a=a, b=b, R=R, q=np.asarray(load, float), bend=bend, tag=tag))
         return len(self.shells) - 1
 
-    def joint(self, a, b, shares=None, stiff=None, dirs=None, turns=True, flat=None, tag=None):
+    def joint(self, a, b, shares=None, stiff=None, dirs=None, turns=True, flat=None, tag=None, at=None):
         """Ties node a to node b, or to a point of a shell: b is then its four nodes and shares what each counts there.
 
         They may be apart: the space between is rigid. dirs: rows of directions (world) in which it holds, all three if None.
         turns: whether it holds rotations too, or rows of directions about which it does.
         flat: a direction in which the space between is left out, so that a floor on a beam does not make one deep beam of both.
+        at: the place where they meet, for a joint that gives a little. Without it that is at b.
         """
         many = list(b) if shares is not None else [b]
         self.joints.append(dict(a=a, b=many, w=np.asarray(shares if shares is not None else [1.0], float), stiff=stiff,
                                 dirs=np.eye(3) if dirs is None else np.asarray(dirs, float),
-                                turns=np.eye(3) if turns is True else np.zeros((0, 3)) if turns is False else np.atleast_2d(turns), flat=flat, tag=tag))
+                                turns=np.eye(3) if turns is True else np.zeros((0, 3)) if turns is False else np.atleast_2d(turns), flat=flat, tag=tag, at=at))
         return len(self.joints) - 1
 
     def hold(self, node, dofs=(0, 1, 2, 3, 4, 5)):
@@ -289,12 +290,15 @@ class Frame:
         at = sum(w * self.nodes[n] for w, n in zip(j['w'], many))
         B = np.zeros((6, 6 * (1 + len(many))))
         B[:3, :3], B[3:, 3:6] = turn, turn
-        r = at - self.nodes[j['a']]
+        meet = at if j['at'] is None else np.asarray(j['at'], float)
+        r = meet - self.nodes[j['a']]
         if j['flat'] is not None:
             r = r - j['flat'] * (r @ j['flat'])
         B[:3, 3:6] = cross(r)                       # the end of the rigid arm of a
         for c, w in enumerate(j['w'], 1):
             B[:3, 6 * c:6 * c + 3], B[3:, 6 * c + 3:6 * c + 6] = -w * turn, -w * turn
+            if j['at'] is not None:
+                B[:3, 6 * c + 3:6 * c + 6] = -w * cross(meet - at)
         return np.vstack((j['dirs'] @ B[:3], j['turns'] @ B[3:]))
 
     def _order(self, a, b):

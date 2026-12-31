@@ -553,6 +553,8 @@ def click(context, action, what):
             else:
                 now['open'] |= what is None
                 go(what)
+        elif action == 'NEWS':
+            updater.fold(what)
         elif action == 'FOLD':
             if now['low']:
                 now['only'] = "" if _open() == what else what

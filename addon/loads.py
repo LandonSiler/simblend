@@ -12,7 +12,7 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from mathutils import Matrix, Vector
 
-from . import building, masses, pace, statics, stock, theory
+from . import building, joints, masses, pace, statics, stock, theory
 from .masses import FOOT, INCH, LB, PSF
 
 G = 9.80665
@@ -282,6 +282,7 @@ class FlowLoads(bpy.types.PropertyGroup):
     reach_cm: FloatProperty(name="Snaps From (cm)", description="How close a face, edge or corner has to be", **_measured('reach', 0.01))
     tests: CollectionProperty(type=FlowTest)
     draft: PointerProperty(type=FlowTest)
+    joints: CollectionProperty(type=joints.FlowJoint)
     proved: StringProperty()                            # plastics with enough of the user's results, as "PLA:0 PETG:1"
     metric: BoolProperty(name="Metric Units", default=False, update=lambda s, c: redraw())
     own_weight: BoolProperty(name="Own Weight", default=True, update=_touch, description="The structure also carries itself")
@@ -351,7 +352,8 @@ def _read(scene):
     unit = scene.unit_settings.scale_length or 1.0
     depsgraph = bpy.context.evaluated_depsgraph_get()
     done = tests(scene)
-    pieces, pushes, key = [], [], [s.own_weight, s.ground, s.soil, s.level, s.side, s.side_angle, s.detail, unit]
+    fixed = joints.ways(scene)
+    pieces, pushes, key = [], [], [tuple(sorted((k, w.sort) for k, w in fixed.items())), s.own_weight, s.ground, s.soil, s.level, s.side, s.side_angle, s.detail, unit]
     for o in members(scene):
         if not o.visible_get() and o.hide_get():
             continue
@@ -430,7 +432,7 @@ def working(scene, force=False):
         if fresh:
             side = s.side / 100 * math.cos(s.side_angle), s.side / 100 * math.sin(s.side_angle)
             b = building.Building([building.Piece(n, p, t, r, **more) for n, p, t, r, more in pieces], s.level, s.ground,
-                                  detail=int(s.detail), own_weight=s.own_weight, side=side, wait=False, soil=s.soil)
+                                  detail=int(s.detail), own_weight=s.own_weight, side=side, wait=False, soil=s.soil, fasteners=joints.ways(scene))
         for part in ([b.making()] if fresh else []) + [b.solving(weights, pushes)]:
             at = time.perf_counter()
             for _ in part:
@@ -664,6 +666,13 @@ def _batch(kind, spots, colors):
     return gpu.types.GPUBatch(type=kind, buf=held)
 
 
+def _fasteners(b, scene):
+    if not b.fixed:
+        return None, None
+    spots, colors, ends, tones = joints.shapes(b, scene)
+    return _batch('TRIS', spots, colors) if len(spots) else None, _batch('LINES', ends, tones) if len(ends) else None
+
+
 def shown(scene):
     return scene.flow_loads.show and now['building'] is not None and now['building'].ok and now['scene'] == scene.name
 
@@ -679,14 +688,24 @@ def draw_3d():
     if now['batches'] is None:
         spots, colors = skin(b, scene)
         ends, tones = arrows(b, scene)
-        now['batches'] = _batch('TRIS', spots, colors), _batch('LINES', ends, tones) if len(ends) else None
-    body, lines = now['batches']
+        now['batches'] = _batch('TRIS', spots, colors), _batch('LINES', ends, tones) if len(ends) else None, *_fasteners(b, scene)
+    body, lines, heads, shafts = now['batches']
     gpu.state.blend_set('ALPHA')
     gpu.state.depth_test_set('LESS_EQUAL')
     gpu.state.depth_mask_set(True)
     shader = gpu.shader.from_builtin('SMOOTH_COLOR')
     shader.bind()
     body.draw(shader)
+    if heads:
+        gpu.state.depth_mask_set(False)
+        heads.draw(shader)
+    if shafts:
+        gpu.state.depth_test_set('NONE')
+        thin = gpu.shader.from_builtin('POLYLINE_FLAT_COLOR')
+        thin.bind()
+        thin.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+        thin.uniform_float("lineWidth", 2.0 * bpy.context.preferences.system.ui_scale)
+        shafts.draw(thin)
     if lines:
         gpu.state.depth_test_set('NONE')
         shader = gpu.shader.from_builtin('POLYLINE_FLAT_COLOR')
@@ -713,12 +732,13 @@ def draw_scale():
     left = max([r.width for r in context.area.regions if r.type == 'TOOLS'] or [0]) + 20 * ui
     wide, tall, low = 268 * ui, 76 * ui, 22 * ui
     worst = max(b.solid, key=lambda p: p.use)
-    bad = bool(b.loose) or b.use > 1
+    weak = b.joint_use > max(b.use, 1.0)                # then the fasteners give way first
+    bad = bool(b.loose) or b.use > 1 or weak
     tone = tuple(shade(1.0 if bad else 0.4))
     holo.panel(pen, left, low, left + wide, low + tall, tone, ui, 0.3, 10, deep=False)
-    title = f"{len(b.loose)} not held" if b.loose else f"Uses {b.use:.0%} of the {limit(worst)}"
+    title = f"{len(b.loose)} not held" if b.loose else f"A joint uses {b.joint_use:.0%} of what it may" if weak else f"Uses {b.use:.0%} of the {limit(worst)}"
     pen.text(left + 14 * ui, low + tall - 22 * ui, pen.fit(title, 12 * ui, wide - 28 * ui, 0, True), 12 * ui, (*guide.INK, 1), True)
-    line = (f"{b.loose[0]} touches nothing" if alone(b.loose[0], b) else "They touch, but would tip over or slide away") if b.loose else "Nothing bends" if b.sway < 1e-8 \
+    line = (f"{b.loose[0]} touches nothing" if alone(b.loose[0], b) else "They touch, but would tip over or slide away") if b.loose else joints.title(max((j for j in b.fixed if not j.fault), key=lambda j: j.use).names) if weak else "Nothing bends" if b.sway < 1e-8 \
         else f"{worst.name} works hardest. Bend drawn {larger(scene.flow_loads, b):,.0f}x"
     pen.text(left + 14 * ui, low + tall - 38 * ui, pen.fit(line, 9.5 * ui, wide - 28 * ui), 9.5 * ui, (*guide.SOFT, 1))
     a, n = left + 14 * ui, 40
@@ -889,8 +909,21 @@ def result(scene):
         else:
             row.update(thick_m=round(p.thick, 4), moment_nm_per_m=round(float(np.abs(p.bent[..., :2]).max()), 3), stress_mpa=round(float(p.stress.max()) / 1e6, 4))
         pieces[p.name] = row
-    return {'found': True, 'use': round(b.use, 4), 'not_held': b.loose, 'in_the_air': [n for _k, n in b.notes], 'load_n': round(-b.carried, 2), 'ground_n': round(b.stood, 2),
+    return {'found': True, 'use': round(b.use, 4), 'joints': _told(b), 'not_held': b.loose, 'in_the_air': [n for _k, n in b.notes], 'load_n': round(-b.carried, 2), 'ground_n': round(b.stood, 2),
             'moves_mm': round(b.sway * 1000, 4), 'buckles_at': None if b.factor is None else round(float(b.factor), 3), 'pieces': pieces}
+
+
+def _told(b):
+    """The places where pieces touch, with what their fasteners do."""
+    out = []
+    for j in b.contacts():
+        row = {'pieces': list(j.names), 'fasteners': None}
+        if j.way:
+            row.update(fasteners=f"{j.way.count} x {j.way.size.title}", size=j.way.size.key)
+            row.update({'fault': j.fault} if j.fault else {'use': round(j.use, 4), 'at_an_angle': j.toe, 'slides_n': round(j.slide, 2), 'slides_allowed_n': round(j.slide_most, 2),
+                       'pulled_n': round(j.pull, 2), 'pulled_allowed_n': round(j.pull_most, 2), 'gives_way_first': j.why(), 'splitting': j.split()[0], 'splitting_why': j.split()[1]})
+        out.append(row)
+    return out
 
 
 def takeoff(scene):
@@ -1445,7 +1478,7 @@ class FLOW_MT_load_add(bpy.types.Menu):
             col.operator("flow_sim.load_example", text=name, icon='PRESET').kind = key
 
 
-CLASSES = (FlowLoad, FlowTest, FlowLoads, FLOW_OT_load_add, FLOW_OT_load_example, FLOW_OT_load_use, FLOW_OT_load_swap, FLOW_OT_load_copy, FLOW_OT_load_do, FLOW_MT_load_add)
+CLASSES = (*joints.CLASSES, FlowLoad, FlowTest, FlowLoads, FLOW_OT_load_add, FLOW_OT_load_example, FLOW_OT_load_use, FLOW_OT_load_swap, FLOW_OT_load_copy, FLOW_OT_load_do, FLOW_MT_load_add)
 _handles = []
 
 

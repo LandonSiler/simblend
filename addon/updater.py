@@ -25,6 +25,7 @@ KEY = "updates"         # its page in the Sim Config tab
 EVERY = 20.0            # seconds between two looks into the folders
 ONLINE = 3600.0         # and between two looks on GitHub
 LARGEST, MANY = 300_000_000, 5000
+FEW = 8                                         # versions that the history shows at first
 NAME = re.compile(r"simblend[^/\\]*\.zip", re.IGNORECASE)
 
 _now = {'found': None, 'odd': None, 'thread': None, 'result': None, 'looked': 0.0, 'busy': False,
@@ -104,6 +105,19 @@ def news(text, after):
         elif on and line.startswith("- "):
             out.append(line[2:].strip()[:300])
     return out[:12]
+
+
+def history(text):
+    """All versions of NEWS.md, the newest first: [(version, date as in the file or nothing, headline, [what changed])]."""
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("## "):
+            version, _space, date = line[3:].partition(" ")
+            out.append((version, date.strip("() "), [], []))
+        elif out and line:
+            out[-1][3 if line.startswith("- ") else 2].append(line.removeprefix("- "))
+    return [(version, date, " ".join(head), told) for version, date, head, told in out]
 
 
 def check(path, blender=None):
@@ -571,6 +585,49 @@ def arrived(old, restart, spots):
 
 # ---- the page
 
+_past = {'all': None, 'open': None, 'whole': False}
+
+
+def past():
+    """The version history that comes with this SimBlend, so it needs no internet."""
+    if _past['all'] is None:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "NEWS.md"), encoding="utf-8") as file:
+                _past['all'] = history(file.read())
+        except (OSError, UnicodeDecodeError):
+            _past['all'] = []
+        _past['open'] = {OWN['version']}
+    return _past['all']
+
+
+def fold(what):
+    """A click in the version history: a version opens or closes, None shows all of them or only the latest."""
+    past()
+    if what is None:
+        _past['whole'] = not _past['whole']
+    else:
+        _past['open'] ^= {what}
+
+
+def _told_day(date):
+    """2026-12-30 as Dec 30, 2026."""
+    try:
+        year, month, day = map(int, date.split("-"))
+        return f"{('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')[month - 1]} {day}, {year}"
+    except (ValueError, IndexError):
+        return date
+
+
+def _history():
+    some = past()
+    shown = some if _past['whole'] else some[:FEW]
+    out = [('STAGE', version, _told_day(date), head, told if version in _past['open'] else None, "YOU HAVE THIS" if version == OWN['version'] else "", ('NEWS', version), row is shown[-1])
+           for row in shown for version, date, head, told in (row,)]
+    if len(some) > FEW:
+        out.append(('ACT', [("Show Only the Latest" if _past['whole'] else f"Show All {len(some)} Versions", 'BACK' if _past['whole'] else 'BOOK', 'NEWS', None)]))
+    return [('TITLE', "Version History"), *(out or [('TEXT', "The file NEWS.md is missing.")])]
+
+
 def row():
     """What the Sim Config tab shows as the title of the page."""
     new = found()
@@ -595,7 +652,7 @@ class FlowUpdateSettings(bpy.types.PropertyGroup):
     def page(self):
         why, new, came, back = managed(), found(), _now.get('came'), previous()
         if why:
-            return [('TITLE', "Updates"), ('TEXT', why)]
+            return [('TITLE', "Updates"), ('TEXT', why), *_history()]
         out = [('TITLE', "New Version")]
         if 'fault' in _now and not _now['busy']:
             out.append(('WARN', "The last update did not work. " + _now['fault'] + "."))
@@ -625,6 +682,7 @@ class FlowUpdateSettings(bpy.types.PropertyGroup):
             out.append(('BUTTON', "Look Now", "flow_sim.update", {'way': 'LOOK'}, ""))
         if new and new['news']:
             out += [('TITLE', "What Is New")] + [('TEXT', t) for t in new['news']]
+        out += _history()
         out += [('TITLE', "GitHub"), ('SET', "online")]
         if self.online:
             fault = _now['fault_web']

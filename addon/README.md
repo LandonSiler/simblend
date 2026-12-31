@@ -1,4 +1,4 @@
-# SimBlend 0.40.0
+# SimBlend 0.41.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.40.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.41.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -28,7 +28,7 @@ JSON files now say `"format": "simblend"`. Files with `flow_network` are read as
 ### Updates
 
 From 0.22.0 on, SimBlend looks for a newer version on GitHub once an hour and gets it. Without the internet it still finds zips in your Downloads
-folder and in one more folder that you can choose. When there is a newer one, the button **Update to ...** appears beside the tabs. It opens the page **Updates** in the Sim Config tab, which shows what is new and installs it.
+folder and in one more folder that you can choose. When there is a newer one, the button **Update to ...** appears beside the tabs. It opens the page **Updates** in the Sim Config tab, which shows what is new and installs it. **Version History** on that page lists all versions with their dates, and a click opens what changed. It needs no internet.
 
 - Nothing is installed before you press the button. Only a whole, newer SimBlend for your Blender is offered.
 - GitHub needs **Allow Online Access** in Blender's preferences, under System. Nothing about you or your file is sent, and Look on GitHub can be turned off.
@@ -846,7 +846,7 @@ changes and you see what it is. Scripts and add-ons can also build, change, simu
 
 The **Structure** tab shows how much of their strength beams, columns, slabs and walls use.
 
-The list at the left has five pages, with all pieces and how hard they work below them:
+The list at the left has these pages, with all pieces and how hard they work below them:
 
 - **Results** shows the bending, the forces and the numbers of the piece that you click.
 - **Add a Piece** begins with **Stock Sizes**: pick one from the list or type a part of its name, set the length and add it. Every size is the real one, so a 2x4 is
@@ -855,6 +855,7 @@ The list at the left has five pages, with all pieces and how hard they work belo
   cursor instead. **My Own Meshes** takes the meshes that you selected in the 3D view.
 - **Selected Piece** changes its material, size, loads and joints, duplicates it, leaves it out or deletes it. **Size** swaps a beam or column for another one
   that is sold. It keeps its length, its direction and the place of its foot or underside, and lumber stays the kind of wood that it is.
+- **Joints** puts nails, screws, lag screws and bolts where two pieces touch, and shows what they do to the wood or steel around them. See below.
 - **Theory Materials** holds printed plastics: what was measured, its sources, and your own test results.
 - **Settings** holds what is shown, what counts as a load, the ground and the accuracy.
 
@@ -900,6 +901,23 @@ open from the page. Nothing is guessed: what no one measured says so, and is cou
 - Not counted: heat, sunlight, hollow infill, notches, and how long the load stays. Plastic under a lasting load goes on bending. In one study printed PLA under 15 MPa broke after
   1.2 to 2.3 hours, and a piece that is pulled harder than that says **Not for long**. For PETG and the resin I found no such numbers.
 - Between and across the layers, shear is counted with 58% of the strength when pulled (von Mises), and columns with Johnson's and Euler's formulas.
+
+**Joints**
+
+Pieces that touch count as one piece, as if glued or welded, until you give the joint fasteners. **Joints** lists every place where pieces touch, and below it how hard its fasteners
+work. Click one there, or select both pieces in the 3D view.
+
+- **Fewest Nails**, **Fewest Bolts** and so on find the smallest number that holds what the joint carries. **Nail Every Joint** does it for the whole structure.
+- The picture from the side of the heads shows where the wood is strained. The glow is a sketch of the way stress runs around a loaded hole: further along the fibers than across them, and
+  strongest where the fastener presses. Orange lines show where the wood would split. The 3D view shows the same at every joint.
+- The cut shows how the fastener bends and where it crushes the wood, for the way in which the joint would give way first.
+- **Splitting** compares the distances to the edges, to the ends and to each other with those of the wood standard. A crack itself is not simulated.
+- A hole also makes a board weaker. Bolts and lag screws take their width out of it, and the piece shows that in its results.
+
+Wood follows the NDS: the yield limit equations (12.3), pull-out (12.2), distances (12.5 and its commentary), several in a row (11.3.6), tear-out (appendix E) and the
+shear beside a joint (3.4.3). Steel to steel follows AISC 360, J3. Nails are common wire nails, wood screws and lag screws are of low carbon steel, bolts in wood are A307 and bolts between steel
+A325 with threads in the joint. Joints give a little, with the slip of Eurocode 5, table 7.1, so the load spreads as it would. The wood is dry and the load lasts ten years, as for a
+floor. Friction and glue beside fasteners are not counted. Each place where two pieces touch counts on its own, so a bolt through three boards is two joints.
 
 A long mesh works as a beam or column, a flat one as a slab or wall. Lumber and profiles from the list are beams and posts, also when they are short. The cross-section is measured from the mesh, so an I-beam or a tube
 counts as what it is. The colors in the 3D view go from ice blue over violet to pink at 100% of the allowed strength, and orange beyond it. The bending is
@@ -982,8 +1000,8 @@ rectifier comes out up to 10% too high. A slab on slim legs bends about 3% too l
 - A full tank spills, and what spills leaves the calculation.
 - Chemicals react in tanks and pipes, but sources and extension packs only act in tanks.
 - While an extension pack runs the chemistry, your own reactions do not run in that scene.
-- Structures are calm and elastic: nothing swings, cracks, yields or falls, and columns stand on footings that never sink. Pieces are straight, and joints never break.
-  Long beams that could tip over sideways, bolts, nails, welds, wind and earthquake rules are not checked. Reinforced concrete is taken to
+- Structures are calm and elastic: nothing swings, cracks, yields or falls, and columns stand on footings that never sink. Pieces are straight. A joint shows that it is overloaded, but it does not come apart.
+  Long beams that could tip over sideways, welds, wind and earthquake rules are not checked, and neither are fasteners in concrete, masonry, aluminum and plastic. Reinforced concrete is taken to
   have 1% of steel on the pulled side, and stirrups.
 - Structures show in the 3D view, not in renders.
 - Particle speed is for looks. The numbers do not depend on it.
