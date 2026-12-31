@@ -1,4 +1,4 @@
-# SimBlend 0.44.0
+# SimBlend 0.45.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.44.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.45.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -95,8 +95,8 @@ A wire that you shape there is the real cable of the scene, so its length and it
 
 | To do this | Do that |
 |---|---|
-| Add a part | Open a group on the left and drag a part out of it, or click it and click a place |
-| Move parts | Drag one, or several that are selected. Their wires follow, and the distance shows in the units of the scene |
+| Add a part | Shift + A opens a menu at the mouse: type a few letters or click a part, then click where it goes. Or drag one out of the list on the left |
+| Move parts | Drag one, or several that are selected, or press G and click where they go. Their wires follow, and the distance shows in the units of the scene |
 | Add a wire | Drag from a terminal to another terminal or onto a wire, or press W and drag from anywhere. A wire that ends on another one is joined to it |
 | Shape a wire | Drag it where you want it. With the grid on, whole stretches move along the lines |
 | Add a point to a wire | Ctrl + drag on the wire. Drag a point to move it, Ctrl + click a point to take it away |
@@ -109,6 +109,10 @@ A wire that you shape there is the real cable of the scene, so its length and it
 | Turn or delete | R, or X |
 | Read about a part | Right click |
 | Look around | Scroll to zoom, middle mouse to move, Home to see everything |
+| Find a key | K shows all of them, and **Change Keys** on that card sets others. The tooltip of a button names its key too |
+
+The keys follow Blender where it has one for the same thing, such as G, R, X, Shift + Tab and 7, 1 and 3 for the views. They only answer
+while the mouse is over a Schematic, so Shift + A and all others stay as they are in Blender's own editors.
 
 **Layout** and **Diagram** (or D) switch between the drawing to scale and a classic circuit diagram of the same circuit. The diagram is
 spaced for reading: what shares a wire stands side by side along it, and what leads back to the source hangs below with its ground

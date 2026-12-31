@@ -1,5 +1,12 @@
 # What is new
 
+## 0.45.0 (2026-12-31)
+A key for everything on the Schematic page
+- Shift + A opens a menu with all parts at the mouse. Type a few letters to find one, then click where it goes.
+- Every button of the page has a key now. Its tooltip names it, and K shows all keys on one card.
+- G moves the selected parts with the mouse, 7, 1 and 3 look from the top, the front and the side, E opens the settings of a part, F uses the first suggested fix.
+- Change Keys on that card sets other keys. In Blender's own node editors nothing changes.
+
 ## 0.44.0 (2026-12-31)
 A classic circuit diagram of your scene, at one click
 - The Schematic page has a switch: Layout is the drawing to scale, Diagram is the same circuit as in a textbook, with ground symbols and joints. It arranges itself.

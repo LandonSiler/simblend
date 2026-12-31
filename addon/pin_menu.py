@@ -264,11 +264,11 @@ def _flow(rows, most):
     return [c[:-1] if c and c[-1] is None else c for c in columns if c]
 
 
-def draw(pen, room, ui, picked):
+def draw(pen, room, ui, picked, menu=None, tell=told, hint="Click a part to add it here. Esc closes the menu"):
     """The menu as a white card, near the place that was clicked."""
     from . import guide_text
     from .bench_view import CYAN, ICE, INK, SOFT, WHITE, now
-    menu = now['menu']
+    menu = menu or now['menu']
     for scale in (1.0, 0.92, 0.84, 0.76, 0.68, 0.6, 0.5):
         s = ui * scale
         line, pad, size = 22 * s, 16 * s, 11.5 * s
@@ -304,13 +304,13 @@ def draw(pen, room, ui, picked):
             lit = picked == ('ADD', (do, key), None)
             if lit:
                 pen.box(left - 6 * s, top + 1 * s, left + broad - 4 * s, top + line - 1 * s, (*CYAN, 0.16), 6 * s, (*CYAN, 0.6))
-                said = told(do, key)
+                said = tell(do, key)
             pen.shape(guide_text.SYMBOLS.get(icon) or ICONS.get(icon, ()), left, top + 5 * s, 12 * s, (*(CYAN if lit else SOFT), 1))
             pen.text(left + 20 * s, top + 7 * s, text, size, (*INK, 1))
             pen.spot(left - 6 * s, top, left + broad - 4 * s, top + line, 'ADD', (do, key))
         left += broad + 14 * s
     pen.line([(x + pad, y + 30 * s), (x + wide - pad, y + 30 * s)], (*SOFT, 0.25))
-    pen.text(x + pad, y + 12 * s, pen.fit(said or "Click a part to add it here. Esc closes the menu", 10.5 * s, wide - 2 * pad), 10.5 * s, (*SOFT, 1))
+    pen.text(x + pad, y + 12 * s, pen.fit(said or hint, 10.5 * s, wide - 2 * pad), 10.5 * s, (*SOFT, 1))
 
 
 def choose(what):

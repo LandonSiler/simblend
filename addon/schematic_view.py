@@ -9,9 +9,9 @@ import time
 import bpy
 import numpy as np
 from bpy.app.handlers import persistent
-from bpy.props import StringProperty
+from bpy.props import BoolProperty, StringProperty
 
-from . import added, bench, check, diagram, display, fix, guide, guide_text, holo, hover, model, models, nodes, routes, scenery, signals, tags, views
+from . import added, bench, check, diagram, display, fix, guide, guide_text, holo, hover, model, models, nodes, routes, scenery, schematic_keys, signals, tags, views
 from . import schematic as sheet
 from .bench_view import _halo, _ribbon, pace as pace_of, wake
 from .canvas import Canvas, margins
@@ -24,9 +24,9 @@ WATER, WIRE = (0.1, 0.55, 0.88), (0.32, 0.43, 0.56)
 RED = (0.9, 0.2, 0.15)
 GROUPS = [row for row in guide_text.CHAPTERS if row[0] not in {'BOARD', 'BENCH'}]
 SIGNS = {'SOURCE': 'POWER', 'WIRING': 'LINKS', 'LOAD': 'SUN', 'SHAPE': 'COIL', 'CONVERT': 'RIPPLE', 'SENSE': 'EYE', 'FLUID': 'FLOW'}
-TOOLS = (('SELECT', "Select", 'ARROWS', "Move parts, drag from a terminal for a wire, drag a wire to shape it (Esc)"),
-         ('WIRE', "Wire", 'LINKS', "Draw a cable or pipe from anywhere to anywhere (W)"),
-         ('SHAPE', "Shape", 'TUNE', "A brush that pushes all wires under it. Hold Shift to smooth them (B)"))
+TOOLS = (('SELECT', "Select", 'ARROWS', "Move parts, drag from a terminal for a wire, drag a wire to shape it"),
+         ('WIRE', "Wire", 'LINKS', "Draw a cable or pipe from anywhere to anywhere"),
+         ('SHAPE', "Shape", 'TUNE', "A brush that pushes all wires under it. Hold Shift to smooth them"))
 # Where the leads of a symbol are, in its square: In, Out and what steers it. Those in UPRIGHT are never turned.
 LEADS = {'SWITCH': ((0, 0.4), (1, 0.4)), 'LED': ((0, 0.4), (1, 0.4)), 'INDUCTOR': ((0, 0.42), (1, 0.42)), 'POTENTIOMETER': ((0, 0.36), (1, 0.36)),
          'PWM': ((0, 0.25), (1, 0.25)), 'VALVE': ((0.1, 0.45), (0.9, 0.45)), 'RELAY': ((0.62, 0.95), (0.62, 0.05), (0.08, 0.3)),
@@ -37,8 +37,8 @@ UPRIGHT = {'CONVERTER', 'INVERTER', 'RECTIFIER', 'SENSOR', 'CELL', 'MCU'}
 HUNG = {'GENERATOR': ((0.5, 1), (0.5, 0)), 'BATTERY': ((0, 0.5), (1, 0.5)), 'LOAD': ((0, 0.5), (1, 0.5)), 'MOTOR': ((0, 0.5), (1, 0.5))}
 
 now = views.Own({'x': 0.0, 'y': 0.0, 'zoom': 0.0, 'pick': None, 'mouse': None, 'tool': 'SELECT', 'part': None, 'turn': 0, 'open': 'SOURCE', 'drag': None, 'note': "",
-                 'region': None, 'plane': 'TOP', 'last': 'TOP', 'brush': 46.0, 'scroll': 0.0, 'most': 0.0, 'list': None, 'side': 0.0},
-                fresh={'pick', 'mouse', 'part', 'drag', 'region', 'note'})
+                 'region': None, 'plane': 'TOP', 'last': 'TOP', 'brush': 46.0, 'scroll': 0.0, 'most': 0.0, 'list': None, 'side': 0.0, 'menu': None},
+                fresh={'menu', 'pick', 'mouse', 'part', 'drag', 'region', 'note'})
 _canvas, _rides, _rode = {}, {}, [0.0]
 
 
@@ -604,7 +604,12 @@ def draw():
     if menu:
         menu[0].draw(1.3, clip=menu[1])
         over.spots += menu[0].spots
-    if now['mouse'] and now['region'] == region.as_pointer() and not held:
+    if now['menu']:
+        if now['menu']['region'] == region.as_pointer():
+            pen = now['menu']['pen'] = Canvas(ui)
+            schematic_keys.draw(pen, room, ui, now['menu'])
+            pen.draw(1.3)
+    elif now['mouse'] and now['region'] == region.as_pointer() and not held:
         tip = Canvas(ui)
         _tip(tip, scene, rows, inner, ui)
         tip.draw(1.3)
@@ -743,10 +748,11 @@ def _tools(pen, room, ui, scene, listed):
               "Wires lie on the lines of a grid. Click to shape them freely" if grid else "Wires go where you push them. Click to lock them to the grid")]
     if grid and not wiring:
         kind = net.bl_rna.properties['sheet_snap'].enum_items[net.sheet_snap]
-        rows += [('SNAP', f"Snap {kind.name}", 'TARGET', False, f"{kind.description}. Click for the next, or press S while you move a part")]
+        rows += [('SNAP', f"Snap {kind.name}", 'TARGET', False, f"{kind.description}. Click for the next. The key works while you move a part too")]
     rows += [] if wiring else [('SET', "" if not words else "Size", 'TUNE', False, "Grid size, and the units of the scene"), None]
     rows += [(('PLANE', key), key.title(), None, now['plane'] == key, about) for key, about in
              (('TOP', "From above"), ('FRONT', "From the front, for what stands upright"), ('SIDE', "From the right"))] if wide > 430 * ui and not wiring else []
+    rows += [None, ('KEYS', "Keys", 'TABLE', False, "All keys of this page, and how to change them")]
     _abouts.clear()
     for one in rows:
         if one is None:
@@ -919,13 +925,21 @@ def _welcome(pen, room, ui):
         _button(pen, cx + 7 * ui, y1 - tall + 24 * ui, each, "Water Example", 'EXAMPLE', 'WATER', ui, CYAN, 32)
 
 
+BUTTONS = {'TURN': "Turn it by a quarter", 'SETTINGS': "Its settings", 'READ': "Read about it in the Parts Guide", 'DELETE': "Delete it, here and in 3D",
+           'SMOOTH': "Make the wire a smooth curve", 'STRAIGHT': "Make the wire a straight line", 'SQUARE': "Lay the wire onto the lines of the grid"}
+
+
 def _tip(pen, scene, rows, room, ui):
     from .bench_view import _tip as tip
     if not now['pick']:
         return
     kind, name, more = now['pick']
     if (kind, name) in _abouts:
-        return tip(pen, *now['mouse'], [_abouts[kind, name]], room, ui)
+        key = schematic_keys.words('MODE' if kind == 'MODE' else 'DROP' if name == 'SELECT' else name if kind in {'TOOL', 'PLANE'} else kind)
+        return tip(pen, *now['mouse'], [_abouts[kind, name], key and f"Key: {key}"], room, ui)
+    if kind in BUTTONS:
+        key = schematic_keys.words(kind)
+        return tip(pen, *now['mouse'], [BUTTONS[kind], key and f"Key: {key}"], room, ui)
     if kind == 'KIND':
         return tip(pen, *now['mouse'], [guide.names.get(name, name), guide_text.PAGES[name][0], "Click, then click where it goes. Right click to read about it"], room, ui)
     obj = scene.objects.get(name) if isinstance(name, str) and kind in SEEN else None
@@ -943,7 +957,7 @@ def _tip(pen, scene, rows, room, ui):
 
 # ---- the view
 
-PANEL = {'NOTHING', 'GROUP', 'KIND', 'PARTS', 'TOOL', 'LOCK', 'SNAP', 'SET', 'PLANE', 'MODE', 'ARRANGE', 'TURN', 'SETTINGS', 'READ', 'DELETE', 'SMOOTH', 'STRAIGHT', 'SQUARE', 'FIX', 'CHOOSE', 'EXAMPLE'}
+PANEL = {'NOTHING', 'GROUP', 'KIND', 'PARTS', 'TOOL', 'LOCK', 'SNAP', 'SET', 'KEYS', 'PLANE', 'MODE', 'ARRANGE', 'TURN', 'SETTINGS', 'READ', 'DELETE', 'SMOOTH', 'STRAIGHT', 'SQUARE', 'FIX', 'CHOOSE', 'EXAMPLE'}
 
 
 def show(context, area=None):
@@ -1022,6 +1036,7 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
     bl_idname = "flow_sim.schematic_press"
     bl_label = "Use the Schematic"
     bl_options = {'INTERNAL'}
+    grab: BoolProperty(options={'SKIP_SAVE'})        # move what is selected without a pressed button
 
     @classmethod
     def poll(cls, context):
@@ -1034,10 +1049,17 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
         now['note'] = ""
         look(context, self.region, *self.start)
         what, scene, eye = now['pick'], context.scene, Eye(self.region, self.ui)
+        if self.grab:
+            obj = _held_by_key(context)
+            if obj is None:
+                now['note'] = "Select a part to move it. Drag a wire to shape it"
+                redraw()
+                return {'CANCELLED'}
+            return self._carry(context, eye, obj)
         if event.type == 'MIDDLEMOUSE' or event.type == 'LEFTMOUSE' and event.alt:
             return self._begin(context, dict(kind='PAN', x=now['x'], y=now['y']))
         if what and what[0] in PANEL:
-            self._click(context, *what[:2])
+            click(context, *what[:2])
             if what[0] == 'KIND' and now['part']:
                 return self._begin(context, dict(kind='OUT'))
             return {'FINISHED'}
@@ -1075,6 +1097,11 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
             return self._begin(context, dict(kind='PAN', x=now['x'], y=now['y']))
         if kind == 'WIRE':
             return self._begin(context, dict(kind='BEND', obj=name, part=more, press=eye.back(*self.start), points=sheet.route(obj)[0].copy(), long=0.0))
+        return self._carry(context, eye, obj)
+
+    def _carry(self, context, eye, obj):
+        """Begin to move the selected parts, held at this one."""
+        scene, name = context.scene, obj.name
         if flat():
             diagram.pin(scene)
             homes = {o.name: diagram.spot(o) for o in sheet.parts(scene) if o.select_get() and not sheet.is_tube(o)}
@@ -1119,7 +1146,7 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
             redraw()
             return {'CANCELLED'}
         x, y = event.mouse_x - self.region.x, event.mouse_y - self.region.y
-        if event.type == 'S' and event.value == 'PRESS' and drag['kind'] == 'MOVE' and drag.get('places'):       # another spot of the part snaps
+        if drag['kind'] == 'MOVE' and drag.get('places') and schematic_keys.is_key(context, event, 'SNAP'):       # another spot of the part snaps
             next_snap(context.scene)
             obj = context.scene.objects[drag['name']]
             home = (obj.matrix_world.translation - self.shift.homes[obj][1].translation) if self.shift else (0, 0, 0)
@@ -1133,7 +1160,7 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
                 now['mouse'] = x, y
                 self._move(context, event, drag, x, y)
             return {'RUNNING_MODAL'}
-        if event.type in {'LEFTMOUSE', 'MIDDLEMOUSE'} and event.value == 'RELEASE':
+        if event.type in {'LEFTMOUSE', 'RET', 'NUMPAD_ENTER'} and event.value == 'PRESS' if self.grab else event.type in {'LEFTMOUSE', 'MIDDLEMOUSE'} and event.value == 'RELEASE':
             now['drag'] = None
             self._finish(context, event, drag, x, y)
             redraw()
@@ -1317,52 +1344,56 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
                 self.shift.end(context)
                 after(context, {'POINT': "Add Point" if drag.get('new') else "Move Point", 'MOVE': "Move Parts", 'BEND': "Shape Wire", 'BRUSH': "Shape Wires"}[kind])
 
-    def _click(self, context, action, what):
-        scene = context.scene
-        obj = scene.objects.get(what) if isinstance(what, str) and action in {'TURN', 'SETTINGS', 'READ', 'DELETE', 'SMOOTH', 'STRAIGHT', 'SQUARE', 'CHOOSE'} else None
-        if action == 'GROUP':
-            now['open'], now['scroll'] = None if now['open'] == what else what, 0.0
-        elif action == 'KIND':
-            now.update(part=None if now['part'] == what else what, turn=0, tool='SELECT')
-            if now['part'] in model.TUBES:
-                now['note'] = "Drag from one terminal to another"
-        elif action == 'PARTS':
-            room = margins(context)
-            now['list'] = not _covered(room, self.ui)
-        elif action == 'TOOL':
-            now.update(tool=what, part=None)
-        elif action == 'LOCK':
-            scene.flow_net.sheet_lock = not scene.flow_net.sheet_lock
-        elif action == 'SNAP':
-            next_snap(scene)
-        elif action == 'SET':
-            bpy.ops.wm.call_panel(name="FLOW_PT_schematic", keep_open=True)
-        elif action == 'PLANE':
-            now.update(plane=what, zoom=0.0)
-        elif action == 'MODE':
-            mode(what)
-        elif action == 'ARRANGE':
-            diagram.tidy(scene)
-            now['zoom'] = 0.0
-            after(context, "Arrange the Diagram")
-        elif action == 'TURN' and obj:
-            turn(context, [obj])
-        elif action == 'SETTINGS' and obj:
-            bpy.ops.wm.call_panel(name="FLOW_PT_schematic_part", keep_open=True)
-        elif action == 'READ' and obj:
-            read(context, obj)
-        elif action == 'DELETE' and obj:
-            delete(context, [obj])
-        elif action in {'SMOOTH', 'STRAIGHT', 'SQUARE'} and obj:
-            reshape(context, obj, action)
-        elif action == 'FIX':
-            name, text, k = what
-            bpy.ops.flow_sim.fix('EXEC_DEFAULT', True, name=name, text=text, index=k)
-        elif action == 'EXAMPLE':
-            bpy.ops.flow_sim.example(kind=what)
-            now['zoom'] = 0.0
-            after(context, "Add Example")
-        redraw()
+
+def click(context, action, what=None):
+    """Do what a button says."""
+    scene = context.scene
+    obj = scene.objects.get(what) if isinstance(what, str) and action in {'TURN', 'SETTINGS', 'READ', 'DELETE', 'SMOOTH', 'STRAIGHT', 'SQUARE', 'CHOOSE'} else None
+    if action == 'GROUP':
+        now['open'], now['scroll'] = None if now['open'] == what else what, 0.0
+    elif action == 'KIND':
+        now.update(part=None if now['part'] == what else what, turn=0, tool='SELECT')
+        if now['part'] in model.TUBES:
+            now['note'] = "Drag from one terminal to another"
+    elif action == 'PARTS':
+        room = margins(context)
+        now['list'] = not _covered(room, context.preferences.system.ui_scale)
+    elif action == 'TOOL':
+        now.update(tool=what, part=None)
+    elif action == 'LOCK':
+        scene.flow_net.sheet_lock = not scene.flow_net.sheet_lock
+    elif action == 'SNAP':
+        next_snap(scene)
+    elif action == 'KEYS':
+        bpy.ops.flow_sim.schematic_menu('INVOKE_DEFAULT', kind='KEYS')
+    elif action == 'SET':
+        bpy.ops.wm.call_panel(name="FLOW_PT_schematic", keep_open=True)
+    elif action == 'PLANE':
+        now.update(plane=what, zoom=0.0)
+    elif action == 'MODE':
+        mode(what)
+    elif action == 'ARRANGE':
+        diagram.tidy(scene)
+        now['zoom'] = 0.0
+        after(context, "Arrange the Diagram")
+    elif action == 'TURN' and obj:
+        turn(context, [obj])
+    elif action == 'SETTINGS' and obj:
+        bpy.ops.wm.call_panel(name="FLOW_PT_schematic_part", keep_open=True)
+    elif action == 'READ' and obj:
+        read(context, obj)
+    elif action == 'DELETE' and obj:
+        delete(context, [obj])
+    elif action in {'SMOOTH', 'STRAIGHT', 'SQUARE'} and obj:
+        reshape(context, [obj], action)
+    elif action == 'FIX':
+        name, text, k = what
+        bpy.ops.flow_sim.fix('EXEC_DEFAULT', True, name=name, text=text, index=k)
+    elif action == 'EXAMPLE':
+        bpy.ops.flow_sim.example(kind=what)
+        now['zoom'] = 0.0
+        after(context, "Add Example")
+    redraw()
 
 
 def mode(kind):
@@ -1400,9 +1431,26 @@ def turn(context, objs, quarter=1):
         after(context, "Turn Part")
 
 
-def reshape(context, obj, how):
-    """Smooth a whole wire, make it straight, or lay it onto the grid."""
-    scene, axes, points = context.scene, sheet.axes_of(now['plane']), sheet.route(obj)[0]
+def _held_by_key(context):
+    """The part that a key moves the selected ones by. With nothing selected, the one under the mouse."""
+    solid = [o for o in sheet.parts(context.scene) if o.select_get() and not sheet.is_tube(o)]
+    under = context.scene.objects.get(now['pick'][1]) if now['pick'] and now['pick'][0] in SEEN else None
+    if not solid and under and not sheet.is_tube(under):
+        tags.choose(context, under)
+        return under
+    return under if under in solid else context.view_layer.objects.active if context.view_layer.objects.active in solid else solid[0] if solid else None
+
+
+def reshape(context, objs, how):
+    """Smooth whole wires, make them straight, or lay them onto the grid."""
+    shift = sheet.Shift(context, [], now['plane'])
+    shift.give(context, {obj: _reshaped(context.scene, sheet.route(obj)[0], how) for obj in objs}, how == 'SMOOTH')
+    shift.end(context)
+    after(context, "Shape Wire")
+
+
+def _reshaped(scene, points, how):
+    axes = sheet.axes_of(now['plane'])
     if how == 'STRAIGHT':
         points = np.array((points[0], points[-1]))
     elif how == 'SQUARE':
@@ -1413,10 +1461,7 @@ def reshape(context, obj, how):
         for _ in range(25):
             points[1:-1, axes] = (points[:-2, axes] + points[2:, axes]) / 2 * 0.5 + points[1:-1, axes] * 0.5
         points = routes.neat(points, reach / 8)
-    shift = sheet.Shift(context, [], now['plane'])
-    shift.give(context, {obj: points}, how == 'SMOOTH')
-    shift.end(context)
-    after(context, "Shape Wire")
+    return points
 
 
 def delete(context, objs):
@@ -1455,6 +1500,8 @@ class FLOW_OT_schematic_key(bpy.types.Operator):
         under = scene.objects.get(now['pick'][1]) if now['pick'] and now['pick'][0] in SEEN else None
         room = margins(context)
         wheel = event.type.startswith(('WHEEL', 'TRACKPADPAN'))
+        if do not in {'ZOOM', 'PAN', 'FIT'}:
+            now['note'] = ""
         if do in {'ZOOM', 'PAN'} and wheel and _covered(room, ui) and spot[0] < room[0] + _covered(room, ui):
             move = event.mouse_y - event.mouse_prev_y if do == 'PAN' else 60 * ui * (1 if event.type == 'WHEELDOWNMOUSE' else -1)
             now['scroll'] = min(max(now['scroll'] + move, 0.0), now['most'])
@@ -1472,6 +1519,48 @@ class FLOW_OT_schematic_key(bpy.types.Operator):
             now['zoom'] = 0.0
         elif do == 'DROP':
             now.update(part=None, note="", tool='SELECT')
+        elif do == 'ADD':
+            bpy.ops.flow_sim.schematic_menu('INVOKE_DEFAULT', kind='ADD')
+        elif do == 'GRAB':
+            bpy.ops.flow_sim.schematic_press('INVOKE_DEFAULT', grab=True)
+        elif do in {'PARTS', 'KEYS', 'SET'}:
+            click(context, do)
+        elif do == 'ARRANGE':
+            if flat():
+                click(context, do)
+            else:
+                now['note'] = "Only the diagram arranges itself"
+        elif do in {'TOP', 'FRONT', 'SIDE'}:
+            if flat():
+                now['note'] = "Only the layout has sides to look from"
+            else:
+                click(context, 'PLANE', do)
+        elif do == 'LIVE':
+            scene.flow_net.live = not scene.flow_net.live
+        elif do in {'SMOOTH', 'STRAIGHT', 'SQUARE'}:
+            some = [o for o in picked or [under] if o and sheet.is_tube(o)]
+            if some and not flat():
+                reshape(context, some, do)
+            else:
+                now['note'] = "Wires find their own way in the diagram" if flat() else "Select a wire first"
+        elif do in {'SETTINGS', 'READ', 'FIX'}:
+            obj = context.view_layer.objects.active if context.view_layer.objects.active in picked else picked[0] if picked else under
+            if obj is None:
+                now['note'] = "Select a part first"
+            elif do == 'FIX':
+                ideas = [(row[2], fix.offers(obj.name, row[2])[0]) for row in check.rows(scene.flow_net) if row[1] == obj.name]
+                text = next((text for text, some in ideas if some), None)
+                if text:
+                    click(context, 'FIX', (obj.name, text, 0))
+                else:
+                    now['note'] = f"There is no suggested fix for {obj.name}"
+            else:
+                tags.choose(context, obj)
+                click(context, do, obj.name)
+        elif do == 'NONE':
+            tags.choose(context, None)
+            for obj in picked:
+                obj.select_set(False)
         elif do in {'WIRE', 'SHAPE'}:
             now.update(tool='SELECT' if now['tool'] == do or do == 'SHAPE' and flat() else do, part=None)
         elif do == 'MODE':
@@ -1556,7 +1645,7 @@ class FlowSchematicTree(bpy.types.NodeTree):
     bl_icon = 'OUTLINER_DATA_LIGHTPROBE'
 
 
-CLASSES = (FlowSchematicTree, FLOW_PT_schematic, FLOW_PT_schematic_part, FLOW_OT_schematic, FLOW_OT_schematic_press, FLOW_OT_schematic_key)
+CLASSES = (FlowSchematicTree, *schematic_keys.CLASSES, FLOW_PT_schematic, FLOW_PT_schematic_part, FLOW_OT_schematic, FLOW_OT_schematic_press, FLOW_OT_schematic_key)
 _handle, _keys = None, []
 
 
@@ -1575,7 +1664,7 @@ def _on_change(_scene, depsgraph):
 
 @persistent
 def _on_load(*_):
-    now.update(zoom=0.0, pick=None, part=None, drag=None, note="")
+    now.update(zoom=0.0, pick=None, part=None, drag=None, note="", menu=None)
     for store in (_canvas, _rides):
         store.clear()
     sheet.forget()
@@ -1594,13 +1683,13 @@ def start():
     if not keys:
         return
     own, flat = keys.keymaps.new(name="Node Editor", space_type='NODE_EDITOR'), keys.keymaps.new(name="View2D")
+    first = keys.keymaps.new(name="Node Generic", space_type='NODE_EDITOR')
     for table, kind in ((own, 'LEFTMOUSE'), (flat, 'MIDDLEMOUSE')):
         _keys.append((table, table.keymap_items.new(FLOW_OT_schematic_press.bl_idname, kind, 'PRESS', head=True, any=True)))
     for kind, action, more in (
             ('WHEELUPMOUSE', 'ZOOM', {}), ('WHEELDOWNMOUSE', 'ZOOM', {}), ('TRACKPADZOOM', 'ZOOM', {}), ('TRACKPADPAN', 'PAN', {}), ('NUMPAD_PLUS', 'ZOOM', {}), ('NUMPAD_MINUS', 'ZOOM', {}),
-            ('HOME', 'FIT', {}), ('ESC', 'DROP', {}), ('R', 'TURN', {}), ('X', 'DELETE', {}), ('DEL', 'DELETE', {}), ('A', 'ALL', {}), ('RIGHTMOUSE', 'MENU', {}),
-            ('W', 'WIRE', {}), ('D', 'MODE', {}), ('S', 'SNAP', {}), ('B', 'SHAPE', {}), ('TAB', 'LOCK', dict(shift=True)), ('LEFT_BRACKET', 'LESS', {}), ('RIGHT_BRACKET', 'MORE', {})):
-        table = flat if action in {'ZOOM', 'PAN'} else own
+            ('RIGHTMOUSE', 'MENU', {}), *schematic_keys.rows()):
+        table = flat if action in {'ZOOM', 'PAN'} else first if action == 'PARTS' else own
         item = table.keymap_items.new(FLOW_OT_schematic_key.bl_idname, kind, 'ANY' if kind.startswith('TRACKPAD') else 'PRESS', head=True, **more)
         item.properties.action = action
         _keys.append((table, item))
