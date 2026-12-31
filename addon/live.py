@@ -31,12 +31,14 @@ STARTS = {'TANK': ("fill", "contents", "behavior", "celsius", "sealed", "gas_psi
 OURS = {'measured', 'tie_a', 'tie_b', 'panel_most', 'panel_watts'}         # written by the add-on itself
 # What a hand turns while all runs. Every step reads these anew, so a change goes on with the same simulation instead of a new one
 TURNS = ("position", "degrees", "lux", "inches", "moisture", "duty", "motor_load", "sunlight", "opened")
+SHAPED = 0.25               # seconds without another move or resize after which the numbers are worked out again
 REST = 0.35                 # seconds after the last turn when the 3D animation goes on, at least
 HOLDING = ("TRANSFORM_OT_", "NODE_OT_", "FLOW_SIM_OT_", "VIEW3D_OT_")
 
 _run = None                 # the Run of the scene in use
 _state = dict(moved=True, lazy=not bpy.app.background, touched=True, checked=0.0, programs=None,       # lazy: read the settings only after something has changed
               busy=False, quiet=False, calm=0.0, at=0.0,
+              shaped=-math.inf,         # when a part was moved or resized last
               posing=False, rest=REST, turned=-math.inf, rough=False,     # when something was turned last, and whether a full look at the scene is still to come
               loop=False, least=48)        # least: frames of the shortest timeline that is fitted; loop: treat every jump back as playback that loops, for tests
 
@@ -786,6 +788,15 @@ def _held():
                for op in getattr(w, 'modal_operators', ()))
 
 
+def shaping():
+    """Whether the user is moving, turning or resizing a part, with the mouse or by a value. Every step on the way would need a new
+    simulation, so the old one goes on until the last."""
+    if time.perf_counter() - _state['shaped'] < SHAPED:
+        return True
+    return any(op is not None and op.bl_idname.startswith("TRANSFORM_OT_") for w in bpy.context.window_manager.windows
+               for op in getattr(w, 'modal_operators', ()))
+
+
 def turning():
     """Whether the user is turning a knob or a slider of a part. The 3D animation waits meanwhile, so that the values can keep up."""
     return time.perf_counter() - _state['turned'] < _state['rest']
@@ -834,7 +845,7 @@ def _slow(scene, seconds):
 def _show(scene, again=False):
     """Put the current moment into the objects."""
     shine.show(scene)       # these follow a knob even while the rest waits
-    if turning() and _playing():
+    if (turning() or shaping()) and _playing():
         return
     run, field = _run, scene.flow_net.electric_field
     now = run.slow if scene.flow_net.slow and run.slow and run.slow.ready else None
@@ -1043,8 +1054,14 @@ def _tick():
     spare = min(max(SHARE * (now - _state['at']), 0.004), 0.06) if playing else HAND if hand else IDLE
     _state.update(busy=True, rest=min(max(REST, 3 * (now - _state['at'])), 1.2) if playing else REST, at=now)     # longer where drawing is slow
     try:
-        changed = refresh(scene, seconds=max(spare, CHANGE[hand]))
+        wait = _run is not None and _run.sim is not None and not _run.stale and shaping()
+        if wait and _run.next:
+            _run.next = None        # what it takes over is out of date already
+            _state.update(touched=True, moved=True)
+        changed = not wait and refresh(scene, seconds=max(spare, CHANGE[hand]))
         run = _run
+        if wait and not playing:
+            return 0.05
         if run.sim is None:
             _tell(net, run)
             return 0.1
@@ -1082,7 +1099,7 @@ def _tick():
 def _goal(scene, run):
     """How many frames are worth working out ahead."""
     net = scene.flow_net
-    if turning():           # what lies ahead changes again right away
+    if turning() or shaping():      # what lies ahead changes again right away
         return min(_spot(scene) + 1, last_frame(scene) - net.frame_start + 1)
     if net.run_length != 'FIT' or not run.programs():
         return last_frame(scene) - net.frame_start + 1
@@ -1263,10 +1280,13 @@ def _on_change(_scene, depsgraph):
     sun.changed(depsgraph.updates)
     if not _state['touched'] and any(_ours(u.id) for u in depsgraph.updates):
         _state['touched'] = True
-    if not _state['moved'] and any(u.is_updated_transform or u.is_updated_geometry for u in depsgraph.updates
-                                   if isinstance(u.id, bpy.types.Object) and u.id.type == 'MESH'
-                                   and u.id.original.flow_part.role != 'NONE'):
+    # While parts wait for the end of a move, the time of the latest step counts
+    if (not _state['moved'] or _state['lazy'] and not _state['busy']) and any(
+            u.is_updated_transform or u.is_updated_geometry for u in depsgraph.updates
+            if isinstance(u.id, bpy.types.Object) and u.id.type == 'MESH' and u.id.original.flow_part.role != 'NONE'):
         _state['moved'] = True
+        if _state['lazy'] and not _state['busy']:
+            _state['shaped'] = time.perf_counter()
 
 
 def _ours(thing):

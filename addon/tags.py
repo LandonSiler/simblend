@@ -533,7 +533,7 @@ def draw(readout, gauge):
         depth = (context.region_data.view_matrix @ middle).z
         found.append((not (now and now.swing(obj.name) or chosen or glow(obj.name)), not (tags.controls and (knob_of(obj) or obj.flow_part.role in SWITCHES)), -state,
                       obj.flow_part.role in model.TUBES, -depth, obj.name, obj, spot, state, chosen, bare, charge))
-    taken, pad, style, busy = [], tags.padding * ui, live._group(tags), live.turning()
+    taken, pad, style, busy = [], tags.padding * ui, live._group(tags), live.turning() or live.shaping()
     for *_order, name, obj, spot, state, chosen, bare, charge in sorted(found, key=lambda f: f[:6]):
         if bare:
             x, y = spot.x + 12 * ui, spot.y

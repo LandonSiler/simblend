@@ -1,5 +1,10 @@
 # What is new
 
+## 0.42.1 (2026-12-31)
+Moving and resizing parts no longer stutters
+- While you move, turn or resize a part, the calculation waits. It takes over the new size a quarter of a second after you are done, from the moment that shows. Before, every small step on the way started a new simulation.
+- This counts for all parts, for the mouse and for values that you drag in a panel. During playback the values go on with the old size meanwhile.
+
 ## 0.42.0 (2026-12-31)
 LEDs and lamps give real light, and undo no longer crashes
 - Every LED and lamp has a real light in its own color that follows the simulation. Turn a knob up and it gets brighter, also while the timeline plays.

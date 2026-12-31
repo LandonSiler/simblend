@@ -715,6 +715,10 @@ def schedule(survey=False):
 @timed("Network update")
 def _refresh():
     _state['timer'] = False
+    from . import live
+    if _state['survey'] and live.shaping():     # where parts touch is only looked at when the move is over
+        _state['timer'] = True
+        return 0.1
     measure, _state['survey'] = _state['survey'], False
     if bpy.context.mode != 'OBJECT':
         _state['survey'] = measure
