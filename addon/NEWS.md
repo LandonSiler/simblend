@@ -1,5 +1,12 @@
 # What is new
 
+## 0.38.1
+- Pieces that stand on each other are no longer shown as not held when a heavy load sits at one end, when a frame is tall and narrow, or when the ground is soft. The pieces did touch. Rounding in the solver made them look free to move.
+- Not Held says which it is: a piece that touches nothing, or pieces that touch but would tip over or slide away.
+- A short piece of lumber or a short steel profile is a post, not a wall. It is checked for buckling now. Before, a 4 ft 2x10 was left out of Buckles At.
+- Shear is left out where a load goes straight through a beam into the post below it, as timber design does.
+- The curves of Results stay flat where there is only rounding to show.
+
 ## 0.38.0
 - Cost: pieces shorter than a board show their own length. Two 4 ft pieces used to be listed as two 8 ft ones.
 - Cost has a Buying List: the cheapest set of boards for all lumber pieces, and which piece is cut from which board. Two 4 ft pieces come from one 8 ft board, and six from two 12 ft or three 8 ft boards, whichever costs less. Lost in Each Cut sets how much length the saw takes away.

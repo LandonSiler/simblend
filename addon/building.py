@@ -220,9 +220,12 @@ class Building:
                 if common is None:
                     continue
                 self.touches.append((a, b, common))
+        for p in self.solid:
+            p.pads = []                                 # (from, to, which way out of its middle line) of all that presses on a beam
         for a, b, common in self.touches:
             for p, other in ((a, b), (b, a)):
                 if p.kind == 'BEAM':
+                    self._pad(p, common)
                     p.links += self._places(p, other, common)
             if b.kind == 'SUPPORT' and a.kind == 'BEAM' and len(self._places(a, b, common)) > 1:
                 x0, x1 = self._reach(a, common)         # fine enough for the waves that Hetenyi's solutions have
@@ -235,7 +238,26 @@ class Building:
                 if p.kind == 'BEAM':
                     common = overlap(p, w, self.gap)
                     if common is not None:
+                        self._pad(p, common)
                         p.links += self._places(p, w, common)
+
+    def _pad(self, p, common):
+        x, out = self._reach(p, common), common.mean(0) - p.center
+        out = out - p.axes[0] * (out @ p.axes[0])
+        far = float(np.linalg.norm(out))
+        if far > 0.3 * min(p.half[1], p.half[2]):
+            p.pads.append((*x, out / far))
+
+    @staticmethod
+    def _straight_through(p, x):
+        """Where along a beam something presses from one side right across from what holds it on the other. The load goes straight through
+        there and slices nothing. NDS 3.4.3.1 counts such a load with x/d, where x is how far it is from the face of the support: 0 here."""
+        out = np.zeros(len(x), bool)
+        for i, (a, b, way) in enumerate(p.pads):
+            for c, d, other in p.pads[:i]:
+                if way @ other < -0.7:
+                    out |= (x >= max(a, c) - 1e-6) & (x <= min(b, d) + 1e-6)
+        return out
 
     def _push_back(self, s):
         return self.soil if s.name == "Ground" and s.half[2] == 50.0 else GROUNDS['HARD'][1]
@@ -665,9 +687,10 @@ class Building:
         wide = np.array([s.wide for s in shapes])
         iy, iz = np.array([s.iy for s in shapes]), np.array([s.iz for s in shapes])
         axial = N / area
-        slide = np.hypot(np.abs(Vz) * [s.slide_z for s in shapes], np.abs(Vy) * [s.slide_y for s in shapes]) + np.abs(T) * [s.twist for s in shapes]
+        cut = ~self._straight_through(p, p.x)
+        slide = np.hypot(np.abs(Vz) * [s.slide_z for s in shapes], np.abs(Vy) * [s.slide_y for s in shapes]) * cut + np.abs(T) * [s.twist for s in shapes]
         if m.bars:                                      # ACI 318: an even share over the depth, and stirrups carry the twist
-            slide = np.hypot(Vy, Vz) / (0.9 * area)
+            slide = np.hypot(Vy, Vz) / (0.9 * area) * cut
         edges = np.stack([-My * h / iy - Mz * w / iz for h in high.T for w in wide.T]) if not getattr(p.shape, 'round', False) else None
         p.stress_high, p.stress_low = axial + edges.max(0), axial + edges.min(0)
         p.slide = slide

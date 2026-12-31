@@ -366,7 +366,7 @@ def _read(scene):
         stuff = stuff_of(scene, l, done)
         print_ = () if isinstance(stuff, str) else (l.way, stuff.weak, stuff.name, *(getattr(m, k) for m in (stuff, stuff.other) for k in ('e', 'pull', 'push', 'bend')))
         key.append((o.name, l.use, l.material, print_, l.pinned, l.area, l.line, points.tobytes()))
-        pieces.append((o.name, points, tris, turn, dict(kind=l.use, material=stuff, pinned=l.pinned, area_load=l.area, line_load=l.line, mass=l.mass)))
+        pieces.append((o.name, points, tris, turn, dict(kind='BEAM' if l.use == 'AUTO' and _is_stick(o) else l.use, material=stuff, pinned=l.pinned, area_load=l.area, line_load=l.line, mass=l.mass)))
     if pieces:
         from . import geometry
         for o in tanks(scene):
@@ -379,6 +379,12 @@ def _read(scene):
                 key.append((o.name, points.tobytes()))
                 pieces.append((o.name, points, tris, turn, dict(kind='WEIGHT', mass=room)))
     return key, pieces, pushes
+
+
+def _is_stick(obj):
+    """Whether it is a board or profile from the list, longer than wide. A short 2x10 is still a post, though it has the shape of a small wall."""
+    size = stock_of(obj)
+    return size is not None and size.kind == 'BAR' and is_bar(obj)
 
 
 def _weights(scene, pieces):
@@ -476,11 +482,17 @@ def limit(p):
     return "breaking strength" if p.stuff.theory else "allowed strength"
 
 
+def alone(name, b):
+    """Whether a piece touches nothing at all."""
+    return not any(name in (one.name, two.name) for one, two, _common in b.touches)
+
+
 def verdict(p, b):
     """(short, a sentence) on how a piece does."""
     spare = p.stuff.spare
     if p.name in b.loose:
-        return "Not held", "Nothing keeps it in place. Let it touch a column, a wall or the ground"
+        return "Not held", "Nothing keeps it in place. Let it touch a column, a wall or the ground" if alone(p.name, b) \
+            else "It touches other pieces, but together they would tip over or slide away"
     if p.stuff.theory:
         weak, strong = ends(p)
         tested = p.stuff.name.endswith("tested")
@@ -512,7 +524,7 @@ def advice(p, b):
     if p.use <= 0.9 and p.name not in b.loose:
         return ""
     if p.name in b.loose:
-        return "Move it until it touches, or turn off Hinged Ends"
+        return "Move it until it touches" if alone(p.name, b) else "Give them a wider foot, a brace or one more support, or turn off Hinged Ends"
     if p.stuff.theory and p.stuff.across:
         return "Print it lying down, so that the load runs along the layers. That is where a print is strongest"
     if p.kind == 'PLATE':
@@ -701,7 +713,7 @@ def draw_scale():
     holo.panel(pen, left, low, left + wide, low + tall, tone, ui, 0.3, 10, deep=False)
     title = f"{len(b.loose)} not held" if b.loose else f"Uses {b.use:.0%} of the {limit(worst)}"
     pen.text(left + 14 * ui, low + tall - 22 * ui, pen.fit(title, 12 * ui, wide - 28 * ui, 0, True), 12 * ui, (*guide.INK, 1), True)
-    line = f"{b.loose[0]} touches nothing that holds it" if b.loose else "Nothing bends" if b.sway < 1e-8 \
+    line = (f"{b.loose[0]} touches nothing" if alone(b.loose[0], b) else "They touch, but would tip over or slide away") if b.loose else "Nothing bends" if b.sway < 1e-8 \
         else f"{worst.name} works hardest. Bend drawn {larger(scene.flow_loads, b):,.0f}x"
     pen.text(left + 14 * ui, low + tall - 38 * ui, pen.fit(line, 9.5 * ui, wide - 28 * ui), 9.5 * ui, (*guide.SOFT, 1))
     a, n = left + 14 * ui, 40

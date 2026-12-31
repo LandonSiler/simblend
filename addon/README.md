@@ -1,4 +1,4 @@
-# SimBlend 0.38.0
+# SimBlend 0.38.1
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.38.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.38.1.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -884,7 +884,7 @@ open from the page. Nothing is guessed: what no one measured says so, and is cou
   1.2 to 2.3 hours, and a piece that is pulled harder than that says **Not for long**. For PETG and the resin I found no such numbers.
 - Between and across the layers, shear is counted with 58% of the strength when pulled (von Mises), and columns with Johnson's and Euler's formulas.
 
-A long mesh works as a beam or column, a flat one as a slab or wall. The cross-section is measured from the mesh, so an I-beam or a tube
+A long mesh works as a beam or column, a flat one as a slab or wall. Lumber and profiles from the list are beams and posts, also when they are short. The cross-section is measured from the mesh, so an I-beam or a tube
 counts as what it is. The colors in the 3D view go from ice blue over violet to pink at 100% of the allowed strength, and orange beyond it. The bending is
 drawn up to 200 times larger than it is, and the box in the 3D view says how much. **Bending** in the page tells how a load tries to fold the beam, and **Shear** how it tries to slice it.
 

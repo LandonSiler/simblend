@@ -12,7 +12,8 @@ import math
 import numpy as np
 
 LINK = 1e5          # how much stiffer a joint is than what it joins
-WEAK = 1e-9         # a direction with less than this share of its own stiffness left is free to move
+WEAK = 1e-8         # a direction with less than this share of its own stiffness left gets a closer look
+FREE = 5e-13        # and with less than this it is free to move. Tall frames on narrow feet come down to 4e-12, rounding goes up to 1e-13
 LEAF = 20           # so many nodes at most are worked off at once
 G = 9.80665
 
@@ -413,27 +414,27 @@ class Frame:
                     yield
             S = np.tril(F[:s, :s])
             S += np.tril(S, -1).T
-            try:
-                fine = np.diag(np.linalg.cholesky(S)).min() ** 2 > WEAK
+            try:                                    # S = C C', and all goes through C: working with S inverted costs twice the digits
+                C = np.linalg.cholesky(S)
+                fine = np.diag(C).min() ** 2 > WEAK
             except np.linalg.LinAlgError:
                 fine = False
             weak = ()
             if fine:
-                inv = np.linalg.inv(S)
-                inv = (inv + inv.T) / 2
+                inv = np.linalg.inv(C)
             else:                                   # something here can move by itself: hold it softly and remember what
                 value, vector = np.linalg.eigh(S)
-                weak = np.flatnonzero(value < WEAK * 10)
-                inv = (vector / np.where(value < WEAK * 10, 1.0, value)) @ vector.T
+                weak = np.flatnonzero(value < FREE)
+                inv = vector.T / np.sqrt(np.where(value < FREE, 1.0, value))[:, None]
             G = _times(F[s:, :s], inv)
             here, there = (6 * group[:, None] + rows).ravel(), (6 * rest[:, None] + rows).ravel()
             steps.append((here, there, inv, G))
             for i in weak:
                 self.loose.append((np.arange(n), self._follow(steps, here, vector[:, i])))
             if len(rest):
-                L, U = F[s:, :s], F[s:, s:].copy()
+                U = F[s:, s:].copy()
                 for j in range(0, len(U), 300):
-                    U[j:j + 300, :j + 300] -= _times(G[j:j + 300], L[:j + 300])
+                    U[j:j + 300, :j + 300] -= _times(G[j:j + 300], G[:j + 300])
                     yield
                 left[owner[rest[0]]].append((rest, U))
             yield
@@ -443,8 +444,8 @@ class Frame:
         """How everything that was worked off before moves along when the last group moves this way."""
         u = np.zeros(6 * len(self.nodes))
         u[here] = way
-        for mine, there, _inv, G in reversed(steps[:-1]):
-            u[mine] = -(u[there] @ G)
+        for mine, there, inv, G in reversed(steps[:-1]):
+            u[mine] = -(u[there] @ G) @ inv
         return u * self.scale.ravel()
 
     def answer(self, load):
@@ -453,12 +454,12 @@ class Frame:
         several = load.ndim == 3
         f = (load if several else load[..., None]) * (self.mask * self.scale)[..., None]
         u = f.reshape(6 * len(self.nodes), -1).copy()
-        for here, there, _inv, G in self.steps:
+        for here, there, inv, G in self.steps:
+            u[here] = inv @ u[here]
             if len(there):
                 u[there] -= G @ u[here]
         for here, there, inv, G in reversed(self.steps):
-            x = inv @ u[here]
-            u[here] = x - G.T @ u[there] if len(there) else x
+            u[here] = inv.T @ (u[here] - G.T @ u[there] if len(there) else u[here])
         out = u.reshape(f.shape) * self.scale[..., None]
         return out if several else out[..., 0]
 
@@ -506,6 +507,8 @@ class Frame:
                 yield
                 u = u + self.answer(f - self.product(self.pieces, u))
             yield
+            if not self.loose and np.abs(u[:, :3]).max() > 10 * max(np.ptp(self.nodes, axis=0).max(), 0.1):
+                self.loose.append((np.arange(len(u)), u.ravel().copy()))        # nothing real moves that far
             if not self.beds or self.loose:
                 break
             # The ground only pushes: where a piece would pull on it, it lifts off, and what comes down again rests again

@@ -371,6 +371,8 @@ def _beam(pen, p, b, x0, y0, x1, y1, ui, metric):
     tone, gap = _tone(p.use), 12 * ui
     low = y1 - y0 < 380 * ui        # then the diagrams stand side by side
     first = min(max((y1 - y0) * (0.42 if low else 0.27), 78 * ui), 128 * ui)
+    if np.abs(M).max() < 1e-6 * p.long * max(np.abs(N).max(), np.abs(V).max()):         # only rounding, no real bending
+        M = M * 0
     _keep(pen, 'STRIP', (x0, y1 - first, x1, y1, metric), lambda pen: _strip(pen, p, b, x0, y1 - first, x1, y1, ui, metric))
     rows = [("Bending", p.x, M, (0.42, 0.44, 0.96), 'moment', "above the line it pulls the lower side" if not p.stands else ""),
             ("Shear", p.x, V, (0.10, 0.66, 0.86), 'force', "how much one part slides past the next")]
@@ -379,6 +381,8 @@ def _beam(pen, p, b, x0, y0, x1, y1, ui, metric):
     chord = moves[0] + (moves[-1] - moves[0]) * (at / p.long)[:, None]
     side = p.main[1] if weak else p.main[2]
     bow = (moves - chord) @ side
+    if np.abs(bow).max() < 2e-6 * p.long:
+        bow = bow * 0
     rows.append(("Bends by", at, bow, (0.86, 0.40, 0.80), 'length', "away from a straight line"))
     if np.abs(N).max() * 0.3 > np.abs(V).max():
         rows.insert(0, ("Pressed" if N[np.abs(N).argmax()] < 0 else "Pulled", p.x, np.abs(N), tone, 'force', "along its length"))
