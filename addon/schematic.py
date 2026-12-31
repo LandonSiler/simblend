@@ -15,7 +15,7 @@ from mathutils.bvhtree import BVHTree
 
 from . import anchor, examples, geometry, grow, model, models, nodes, routes
 
-PLANES = {'TOP': (0, 1), 'FRONT': (0, 2), 'SIDE': (1, 2)}
+PLANES = {'TOP': (0, 1), 'FRONT': (0, 2), 'SIDE': (1, 2), 'DIAGRAM': (0, 1)}
 LEVEL = ((1, 0), (-1, 0), (0, -1), (0, 1))      # the ways out of a part with one terminal
 _shapes = {}            # {name: (what it was made from, its shape)}
 _ways = {}              # {name: (what it was made from, its points, its rounded line)}
@@ -185,13 +185,13 @@ def _cost(line, way_a, way_b, step, boxes):
     return out
 
 
-def ways_between(a, way_a, b, way_b, step, boxes=()):
-    """(cost, points) of the best way along the grid from a to b. All in the plane."""
+def ways_between(a, way_a, b, way_b, step, boxes=(), extra=None):
+    """(cost, points) of the best way along the grid from a to b. All in the plane. extra: more cost for a line"""
     a, b = np.asarray(a, float), np.asarray(b, float)
     snap = lambda x: float(routes.snap(x, step))
     starts = [[a]] + ([[a, a + way_a * max(step, 1e-6)]] if way_a is not None else [])
     stops = [[b]] + ([[b + way_b * max(step, 1e-6), b]] if way_b is not None else [])
-    best = None
+    found = []
     for start, stop in itertools.product(starts, stops):
         p, q = start[-1], stop[0]
         mids = [[(q[0], p[1])], [(p[0], q[1])]]
@@ -200,10 +200,17 @@ def ways_between(a, way_a, b, way_b, step, boxes=()):
         for y in {snap((p[1] + q[1]) / 2), snap(p[1]) - 2 * step, snap(q[1]) + 2 * step}:
             mids.append([(p[0], y), (q[0], y)])
         for mid in mids:
-            line = np.array([*start, *mid, *stop], float)
-            cost = _cost(line, way_a, way_b, step, boxes)
-            if best is None or cost < best[0] - 1e-9:
-                best = cost, line
+            line = [tuple(map(float, one)) for one in (*start, *mid, *stop)]
+            runs = [r for r in (abs(c[0] - d[0]) + abs(c[1] - d[1]) for c, d in zip(line, line[1:])) if r > 1e-9]
+            found.append((sum(runs) + 1.2 * step * (len(runs) - 1), len(found), line))
+    best = None
+    for least, _k, line in sorted(found):       # the short ones first, so the long ones need no closer look
+        if best is not None and least >= best[0] - 1e-9:
+            break
+        line = np.array(line)
+        cost = _cost(line, way_a, way_b, step, boxes) + (extra(line) if extra else 0.0)
+        if best is None or cost < best[0] - 1e-9:
+            best = cost, line
     return best[0], routes.straight(routes.clean(best[1]))
 
 
@@ -244,6 +251,7 @@ class Shift:
         self.soft = {o: routes.is_soft(o) for o in self.tubes}
         self.before = touches(context.scene)
         self.changed = set()
+        self.grid = context.scene.flow_net.sheet_grid if context.scene.flow_net.sheet_lock else 0.0
 
     def _place(self, obj, matrix):
         obj.matrix_world = matrix
@@ -293,9 +301,11 @@ class Shift:
                 for other, (theirs, _wide, on) in self.tubes.items():
                     for k in (0, 1):
                         if on[k] == obj and other not in done:
-                            goal = _along(old, points, theirs[-k])
-                            base = todo.get(other, theirs)
-                            todo[other] = routes.carry_end(base, k, goal, axes_of(self.plane), 0.0)
+                            base, axes = todo.get(other, theirs), axes_of(self.plane)
+                            grid = 0.0 if back or self.soft[other] else self.grid
+                            goal = _straight_on(points, base[::-1] if k else base, axes) if grid else None
+                            goal = _along(old, points, theirs[-k]) if goal is None else goal
+                            todo[other] = routes.carry_end(base, k, goal, axes, grid)
             up(context)
 
     def put(self, obj, points):
@@ -311,6 +321,22 @@ class Shift:
 
     def end(self, context):
         settle(context, self.changed, self.before)
+
+
+def _straight_on(line, branch, axes):
+    """Where a branch meets its wire if it only gets longer or shorter, or None. branch: its points, from the wire on"""
+    way = routes._lies(branch[0][axes], branch[1][axes])
+    if way is None:
+        return None
+    side, along, best = axes[1 - way], axes[way], None
+    for a, b in zip(line, line[1:]):
+        lo, hi = sorted((a[side], b[side]))
+        if hi - lo > 1e-9 and lo + 1e-6 < branch[0][side] < hi - 1e-6:
+            at = a + (b - a) * (branch[0][side] - a[side]) / (b[side] - a[side])
+            gap = abs(at[along] - branch[0][along])
+            if (at[along] - branch[1][along]) * (branch[0][along] - branch[1][along]) > 0 and (best is None or gap < best[0]):
+                best = gap, at
+    return None if best is None else best[1]
 
 
 def _along(old, new, spot):
@@ -457,6 +483,25 @@ def detach(obj, end):
         nodes._remove(obj, part, "links")
         nodes._remove(obj, part, "cuts")
     return part
+
+
+def anchors(obj, plane, kind='CLOSEST'):
+    """The places of a part, in the drawing, that can go onto the grid."""
+    s, home = shape(obj, plane), obj.matrix_world.translation
+    x, y = flat(home, plane)
+    x0, y0, x1, y1 = box(obj, plane)
+    out = {'CENTER': [np.array(flat(s.port, plane)) + (x, y)], 'TERMINALS': [np.array(flat(p, plane)) for _side, p, _w in terminals(obj, plane)],
+           'CORNERS': [np.array(p) for p in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]}
+    return out.get(kind) or [p for rows in out.values() for p in rows]
+
+
+def onto(places, step, grid):
+    """(the step that brings the closest of these places onto a crossing of the grid, that place)"""
+    if not grid:
+        return np.asarray(step, float), None
+    goals = [routes.snap(p + step, grid) for p in places]
+    k = min(range(len(goals)), key=lambda n: (round(float(np.linalg.norm(goals[n] - places[n] - step)) / grid, 4), n))
+    return goals[k] - places[k], goals[k]
 
 
 def spots(obj, side, plane, radius=0.0):

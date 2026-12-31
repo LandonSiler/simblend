@@ -11,7 +11,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 from bpy.props import StringProperty
 
-from . import added, bench, check, display, fix, guide, guide_text, holo, hover, model, models, nodes, routes, scenery, signals, tags, views
+from . import added, bench, check, diagram, display, fix, guide, guide_text, holo, hover, model, models, nodes, routes, scenery, signals, tags, views
 from . import schematic as sheet
 from .bench_view import _halo, _ribbon, pace as pace_of, wake
 from .canvas import Canvas, margins
@@ -33,8 +33,11 @@ LEADS = {'SWITCH': ((0, 0.4), (1, 0.4)), 'LED': ((0, 0.4), (1, 0.4)), 'INDUCTOR'
          'TRANSISTOR': ((0.68, 1), (0.68, 0), (0, 0.5)), 'MOSFET': ((0.75, 1), (0.75, 0), (0, 0.3))}
 UPRIGHT = {'CONVERTER', 'INVERTER', 'RECTIFIER', 'SENSOR', 'CELL', 'MCU'}
 
+# How a part that hangs between a wire and ground is drawn: the lead at the wire and the one at ground
+HUNG = {'GENERATOR': ((0.5, 1), (0.5, 0)), 'BATTERY': ((0, 0.5), (1, 0.5)), 'LOAD': ((0, 0.5), (1, 0.5)), 'MOTOR': ((0, 0.5), (1, 0.5))}
+
 now = views.Own({'x': 0.0, 'y': 0.0, 'zoom': 0.0, 'pick': None, 'mouse': None, 'tool': 'SELECT', 'part': None, 'turn': 0, 'open': 'SOURCE', 'drag': None, 'note': "",
-                 'region': None, 'plane': 'TOP', 'brush': 46.0, 'scroll': 0.0, 'most': 0.0, 'list': None, 'side': 0.0},
+                 'region': None, 'plane': 'TOP', 'last': 'TOP', 'brush': 46.0, 'scroll': 0.0, 'most': 0.0, 'list': None, 'side': 0.0},
                 fresh={'pick', 'mouse', 'part', 'drag', 'region', 'note'})
 _canvas, _rides, _rode = {}, {}, [0.0]
 
@@ -69,7 +72,19 @@ def redraw():
             area.tag_redraw()
 
 
+def flat():
+    """Whether this view shows the diagram, not the layout to scale."""
+    return now['plane'] == 'DIAGRAM'
+
+
+def geo():
+    """Where things are in the drawing: the layout or the diagram."""
+    return diagram if flat() else sheet
+
+
 def grid_of(scene):
+    if flat():
+        return 1.0
     return scene.flow_net.sheet_grid if scene.flow_net.sheet_lock else 0.0
 
 
@@ -94,6 +109,8 @@ def bench_boxes(scene):
     from mathutils import Vector
     a, b = sheet.PLANES[now['plane']]
     out = []
+    if flat():
+        return out
     for obj in bench.items(scene):
         if obj.flow_bench.kind != 'WIRE' and obj.visible_get():
             corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
@@ -120,15 +137,18 @@ def pick(scene, eye, x, y):
     near = lambda p, r: math.hypot(p[0] - x, p[1] - y) < r * ui
     for obj in tubes:
         if obj.select_get():
-            line = eye.line(sheet.route(obj)[0])
+            line = eye.line(geo().route(obj)[0])
             for k in (0, 1):
                 if near(line[-k], 9):
                     return 'END', obj.name, k
+            for k in range(1, len(line) - 1) if not flat() else ():
+                if near(line[k], 7):
+                    return 'POINT', obj.name, k
     best = None
     for obj in solids:
         x0, y0, x1, y1 = _spread(eye, obj)
         middle = math.hypot((x0 + x1) / 2 - x, (y0 + y1) / 2 - y)       # the inside of a small part is the part
-        for k, (_side, spot, _way) in enumerate(sheet.terminals(obj, plane)):
+        for k, (_side, spot, _way) in enumerate(geo().terminals(obj, plane)):
             px, py = eye.to(*sheet.flat(spot, plane))
             gap = math.hypot(px - x, py - y)
             if gap < 9 * ui and gap < 0.8 * middle and (best is None or gap < best[0]):
@@ -144,7 +164,7 @@ def pick(scene, eye, x, y):
         return 'PART', min(on)[1], None
     best = None
     for obj in tubes:
-        points, _line, wide = sheet.route(obj)
+        points, _line, wide = geo().route(obj)
         gap, k = _gap(eye.line(points), x, y)
         if gap < max(wide * eye.z, 6 * ui) and (best is None or gap < best[0]):
             best = gap, obj.name, k
@@ -153,7 +173,7 @@ def pick(scene, eye, x, y):
 
 def _spread(eye, obj):
     """The box of a part on the screen, never too small to click."""
-    x0, y0, x1, y1 = sheet.box(obj, now['plane'])
+    x0, y0, x1, y1 = geo().box(obj, now['plane'])
     a, b = eye.to(x0, y0), eye.to(x1, y1)
     grow_x, grow_y = max(13 * eye.ui - (b[0] - a[0]) / 2, 0), max(13 * eye.ui - (b[1] - a[1]) / 2, 0)
     return a[0] - grow_x, a[1] - grow_y, b[0] + grow_x, b[1] + grow_y
@@ -165,7 +185,7 @@ def landing(scene, eye, x, y, kind, but=()):
     for obj in sheet.parts(scene):
         if obj in but or sheet.is_tube(obj):
             continue
-        for side, spot, way in sheet.terminals(obj, plane):
+        for side, spot, way in geo().terminals(obj, plane):
             if carries(obj, side) != kind:
                 continue
             px, py = eye.to(*sheet.flat(spot, plane))
@@ -183,7 +203,7 @@ def landing(scene, eye, x, y, kind, but=()):
     for obj in sheet.parts(scene):
         if obj in but or obj.flow_part.role != kind:
             continue
-        points = sheet.route(obj)[1]
+        points = geo().route(obj)[1]
         gap, k = _gap(eye.line(points), x, y)
         if gap < 10 * eye.ui and (best is None or gap < best[0]):
             a, b = points[k], points[k + 1]
@@ -210,10 +230,14 @@ def carries(obj, side):
 
 def fit(region, room, scene, ui):
     """Show everything that is there."""
-    boxes = [sheet.box(o, now['plane']) for o in sheet.parts(scene)] + [b for _n, _k, b in bench_boxes(scene)]
+    boxes = [geo().box(o, now['plane']) for o in sheet.parts(scene)] + [b for _n, _k, b in bench_boxes(scene)]
     if boxes:
         x0, y0, x1, y1 = min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)
-    else:
+    if boxes and flat():
+        x1, y0 = x1 + diagram.ACROSS - 2 * diagram.HALF, y0 - 1.5       # the names at the right, and the grounds
+    elif flat():
+        x0, y0, x1, y1 = -12.0, -8.0, 12.0, 8.0
+    elif not boxes:
         a, b = sheet.flat(scene.cursor.location, now['plane'])
         x0, y0, x1, y1 = a - 2.5, b - 1.5, a + 2.5, b + 1.5
     left = room[0] + _covered(room, ui)
@@ -221,6 +245,8 @@ def fit(region, room, scene, ui):
     under, above = min(62 * ui, 0.24 * high), min(52 * ui, 0.24 * high)      # for the labels and the tools
     wide, tall = max(room[2] - left - 90 * ui, 60), max(high - under - above, 40)
     z = min(wide / max(x1 - x0, 1e-3), tall / max(y1 - y0, 1e-3))
+    if flat():
+        z = min(z, 26 * ui)
     now['zoom'] = max(z / ui, 1e-3)
     now['x'] = (x0 + x1) / 2 - ((left + room[2]) / 2 - region.width / 2) / z
     now['y'] = (y0 + y1) / 2 - ((room[1] + under + room[3] - above) / 2 - region.height / 2) / z
@@ -315,8 +341,11 @@ def _under(eye, solids):
 def _part(eye, back, pen, obj, rows, wired, lit, chosen, scene, tell, names):
     """The true outline of a part with its symbol, its terminals and its values."""
     ui, plane, role = eye.ui, now['plane'], obj.flow_part.role
-    s, home = sheet.shape(obj, plane), sheet.flat(obj.matrix_world.translation, plane)
-    ring = [eye.to(home[0] + a, home[1] + b) for a, b in s.outline]
+    if not flat():
+        s, home = sheet.shape(obj, plane), sheet.flat(obj.matrix_world.translation, plane)
+        ring = [eye.to(home[0] + a, home[1] + b) for a, b in s.outline]
+    else:
+        ring = ()
     x0, y0, x1, y1 = _spread(eye, obj)
     tone = next((row[3] for row in guide_text.CHAPTERS if role in row[4]), CYAN)
     edge = WARM if chosen else tone
@@ -327,19 +356,21 @@ def _part(eye, back, pen, obj, rows, wired, lit, chosen, scene, tell, names):
     if len(ring) > 2:
         back.fan(ring, (*WHITE, 0.94), low=(*_mix(ICE, tone, 0.2), 0.94))
         back.line(ring, (*_mix(edge, INK, 0.12), 0.95), True)
-    ends = sheet.terminals(obj, plane)
+    ends = geo().terminals(obj, plane)
     key, size = symbol_of(obj), min(max(min(x1 - x0, y1 - y0) * 0.72, 20 * ui), 74 * ui)
-    port = eye.to(home[0] + s.port[sheet.PLANES[plane][0]], home[1] + s.port[sheet.PLANES[plane][1]])
+    port = ((x0 + x1) / 2, (y0 + y1) / 2) if flat() else eye.to(home[0] + s.port[sheet.PLANES[plane][0]], home[1] + s.port[sheet.PLANES[plane][1]])
     if not (x0 <= port[0] <= x1 and y0 <= port[1] <= y1):
         port = (x0 + x1) / 2, (y0 + y1) / 2
     ink, spots = (*_mix(INK, tone, 0.12), 1), [eye.to(*sheet.flat(p, plane)) for _side, p, _w in ends]
-    if role in model.TWO_SIDED and len(ends) > 1:
+    if flat():
+        _hung(back, pen, eye, obj, ink, tone, wired)
+    elif role in model.TWO_SIDED and len(ends) > 1:
         a, b = spots[0], spots[1]
         far = math.hypot(b[0] - a[0], b[1] - a[1])
-        flat = far > 6 * ui
-        if key in UPRIGHT or not flat:
+        level = far > 6 * ui
+        if key in UPRIGHT or not level:
             _symbol(pen, key, *port, size, 0.0, ink, ())
-            if flat:
+            if level:
                 for p in spots[:2]:
                     k = min(size * 0.4 / max(math.hypot(p[0] - port[0], p[1] - port[1]), 1e-6), 1)
                     pen.line([p, (port[0] + (p[0] - port[0]) * k, port[1] + (p[1] - port[1]) * k)], ink)
@@ -352,7 +383,7 @@ def _part(eye, back, pen, obj, rows, wired, lit, chosen, scene, tell, names):
                 pen.line([p, q], ink)
     else:
         _symbol(pen, key, *port, size, 0.0, ink, ())
-    ground = role in model.ELECTRIC and scene.flow_net.show_ground and (
+    ground = not flat() and role in model.ELECTRIC and scene.flow_net.show_ground and (
         role in nodes.SOURCES | {'BATTERY', 'LOAD', 'MOTOR', 'BUZZER'} or role in model.RETURNS and (obj.name, 'OUT') not in wired and (obj.name, 'IN') in wired)
     if ground and x1 - x0 > 30 * ui:
         pen.icon('GROUND', x1 - 14 * ui, y0 + 3 * ui, 10 * ui, (*_mix(SOFT, INK, 0.3), 0.9))
@@ -374,11 +405,16 @@ def _part(eye, back, pen, obj, rows, wired, lit, chosen, scene, tell, names):
             k = 0.2
             x, y = p[0] + (port[0] - p[0]) * k, p[1] + (port[1] - p[1]) * k
             pen.text(x - pen.wide(word, 8 * ui) / 2, y + 5 * ui, word, 8 * ui, (*SOFT, 0.95))
+    if flat() and diagram.hangs(obj):       # beside it, because its ground is below
+        return _beside(back, pen, eye, obj, rows, scene, names, chosen or lit > 0.3)
     if tell and max(x1 - x0, y1 - y0) > 22 * ui or chosen or lit > 0.3:
         text = pen.fit(obj.name, 10.5 * ui, max(x1 - x0 + 60 * ui, 90 * ui), 0, True)
         y, lines = y0 - 14 * ui, []
+        above = flat() and (role in model.COILED or role in {'PUMP', 'TANK'}) and diagram.spot(obj)[2] % 4 != 2      # its lower side has a terminal
         if obj.name in rows:
             lines = [t for t in display.lines_for(rows[obj.name][0], obj.name, scene.frame_current) if len(t) < 26][:2]
+        if above:
+            y = y1 + (18 if lines else 5) * ui
         for lines in (lines, []) if lines else (lines,):        # without its values, or not at all, where another label is
             wide = max(pen.wide(text, 10.5 * ui, 0, True), pen.wide("  ".join(lines), 9.5 * ui)) + 12 * ui
             card = (x0 + x1 - wide) / 2, y - (17 if lines else 4) * ui, (x0 + x1 + wide) / 2, y + 11 * ui
@@ -395,6 +431,87 @@ def _part(eye, back, pen, obj, rows, wired, lit, chosen, scene, tell, names):
             pen.text((x0 + x1 - pen.wide(text, 9.5 * ui)) / 2, y - 12.5 * ui, text, 9.5 * ui, (*_mix(CYAN, INK, 0.55), 1))
 
 
+def _beside(back, pen, eye, obj, rows, scene, names, always):
+    """The name and values of a part at its right."""
+    ui, (_x0, y0, x1, y1) = eye.ui, _spread(eye, obj)
+    most = (diagram.ACROSS - 2 * diagram.HALF - 0.4) * eye.z
+    if most < 34 * ui and not always:
+        return
+    most = max(most, 60 * ui)
+    lines = [t for t in display.lines_for(rows[obj.name][0], obj.name, scene.frame_current) if len(t) < 26][:2] if obj.name in rows else []
+    text, x, y = pen.fit(obj.name, 10.5 * ui, most, 0, True), x1 + 5 * ui, (y0 + y1) / 2 + 6 * ui
+    for lines in ([pen.fit(t, 9.5 * ui, most) for t in lines], []):      # without its values, or not at all, where another label is
+        wide = max([pen.wide(text, 10.5 * ui, 0, True)] + [pen.wide(t, 9.5 * ui) for t in lines])
+        card = x - 4 * ui, y - (5 + 12.5 * len(lines)) * ui, x + wide + 5 * ui, y + 12 * ui
+        if not any(card[0] < b[2] and b[0] < card[2] and card[1] < b[3] and b[1] < card[3] for b in names):
+            break
+    else:
+        if not always:
+            return
+    names.append(card)
+    back.box(*card, (*WHITE, 0.62), 6 * ui)
+    pen.text(x, y, text, 10.5 * ui, (*INK, 1), True)
+    for k, line in enumerate(lines):
+        pen.text(x, y - 12.5 * (k + 1) * ui, line, 9.5 * ui, (*_mix(CYAN, INK, 0.55), 1))
+
+
+def _hung(back, pen, eye, obj, ink, tone, wired):
+    """The symbol of a part in the diagram, with its leads and its ground."""
+    ui, role, key, z = eye.ui, obj.flow_part.role, symbol_of(obj), eye.z
+    x, y, quarter = diagram.spot(obj)
+    cx, cy = eye.to(x, y)
+    ends = [eye.to(p[0], p[1]) for _side, p, _w in diagram.terminals(obj)]
+    out = lambda k: eye.to(*(np.array((x, y)) + k * np.array(diagram._turned(0, -1, quarter))))
+    if diagram.hangs(obj):
+        low = out(diagram.REACH)
+        if key in HUNG:
+            leads = HUNG[key]
+            own = math.atan2(leads[1][1] - leads[0][1], leads[1][0] - leads[0][0])
+            at = _symbol(pen, key, cx, cy, 2.9 * z, (quarter - 1) * math.pi / 2 - own, ink, leads)
+            pen.line([ends[0], at[0]], ink)
+            pen.line([low, at[1]], ink)
+        else:
+            _symbol(pen, key, cx, cy, 2.7 * z, 0.0, ink, ())
+            pen.line([ends[0], out(-1.15)], ink)
+            pen.line([low, out(1.15)], ink)
+        _ground(pen, low, quarter, z, ink)
+    elif role in model.TWO_SIDED:
+        if key in UPRIGHT:
+            _symbol(pen, key, cx, cy, 2.9 * z, 0.0, ink, ())
+            for p in ends[:2]:
+                pen.line([p, (cx + (p[0] - cx) * 0.55, cy + (p[1] - cy) * 0.55)], ink)
+        else:
+            leads = LEADS.get(key, ((0, 0.5), (1, 0.5)))
+            own = math.atan2(leads[1][1] - leads[0][1], leads[1][0] - leads[0][0])
+            at = _symbol(pen, key, cx, cy, 2.9 * z, quarter * math.pi / 2 - own, ink, leads)
+            for p, q in zip(ends, at):
+                pen.line([p, q], ink)
+        if role == 'PUMP':
+            pen.line([ends[2], (cx + (ends[2][0] - cx) * 0.52, cy + (ends[2][1] - cy) * 0.52)], ink)
+        if role in model.RETURNS and (obj.name, 'OUT') not in wired and (obj.name, 'IN') in wired:
+            _ground(pen, ends[1], 0, z, ink)
+    else:
+        _symbol(pen, key, cx, cy, 3.0 * z, 0.0, ink, ())
+        for p in ends:
+            if any(math.hypot(p[0] - q[0], p[1] - q[1]) < 0.3 * z for q in _touched(eye)):
+                pen.line([p, (cx + (p[0] - cx) * 0.55, cy + (p[1] - cy) * 0.55)], ink)
+
+
+def _touched(eye):
+    """The places where a wire of the diagram ends."""
+    lines = list(diagram._now['ways'].values()) + [line for _n, line in diagram._now['stubs']]
+    return [eye.to(line[k][0], line[k][1]) for line in lines for k in (0, -1)]
+
+
+def _ground(pen, p, quarter, z, ink):
+    """Three bars that get shorter: the way back to the source."""
+    dx, dy = diagram._turned(0, -1, quarter)
+    for k, half in ((0.4, 0.75), (0.68, 0.48), (0.96, 0.2)):
+        x, y = p[0] + k * z * dx, p[1] + k * z * dy
+        pen.line([(x - dy * half * z, y + dx * half * z), (x + dy * half * z, y - dx * half * z)], ink)
+    pen.line([p, (p[0] + 0.4 * z * dx, p[1] + 0.4 * z * dy)], ink)
+
+
 def side_names(role):
     return role in model.COILED | model.LINKED | {'SENSOR', 'DIODE', 'LED', 'PUMP'}
 
@@ -407,14 +524,18 @@ def draw():
         return
     scene, region, ui = context.scene, context.region, context.preferences.system.ui_scale
     room = margins(context)
+    if flat():
+        if scene.flow_net.tree is None and not bpy.app.timers.is_registered(_begin_tree):      # who is connected is kept there
+            bpy.app.timers.register(_begin_tree)
+        diagram.refresh(scene)
     if not now['zoom']:
         fit(region, room, scene, ui)
-    eye, found, grid = Eye(region, ui), sheet.parts(scene), scene.flow_net.sheet_grid
+    eye, found, grid = Eye(region, ui), sheet.parts(scene), 1.0 if flat() else scene.flow_net.sheet_grid
     left = room[0] + _covered(room, ui)
     scenery.draw(region, eye.to(0, 0), grid * eye.z, ui, (left, room[2]))
     low, wires, mid, top, over = (Canvas(ui) for _ in range(5))
     tubes, solids = [o for o in found if sheet.is_tube(o)], [o for o in found if not sheet.is_tube(o)]
-    rows, wired = _rows(scene), sheet.joined(scene)
+    rows, wired = _rows(scene), sheet.joined(scene) | {end for a, i, b, j in diagram.pairs(scene) for end in ((a, i), (b, j))}
     _ride(tubes, rows, eye)
     for name, kind, (x0, y0, x1, y1) in bench_boxes(scene):
         a, b = eye.to(x0, y0), eye.to(x1, y1)
@@ -425,15 +546,17 @@ def draw():
     tones = signals.of_field(field) if field else {}
     held = now['drag'] or {}
     for obj in sorted(tubes, key=lambda o: (o.select_get(), o.name == picked)):
-        points, line, wide = sheet.route(obj)
+        points, line, wide = geo().route(obj)
         lit, tone = max(hover.lit(obj.name), 0.8 * (obj.name == picked)), _tone(obj, tones)
         line, size = _wire(eye, wires, obj, line, wide, tone, lit, obj.select_get())
         if obj.name in rows and rows[obj.name][1]['flow'] * abs(rows[obj.name][1]['state']) > (1e-5 if obj.flow_part.role == 'CABLE' else 1e-9):
             _dots(eye, wires, obj.name, line, tone)
         if obj.select_get() or obj.name == picked and now['tool'] == 'SELECT':
             bends = eye.line(points)
-            for p in bends[1:-1]:
-                wires.circle(*p, 2.6 * ui, (*WHITE, 1), 8)
+            for k, p in enumerate(bends[1:-1], 1):
+                on = now['pick'] == ('POINT', obj.name, k)
+                wires.circle(*p, (6.4 if on else 4.6) * ui, (*(CYAN if on else _mix(tone, INK, 0.5)), 1), 14)
+                wires.circle(*p, (4.4 if on else 3.2) * ui, (*WHITE, 1), 12)
         for k, host in enumerate(sheet.hosts(obj)):
             p = line[-k]
             if obj.select_get():
@@ -442,8 +565,14 @@ def draw():
             elif host is None:       # a loose end
                 wires.circle(*p, 5.4 * ui, (*RED, 0.9), 14)
                 wires.circle(*p, 3.4 * ui, (*WHITE, 1), 12)
-            elif host is not None and sheet.is_tube(host):      # a dot says that they are joined, as in every schematic
+            elif host is not None and sheet.is_tube(host) and not flat():      # a dot says that they are joined, as in every schematic
                 wires.circle(*p, max(size * 0.75, 4 * ui), (*_mix(tone, INK, 0.5), 1), 14)
+    for name, line in diagram._now['stubs'] if flat() else ():     # parts that touch without a wire
+        obj = scene.objects.get(name)
+        if obj:
+            _wire(eye, wires, obj, line, 0.07, _tone(obj, tones), 0.0, False)
+    for x, y in diagram._now['dots'] if flat() else ():
+        wires.circle(*eye.to(x, y), max(0.2 * eye.z, 3.4 * ui), (*_mix(WIRE, INK, 0.7), 1), 14)
     low.draw(1.0)
     wires.draw(1.2)
     back, covered = Canvas(ui), _under(eye, solids)
@@ -482,7 +611,13 @@ def draw():
     _canvas[region.as_pointer()] = over
 
 
-SEEN = {'PART', 'WIRE', 'END', 'TERMINAL', 'CHOOSE'}
+def _begin_tree():
+    nodes.ensure(bpy.context.scene)
+    now.all(zoom=0.0)
+    redraw()
+
+
+SEEN = {'PART', 'WIRE', 'POINT', 'END', 'TERMINAL', 'CHOOSE'}
 
 
 def _ghosts(eye, pen, scene):
@@ -496,13 +631,19 @@ def _ghosts(eye, pen, scene):
         on = drag['to'][0] is not None
         _halo(pen, x, y, 15 * ui, CYAN if on else SOFT, 1.0 if on else 0.5)
         pen.circle(x, y, 4.5 * ui, (*(CYAN if on else WHITE), 1), 14)
-        _bubble(pen, x + 14 * ui, y + 12 * ui, say(scene, float(routes.lengths(drag['points'])[-1])), ui)
-    elif drag and drag['kind'] == 'MOVE' and drag.get('step') is not None and spot:
+        if not flat():
+            _bubble(pen, x + 14 * ui, y + 12 * ui, say(scene, float(routes.lengths(drag['points'])[-1])), ui)
+    elif drag and drag['kind'] == 'MOVE' and drag.get('step') is not None and spot and not flat():
         dx, dy = drag['step']
         word = f"{say(scene, abs(dx))} across" * bool(abs(dx) > 1e-9) + ", " * bool(abs(dx) > 1e-9 and abs(dy) > 1e-9) + f"{say(scene, abs(dy))} {'up' if dy > 0 else 'down'}" * bool(abs(dy) > 1e-9)
+        if drag.get('on') is not None:
+            px, py = eye.to(*drag['on'])
+            _halo(pen, px, py, 13 * ui, CYAN, 1.0)
+            for dx, dy in ((1, 0), (0, 1)):
+                pen.line([(px - 9 * ui * dx, py - 9 * ui * dy), (px + 9 * ui * dx, py + 9 * ui * dy)], (*WARM, 1))
         if word:
             _bubble(pen, spot[0] + 16 * ui, spot[1] + 16 * ui, word, ui)
-    elif drag and drag['kind'] in {'BEND', 'BRUSH'} and drag.get('long') and spot:
+    elif drag and drag['kind'] in {'BEND', 'BRUSH', 'POINT'} and drag.get('long') and spot:
         _bubble(pen, spot[0] + 16 * ui, spot[1] + 16 * ui, say(scene, drag['long']), ui)
     if now['tool'] == 'SHAPE' and spot and not (now['pick'] and now['pick'][0] in PANEL):
         r = now['brush'] * ui
@@ -510,15 +651,25 @@ def _ghosts(eye, pen, scene):
         pen.line(ring, (*CYAN, 0.95), True)
         pen.line([(spot[0] + (a - spot[0]) * 0.5, spot[1] + (b - spot[1]) * 0.5) for a, b in ring], (*CYAN, 0.35), True)
     if now['part'] and spot and not (now['pick'] and now['pick'][0] in PANEL):
-        w, h = sheet.footprint(scene, now['part'], now['plane'])
+        w, h = (diagram.HALF, diagram.HALF) if flat() else sheet.footprint(scene, now['part'], now['plane'])
         if now['turn'] % 2:
             w, h = h, w
-        x, y = routes.snap(eye.back(*spot), grid_of(scene))
+        x, y = _set_down(scene, eye.back(*spot), w, h)
         a, b = eye.to(x - w, y - h), eye.to(x + w, y + h)
         pen.box(*a, *b, (*CYAN, 0.2), 4 * ui, (*CYAN, 0.95))
         size = min(max(min(b[0] - a[0], b[1] - a[1]) * 0.72, 20 * ui), 74 * ui)
         _symbol(pen, now['part'], (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, size, now['turn'] * math.pi / 2, (*INK, 0.9), ())
-        _bubble(pen, b[0] + 8 * ui, b[1], f"{say(scene, 2 * w)} x {say(scene, 2 * h)}", ui)
+        if not flat():
+            _bubble(pen, b[0] + 8 * ui, b[1], f"{say(scene, 2 * w)} x {say(scene, 2 * h)}", ui)
+
+
+def _set_down(scene, spot, w, h):
+    """Where the middle of a new part goes, so that what should snap lies on the grid. w, h: half of its size"""
+    if flat():
+        return routes.snap(spot, 1.0)
+    rows = {'CENTER': [(0, 0)], 'TERMINALS': [(-w, 0), (w, 0), (0, -h), (0, h)], 'CORNERS': [(-w, -h), (w, -h), (w, h), (-w, h)]}
+    places = [np.array(p, float) for p in rows.get(scene.flow_net.sheet_snap) or sum(rows.values(), [])]
+    return sheet.onto(places, np.array(spot, float), grid_of(scene))[0]
 
 
 def _bubble(pen, x, y, text, ui):
@@ -577,15 +728,25 @@ def _tools(pen, room, ui, scene, listed):
     """The strip at the top: what the mouse does, the grid, and which side it is seen from."""
     x, y, net = room[0] + 14 * ui, room[3] - 34 * ui, scene.flow_net
     wide = room[2] - room[0]
-    words = wide > 620 * ui
+    words = wide > 760 * ui
     grid = net.sheet_lock
-    rows = [('PARTS', "Parts", 'PLUS', listed, "Show or hide the list of parts")]
-    rows += [(('TOOL', key), text, icon, now['tool'] == key, about) for key, text, icon, about in TOOLS] + [None]
-    rows += [('LOCK', f"Grid {say(scene, net.sheet_grid)}" if grid else "Free", 'TABLE' if grid else 'RIPPLE', grid,
+    wiring = flat()
+    rows = [('PARTS', "Parts", 'PLUS', listed, "Show or hide the list of parts"),
+            (('MODE', 'LAYOUT'), "Layout", None, not wiring, "To scale. What you move here moves in 3D"),
+            (('MODE', 'DIAGRAM'), "Diagram", None, wiring, "The same circuit, spaced for reading. The parts in 3D stay where they are"), None]
+    rows += [(('TOOL', key), text, icon, now['tool'] == key, about) for key, text, icon, about in TOOLS if key != 'SHAPE' or not wiring]
+    if wiring:
+        rows += [None, ('ARRANGE', "Arrange", 'TUNE', False, "Put everything in order again")]
+    else:
+        rows += [None]
+    rows += [] if wiring else [('LOCK', f"Grid {say(scene, net.sheet_grid)}" if grid else "Free", 'TABLE' if grid else 'RIPPLE', grid,
               "Wires lie on the lines of a grid. Click to shape them freely" if grid else "Wires go where you push them. Click to lock them to the grid")]
-    rows += [('SET', "" if not words else "Size", 'TUNE', False, "Grid size, and the units of the scene"), None]
+    if grid and not wiring:
+        kind = net.bl_rna.properties['sheet_snap'].enum_items[net.sheet_snap]
+        rows += [('SNAP', f"Snap {kind.name}", 'TARGET', False, f"{kind.description}. Click for the next, or press S while you move a part")]
+    rows += [] if wiring else [('SET', "" if not words else "Size", 'TUNE', False, "Grid size, and the units of the scene"), None]
     rows += [(('PLANE', key), key.title(), None, now['plane'] == key, about) for key, about in
-             (('TOP', "From above"), ('FRONT', "From the front, for what stands upright"), ('SIDE', "From the right"))] if wide > 430 * ui else []
+             (('TOP', "From above"), ('FRONT', "From the front, for what stands upright"), ('SIDE', "From the right"))] if wide > 430 * ui and not wiring else []
     _abouts.clear()
     for one in rows:
         if one is None:
@@ -618,20 +779,29 @@ _abouts = {}
 def _status(pen, scene, eye, room, ui, some, card):
     """The scale at the bottom left, with what the mouse can do here."""
     x, y = room[0] + 18 * ui, room[1] + 16 * ui
+    if flat():
+        return _hint(pen, scene, x - 8 * ui, y, room, ui, some, card)
     base = _nice(scene, 90 * ui / eye.z)
     long = base * eye.z
     pen.box(x - 8 * ui, y - 7 * ui, x + long + 12 * ui, y + 19 * ui, (*WHITE, 0.85), 8 * ui)
     pen.line([(x, y + 5 * ui), (x, y), (x + long, y), (x + long, y + 5 * ui)], (*INK, 0.9))
     text = say(scene, base)
     pen.text(x + (long - pen.wide(text, 9.5 * ui)) / 2, y + 5 * ui, text, 9.5 * ui, (*INK, 1))
-    x += long + 24 * ui
+    _hint(pen, scene, x + long + 24 * ui, y, room, ui, some, card)
+
+
+def _hint(pen, scene, x, y, room, ui, some, card):
+    """What the mouse can do here."""
     what, text = now['pick'][0] if now['pick'] else None, now['note']
     if not text:
         lock = scene.flow_net.sheet_lock
         text = "Click where it goes. R turns it, Esc puts it away, Shift keeps it for more" if now['part'] else \
             {'SHAPE': "Push wires with the brush, Shift smooths them, [ and ] change its size", 'WIRE': "Drag from one terminal to another. An end can also join a wire"}.get(now['tool']) or \
+            {'PART': "Drag to move it in the diagram, R turns, X deletes, right click opens the Parts Guide", 'TERMINAL': "Drag to another terminal for a wire",
+             'WIRE': "Wires find their own way here. Click to select, X deletes", 'END': "Drag this end to another terminal or wire"}.get(what if flat() else None) or \
             {'PART': "Drag to move, R turns, X deletes, right click opens the Parts Guide", 'TERMINAL': "Drag to another terminal for a wire",
-             'WIRE': "Drag to move this stretch along the grid" if lock else "Drag to push the wire where you want it", 'END': "Drag this end to another terminal or wire"}.get(what) or \
+             'WIRE': "Drag to move this stretch along the grid. Ctrl + click adds a point" if lock else "Drag to push the wire. Ctrl + click adds a point",
+             'POINT': "Drag to move this point. Ctrl + click takes it away", 'END': "Drag this end to another terminal or wire"}.get(what) or \
             ("Scroll to zoom, middle mouse to move the view, Home shows all" if some else "")
     space = room[2] - x - 18 * ui - card
     if text and space > 90 * ui:
@@ -664,12 +834,12 @@ def _info(pen, scene, room, ui, findings):
         names = [h.name if h else "loose" for h in sheet.hosts(obj)]
         first.append(f"{names[0]} to {names[1]}")
     else:
-        dims = sheet.shape(obj, now['plane']).size
+        dims = sheet.shape(obj, 'TOP' if flat() else now['plane']).size
         first = [" x ".join(say(scene, float(d)) for d in dims)]
     lines = [(t, SOFT) for t in first] + [(t, INK) for t in readout(bpy.context, obj)[:4]]
     rows = [r for r in findings if r[1] == obj.name][:2]
     blocks = [(serious, text, pen.wrap(text, size * 0.95, wide - 2 * pad - 18 * ui), fix.offers(obj.name, text)[0][:2]) for serious, _name, text in rows]
-    buttons = [("Smooth", 'SMOOTH'), ("Straighten", 'STRAIGHT'), ("To Grid", 'SQUARE')] if tube else [("Turn", 'TURN'), ("Settings", 'SETTINGS'), ("Guide", 'READ')]
+    buttons = [] if tube and flat() else [("Smooth", 'SMOOTH'), ("Straighten", 'STRAIGHT'), ("To Grid", 'SQUARE')] if tube else [("Turn", 'TURN'), ("Settings", 'SETTINGS'), ("Guide", 'READ')]
     if tube:
         buttons += [("Settings", 'SETTINGS'), ("Guide", 'READ')]
     buttons.append(("Delete", 'DELETE'))
@@ -738,8 +908,8 @@ def _welcome(pen, room, ui):
     x0, y1 = cx - wide / 2, cy + tall / 2
     holo.panel(pen, x0, y1 - tall, x0 + wide, y1, CYAN, ui, fill=0.05)
     y = y1 - min(tall * 0.24, 42 * ui)
-    for text, size, tone in (("Draw a circuit to scale", 19, INK), ("Pick a part at the left and click where it goes, then drag from terminal to terminal.", 11.5, SOFT),
-                             ("Everything you draw is built in 3D at the same size.", 11.5, SOFT)):
+    for text, size, tone in (("Draw a circuit" if flat() else "Draw a circuit to scale", 19, INK), ("Pick a part at the left and click where it goes, then drag from terminal to terminal.", 11.5, SOFT),
+                             ("Every part and wire is built in 3D too." if flat() else "Everything you draw is built in 3D at the same size.", 11.5, SOFT)):
         text = pen.fit(text, size * ui, wide - 44 * ui, 0, size > 15)
         pen.text(cx - pen.wide(text, size * ui, 0, size > 15) / 2, y, text, size * ui, (*tone, 1), size > 15)
         y -= (24 if size > 15 else 18) * ui
@@ -762,10 +932,10 @@ def _tip(pen, scene, rows, room, ui):
     if obj is None:
         return None
     lines = display.lines_for(rows[name][0], name, scene.frame_current)[:3] if name in rows else []
-    if kind == 'WIRE' or kind == 'END':
+    if kind in {'WIRE', 'END', 'POINT'}:
         lines = [f"{say(scene, sheet.length(obj))} long", *lines]
     if kind == 'TERMINAL':
-        side = sheet.terminals(obj, now['plane'])[more][0]
+        side = geo().terminals(obj, now['plane'])[more][0]
         word = {'IN': "In", 'OUT': "Out", 'COIL': "Coil", 'POWER': "Power", 'AUTO': "Terminal"}[side]
         lines = [word if side == 'AUTO' else f"{word} terminal", *lines[:2]]
     return tip(pen, *now['mouse'], [name, *lines], room, ui)
@@ -773,7 +943,7 @@ def _tip(pen, scene, rows, room, ui):
 
 # ---- the view
 
-PANEL = {'NOTHING', 'GROUP', 'KIND', 'PARTS', 'TOOL', 'LOCK', 'SET', 'PLANE', 'TURN', 'SETTINGS', 'READ', 'DELETE', 'SMOOTH', 'STRAIGHT', 'SQUARE', 'FIX', 'CHOOSE', 'EXAMPLE'}
+PANEL = {'NOTHING', 'GROUP', 'KIND', 'PARTS', 'TOOL', 'LOCK', 'SNAP', 'SET', 'PLANE', 'MODE', 'ARRANGE', 'TURN', 'SETTINGS', 'READ', 'DELETE', 'SMOOTH', 'STRAIGHT', 'SQUARE', 'FIX', 'CHOOSE', 'EXAMPLE'}
 
 
 def show(context, area=None):
@@ -886,15 +1056,30 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
                     other.select_set(False)
             return self._begin(context, dict(kind='BOX' if event.ctrl else 'PAN', x=now['x'], y=now['y']))
         if kind == 'END':
-            points, _line, wide = sheet.route(obj)
+            points, _line, wide = geo().route(obj)
             return self._begin(context, dict(kind='END', obj=name, end=more, tube=obj.flow_part.role, wide=wide, points=points, to=(None, 'AUTO', None, None), old=points))
         if event.shift or not obj.select_get():
             tags.choose(context, obj, event.shift)
         context.view_layer.objects.active = obj
+        if kind in {'WIRE', 'POINT'} and not flat() and (kind == 'POINT' or event.ctrl):
+            if not obj.select_get():
+                tags.choose(context, obj)
+            context.view_layer.objects.active = obj
+            points, new = sheet.route(obj)[0].copy(), kind == 'WIRE'
+            if new:
+                points, more = routes.add_point(points, more, eye.back(*self.start), sheet.axes_of(now['plane']), grid_of(scene))
+                self.shift = sheet.Shift(context, [], now['plane'])
+                self.shift.give(context, {obj: points})
+            return self._begin(context, dict(kind='POINT', obj=name, part=more, press=eye.back(*self.start), points=points, new=new, take=event.ctrl and not new, long=0.0))
+        if kind == 'WIRE' and flat():
+            return self._begin(context, dict(kind='PAN', x=now['x'], y=now['y']))
         if kind == 'WIRE':
             return self._begin(context, dict(kind='BEND', obj=name, part=more, press=eye.back(*self.start), points=sheet.route(obj)[0].copy(), long=0.0))
-        port = sheet.shape(obj, now['plane']).port + np.array(obj.matrix_world.translation)
-        return self._begin(context, dict(kind='MOVE', name=name, press=eye.back(*self.start), port=sheet.flat(port, now['plane']), step=None))
+        if flat():
+            diagram.pin(scene)
+            homes = {o.name: diagram.spot(o) for o in sheet.parts(scene) if o.select_get() and not sheet.is_tube(o)}
+            return self._begin(context, dict(kind='MOVE', name=name, press=eye.back(*self.start), homes=homes, step=None))
+        return self._begin(context, dict(kind='MOVE', name=name, press=eye.back(*self.start), step=None, places=sheet.anchors(obj, now['plane'], scene.flow_net.sheet_snap)))
 
     def _begin(self, context, drag):
         now['drag'] = drag
@@ -906,7 +1091,7 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
         """Begin a new cable or pipe at a terminal, on a wire or anywhere."""
         scene, plane = context.scene, now['plane']
         if obj:
-            side = sheet.terminals(obj, plane)[end][0]
+            side = geo().terminals(obj, plane)[end][0]
             kind, start = carries(obj, side), (obj, side, None)
         else:
             kind = now['part'] or 'CABLE'
@@ -928,10 +1113,19 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
         if event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS':
             if self.shift:
                 self.shift.undo(context)
+            for name, spot in drag.get('homes', {}).items():
+                diagram.put(context.scene.objects[name], *spot)
             now['drag'] = None
             redraw()
             return {'CANCELLED'}
         x, y = event.mouse_x - self.region.x, event.mouse_y - self.region.y
+        if event.type == 'S' and event.value == 'PRESS' and drag['kind'] == 'MOVE' and drag.get('places'):       # another spot of the part snaps
+            next_snap(context.scene)
+            obj = context.scene.objects[drag['name']]
+            home = (obj.matrix_world.translation - self.shift.homes[obj][1].translation) if self.shift else (0, 0, 0)
+            drag['places'] = [p - sheet.flat(home, now['plane']) for p in sheet.anchors(obj, now['plane'], context.scene.flow_net.sheet_snap)]
+            self._move(context, event, drag, x, y)
+            return {'RUNNING_MODAL'}
         if event.type in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'}:
             if math.hypot(x - self.start[0], y - self.start[1]) > 4 * self.ui:
                 self.moved = True
@@ -963,19 +1157,31 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
         elif kind == 'END' and self.moved:
             obj = scene.objects[drag['obj']]
             to = landing(scene, eye, x, y, drag['tube'], (obj,))
+            if to[0] is None:       # a loose end stays as deep in the view as it was
+                spot, k = np.array(drag['old'][-drag['end']]), 3 - sum(axes)
+                to[2][0][0][k] = spot[k]
             goal = self._spots(to, drag['wide'])
             goal = min(goal, key=lambda g: float(np.linalg.norm(g[0][axes] - eye.back(x, y))))[0]
             drag['to'] = to
+            if flat():
+                drag['points'] = routes.carry_end(drag['old'], drag['end'], goal, axes, 1.0)
+                return redraw()
             points = routes.carry_end(drag['old'], drag['end'], goal, axes, grid)
             drag['points'] = points if drag['end'] else points
+        elif kind == 'MOVE' and self.moved and flat():
+            at = eye.back(x, y)
+            step = round(at[0] - drag['press'][0]), round(at[1] - drag['press'][1])
+            if step != drag['step']:
+                drag['step'] = step
+                for name, (px, py, quarter) in drag['homes'].items():
+                    diagram.put(scene.objects[name], px + step[0], py + step[1], quarter)
         elif kind == 'MOVE' and self.moved:
             if self.shift is None:
                 obj = scene.objects[drag['name']]
                 self.shift = sheet.Shift(context, [o for o in sheet.parts(scene) if o.select_get()] or [obj], plane)
             at = eye.back(x, y)
             step = np.array((at[0] - drag['press'][0], at[1] - drag['press'][1]))
-            if grid:
-                step = routes.snap(np.array(drag['port']) + step, grid) - np.array(drag['port'])
+            step, drag['on'] = sheet.onto(drag['places'], step, grid)
             if drag['step'] is None or np.abs(step - drag['step']).max() > 1e-9:
                 drag['step'] = step
                 whole = np.zeros(3)
@@ -991,6 +1197,11 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
                 reach = max(now['brush'] * 1.6 / eye.z * self.ui, 1.5 * float(np.linalg.norm(step)))
                 points = routes.neat(routes.push(drag['points'], drag['press'], step, reach, axes), reach)
             self.shift.give(context, {obj: points}, not grid)
+            drag['long'] = sheet.length(obj)
+        elif kind == 'POINT' and self.moved:
+            obj, at = scene.objects[drag['obj']], eye.back(x, y)
+            self.shift = self.shift or sheet.Shift(context, [], plane)
+            self.shift.give(context, {obj: routes.move_point(drag['points'], drag['part'], (at[0] - drag['press'][0], at[1] - drag['press'][1]), axes, grid)})
             drag['long'] = sheet.length(obj)
         elif kind == 'BRUSH':
             self._brush(context, event, drag, eye, x, y, axes)
@@ -1019,7 +1230,7 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
     @staticmethod
     def _spots(end, wide):
         obj, side, given = end[:3]
-        return given or sheet.spots(obj, side, now['plane'], wide)
+        return given or ([(p, w) for s, p, w in diagram.terminals(obj) if s == side] if flat() else sheet.spots(obj, side, now['plane'], wide))
 
     def _lay(self, scene, drag, start, to, grid):
         """The way of a new wire as it would be now."""
@@ -1032,14 +1243,25 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
         for one, other in ((first, last), (last, first)):       # a loose end lies as high as the other one
             if (to if one is last else start)[0] is None:
                 one[0][0][axis] = other[0][0][axis]
-        boxes = [sheet.box(o, plane) for o in sheet.parts(scene) if not sheet.is_tube(o)]
+        boxes = [geo().box(o, plane) for o in sheet.parts(scene) if not sheet.is_tube(o)]
         return sheet.lay(plane, first, last, grid, _inner(boxes))
 
     def _drop(self, context, event, x, y):
         """Put down the part in hand."""
         scene, spot = context.scene, routes.snap((x, y), grid_of(context.scene))
         first = not sheet.parts(scene)
-        obj = sheet.add(context, now['part'], spot, now['plane'], now['turn'])
+        if flat():
+            diagram.pin(scene)
+            obj = sheet.add(context, now['part'], diagram.room_for(scene, now['part']), 'TOP')
+            diagram.put(obj, *spot, now['turn'])
+        else:
+            obj = sheet.add(context, now['part'], (x, y), now['plane'], now['turn'])
+            step = sheet.onto(sheet.anchors(obj, now['plane'], scene.flow_net.sheet_snap), np.zeros(2), grid_of(scene))[0]
+            if np.abs(step).max() > 1e-9:
+                shift, whole = sheet.Shift(context, [obj], now['plane']), np.zeros(3)
+                whole[sheet.axes_of(now['plane'])] = step
+                shift.move(context, whole, grid_of(scene))
+                shift.end(context)
         tags.choose(context, obj)
         if not event.shift:
             now.update(part=None, turn=0)
@@ -1056,13 +1278,15 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
                 self._drop(context, event, *Eye(self.region, self.ui).back(x, y))
         elif kind == 'NEW':
             points = drag['points']
-            if points is None or routes.lengths(points)[-1] < 4 * drag['wide']:
-                now['note'] = "Drag to another terminal, or to a wire" if not self.moved else "That is too short for a wire"
+            if points is None or routes.lengths(points)[-1] < (0.5 if flat() else 4 * drag['wide']) or flat() and None in (drag['start'][0], drag['to'][0]):
+                now['note'] = "Drag to another terminal, or to a wire" if not self.moved or flat() else "That is too short for a wire"
                 if not self.moved and drag['start'][0] is not None:
                     tags.choose(context, drag['start'][0], event.shift)
                 return
             one, two = ((e[0], e[1]) if e[0] is not None else None for e in (drag['start'], drag['to']))
-            obj = sheet.wire(context, drag['tube'], points, one, two)
+            if flat():
+                diagram.pin(scene)
+            obj = diagram.cable(context, drag['tube'], one, two) if flat() else sheet.wire(context, drag['tube'], points, one, two)
             if not event.shift:
                 now['part'] = None
             tags.choose(context, obj)
@@ -1070,10 +1294,20 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
             now['note'] = "" if one and two else "One end is loose. Drag it to a terminal or a wire"
             after(context, f"Add {obj.name}")
         elif kind == 'END' and self.moved:
-            to = drag['to']
-            sheet.replug(context, scene.objects[drag['obj']], drag['end'], drag['points'], (to[0], to[1]) if to[0] is not None else None)
+            to, points = drag['to'], drag['points']
+            if flat():
+                diagram.pin(scene)
+                points = diagram.led(scene, scene.objects[drag['obj']], drag['end'], to)
+            sheet.replug(context, scene.objects[drag['obj']], drag['end'], points, (to[0], to[1]) if to[0] is not None else None)
             after(context, "Move Wire End")
-        elif kind in {'MOVE', 'BEND', 'BRUSH'} and self.shift:
+        elif kind == 'MOVE' and drag.get('homes') and drag['step'] not in {None, (0, 0)}:
+            after(context, "Move in the Diagram")
+        elif kind == 'POINT' and drag['take'] and not self.moved:
+            shift = sheet.Shift(context, [], plane)
+            shift.give(context, {scene.objects[drag['obj']]: np.delete(drag['points'], drag['part'], 0)})
+            shift.end(context)
+            after(context, "Take Away Point")
+        elif kind in {'MOVE', 'BEND', 'BRUSH', 'POINT'} and self.shift:
             if kind == 'BRUSH' and grid_of(scene):      # locked, so what was pushed goes back onto the lines
                 grid, axes = grid_of(scene), sheet.axes_of(plane)
                 new = {scene.objects[n]: routes.squared(p, axes, grid) for n, p in drag['ways'].items()}
@@ -1081,7 +1315,7 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
                     self.shift.give(context, new, False)
             if self.shift.changed:
                 self.shift.end(context)
-                after(context, {'MOVE': "Move Parts", 'BEND': "Shape Wire", 'BRUSH': "Shape Wires"}[kind])
+                after(context, {'POINT': "Add Point" if drag.get('new') else "Move Point", 'MOVE': "Move Parts", 'BEND': "Shape Wire", 'BRUSH': "Shape Wires"}[kind])
 
     def _click(self, context, action, what):
         scene = context.scene
@@ -1099,10 +1333,18 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
             now.update(tool=what, part=None)
         elif action == 'LOCK':
             scene.flow_net.sheet_lock = not scene.flow_net.sheet_lock
+        elif action == 'SNAP':
+            next_snap(scene)
         elif action == 'SET':
             bpy.ops.wm.call_panel(name="FLOW_PT_schematic", keep_open=True)
         elif action == 'PLANE':
             now.update(plane=what, zoom=0.0)
+        elif action == 'MODE':
+            mode(what)
+        elif action == 'ARRANGE':
+            diagram.tidy(scene)
+            now['zoom'] = 0.0
+            after(context, "Arrange the Diagram")
         elif action == 'TURN' and obj:
             turn(context, [obj])
         elif action == 'SETTINGS' and obj:
@@ -1123,6 +1365,21 @@ class FLOW_OT_schematic_press(bpy.types.Operator):
         redraw()
 
 
+def mode(kind):
+    """Turn this view to the layout or to the diagram."""
+    if kind == 'DIAGRAM' and not flat():
+        nodes.ensure(bpy.context.scene)
+        now.update(last=now['plane'], plane='DIAGRAM', zoom=0.0, tool='SELECT')
+    elif kind == 'LAYOUT' and flat():
+        now.update(plane=now['last'], zoom=0.0)
+
+
+def next_snap(scene):
+    net = scene.flow_net
+    kinds = [i.identifier for i in net.bl_rna.properties['sheet_snap'].enum_items]
+    net.sheet_snap = kinds[(kinds.index(net.sheet_snap) + 1) % len(kinds)]
+
+
 def _inner(boxes):
     """Boxes a little smaller, so that a wire may go along a wall."""
     return [(a + 0.02 * (c - a), b + 0.02 * (d - b), c - 0.02 * (c - a), d - 0.02 * (d - b)) for a, b, c, d in boxes]
@@ -1130,7 +1387,13 @@ def _inner(boxes):
 
 def turn(context, objs, quarter=1):
     solid = [o for o in objs if not sheet.is_tube(o)]
-    if solid:
+    if solid and flat():
+        diagram.pin(context.scene)
+        for obj in solid:
+            x, y, had = diagram.spot(obj)
+            diagram.put(obj, x, y, had + quarter)
+        after(context, "Turn in the Diagram")
+    elif solid:
         shift = sheet.Shift(context, solid, now['plane'])
         shift.turn(context, quarter, grid_of(context.scene))
         shift.end(context)
@@ -1148,7 +1411,7 @@ def reshape(context, obj, how):
         reach = float(routes.lengths(points)[-1])
         points = routes.dense(points, reach / 60)
         for _ in range(25):
-            points[1:-1] = (points[:-2] + points[2:]) / 2 * 0.5 + points[1:-1] * 0.5
+            points[1:-1, axes] = (points[:-2, axes] + points[2:, axes]) / 2 * 0.5 + points[1:-1, axes] * 0.5
         points = routes.neat(points, reach / 8)
     shift = sheet.Shift(context, [], now['plane'])
     shift.give(context, {obj: points}, how == 'SMOOTH')
@@ -1210,8 +1473,12 @@ class FLOW_OT_schematic_key(bpy.types.Operator):
         elif do == 'DROP':
             now.update(part=None, note="", tool='SELECT')
         elif do in {'WIRE', 'SHAPE'}:
-            now.update(tool='SELECT' if now['tool'] == do else do, part=None)
-        elif do == 'LOCK':
+            now.update(tool='SELECT' if now['tool'] == do or do == 'SHAPE' and flat() else do, part=None)
+        elif do == 'MODE':
+            mode('LAYOUT' if flat() else 'DIAGRAM')
+        elif do == 'SNAP':
+            next_snap(scene)
+        elif do == 'LOCK' and not flat():
             scene.flow_net.sheet_lock = not scene.flow_net.sheet_lock
         elif do in {'LESS', 'MORE'}:
             now['brush'] = min(max(now['brush'] * (1.2 if do == 'MORE' else 1 / 1.2), 8.0), 300.0)
@@ -1253,6 +1520,7 @@ class FLOW_PT_schematic(bpy.types.Panel):
         col.label(text="Grid")
         col.prop(net, "sheet_lock")
         col.prop(net, "sheet_grid")
+        col.prop(net, "sheet_snap")
         col.separator()
         col.label(text="Units of the Scene")
         col.prop(context.scene.unit_settings, "system", text="System")
@@ -1311,6 +1579,7 @@ def _on_load(*_):
     for store in (_canvas, _rides):
         store.clear()
     sheet.forget()
+    diagram.forget()
 
 
 def start():
@@ -1330,7 +1599,7 @@ def start():
     for kind, action, more in (
             ('WHEELUPMOUSE', 'ZOOM', {}), ('WHEELDOWNMOUSE', 'ZOOM', {}), ('TRACKPADZOOM', 'ZOOM', {}), ('TRACKPADPAN', 'PAN', {}), ('NUMPAD_PLUS', 'ZOOM', {}), ('NUMPAD_MINUS', 'ZOOM', {}),
             ('HOME', 'FIT', {}), ('ESC', 'DROP', {}), ('R', 'TURN', {}), ('X', 'DELETE', {}), ('DEL', 'DELETE', {}), ('A', 'ALL', {}), ('RIGHTMOUSE', 'MENU', {}),
-            ('W', 'WIRE', {}), ('B', 'SHAPE', {}), ('TAB', 'LOCK', dict(shift=True)), ('LEFT_BRACKET', 'LESS', {}), ('RIGHT_BRACKET', 'MORE', {})):
+            ('W', 'WIRE', {}), ('D', 'MODE', {}), ('S', 'SNAP', {}), ('B', 'SHAPE', {}), ('TAB', 'LOCK', dict(shift=True)), ('LEFT_BRACKET', 'LESS', {}), ('RIGHT_BRACKET', 'MORE', {})):
         table = flat if action in {'ZOOM', 'PAN'} else own
         item = table.keymap_items.new(FLOW_OT_schematic_key.bl_idname, kind, 'ANY' if kind.startswith('TRACKPAD') else 'PRESS', head=True, **more)
         item.properties.action = action

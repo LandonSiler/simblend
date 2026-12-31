@@ -1,4 +1,4 @@
-# SimBlend 0.43.0
+# SimBlend 0.44.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.43.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.44.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -99,14 +99,21 @@ A wire that you shape there is the real cable of the scene, so its length and it
 | Move parts | Drag one, or several that are selected. Their wires follow, and the distance shows in the units of the scene |
 | Add a wire | Drag from a terminal to another terminal or onto a wire, or press W and drag from anywhere. A wire that ends on another one is joined to it |
 | Shape a wire | Drag it where you want it. With the grid on, whole stretches move along the lines |
+| Add a point to a wire | Ctrl + drag on the wire. Drag a point to move it, Ctrl + click a point to take it away |
 | Shape many wires, like sculpting | B turns on the brush, [ and ] change its size, and Shift smooths |
 | Tidy a wire up | Click it, then **Smooth**, **Straight** or **Square** |
 | Connect a wire elsewhere | Click it, and drag one of its ends |
 | Free or on the grid | The **Grid** button, or Shift+Tab. **Size** next to it sets the grid and the units of the scene |
-| See it from another side | **Top**, **Front** and **Side** |
+| Choose what snaps | The **Snap** button, or S while you move a part: its center, its terminals, its corners, or whichever is closest |
+| See it from another side | **Top**, **Front** and **Side**. Each view changes only the two directions it shows, so from the top the height stays |
 | Turn or delete | R, or X |
 | Read about a part | Right click |
 | Look around | Scroll to zoom, middle mouse to move, Home to see everything |
+
+**Layout** and **Diagram** (or D) switch between the drawing to scale and a classic circuit diagram of the same circuit. The diagram is
+spaced for reading: what shares a wire stands side by side along it, and what leads back to the source hangs below with its ground
+symbol. Drag parts to order it your way, or press **Arrange** to have it done for you. That moves nothing in 3D. Parts and wires that you
+add or delete there are real, though: a new part stands beside the others in 3D, and a new wire is a real cable. Wires find their own way.
 
 Wires that only cross are not connected, even where the two tubes touch in 3D. A dot marks a real joint. Escape while you
 drag puts everything back.

@@ -196,6 +196,8 @@ class FlowPart(bpy.types.PropertyGroup):
         ('SCENE', "Network Setting", "Use the setting of the whole network"),) + CONNECT)
     links: CollectionProperty(type=FlowLink)
     cuts: CollectionProperty(type=FlowLink, description="Touching parts that must not connect")
+    sheet_at: FloatVectorProperty(size=3, description="Where the part is in the diagram of the Schematic page, and its quarter turns")
+    sheet_set: BoolProperty()
     tie_a: PointerProperty(type=FlowTie)
     tie_b: PointerProperty(type=FlowTie)
     contents: CollectionProperty(type=FlowContent)
@@ -637,6 +639,11 @@ class FlowNet(bpy.types.PropertyGroup):
                                           "with the current that returns through it")
     sheet_lock: BoolProperty(name="Lock to Grid", default=True, update=_redraw,
                              description="On the Schematic page, parts and wires lie on the lines of the grid. When off, wires go where you push them")
+    sheet_snap: EnumProperty(name="Snap By", default='CLOSEST', update=_redraw, description="What of a part goes onto the lines of the grid of the Schematic page", items=(
+        ('CLOSEST', "Closest", "Whichever is closest to a crossing of the grid: the center, a terminal or a corner"),
+        ('CENTER', "Center", "The center of the part"),
+        ('TERMINALS', "Terminals", "The terminals, so that wires run straight. On most parts they are in the middle of an edge"),
+        ('CORNERS', "Corners", "The corners of the part")))
     sheet_grid: FloatProperty(name="Grid Size", default=0.1, min=0.0001, soft_min=0.005, soft_max=2.0, subtype='DISTANCE', unit='LENGTH', update=_redraw,
                               description="The distance between two lines of the grid on the Schematic page")
     full_sun: FloatProperty(name="Full Sun", default=1.0, min=0.001, soft_max=1000.0,

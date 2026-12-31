@@ -82,7 +82,7 @@ def smooth(points, at, reach, axes, share=0.5):
     if len(points) < 3:
         return points
     middle = points.copy()
-    middle[1:-1] = (points[:-2] + points[2:]) / 2
+    middle[1:-1, axes] = (points[:-2, axes] + points[2:, axes]) / 2       # how deep it lies in the view stays
     w = _weights(points[:, axes], np.asarray(at), reach)[:, None] * share
     return points + w * (middle - points)
 
@@ -130,85 +130,169 @@ def square(start, end, axes, grid=0.0, first=None):
 
 
 def squared(points, axes, grid):
-    """A wire of any shape, laid onto the lines of the grid. It passes near the same places."""
+    """A wire of any shape, laid onto the lines of the grid. It passes near the same places, and every place keeps its depth."""
     points = simple(points, max(0.6 * grid, 1e-9))
-    flat = [points[0][axes]]
-    for p in points[1:-1]:
-        flat.append(snap(p[axes], grid))
-    flat.append(points[-1][axes])
-    out = [flat[0]]
-    for b in flat[1:]:
+    points[1:-1, axes] = snap(points[1:-1][:, axes], grid)
+    u, v = axes
+    out = [points[0]]
+    for b in points[1:]:
         a = out[-1]
-        if min(abs(b - a)) > 1e-6:
-            corner = np.array((b[0], a[1]))
-            if len(out) > 1 and abs(a[0] - out[-2][0]) > abs(a[1] - out[-2][1]):     # it came along, so it turns once and not twice
-                corner = np.array((b[0], a[1]))
-            elif len(out) > 1:
-                corner = np.array((a[0], b[1]))
+        if min(abs(b[u] - a[u]), abs(b[v] - a[v])) > 1e-6:
+            turn = v if len(out) < 2 or abs(a[u] - out[-2][u]) > abs(a[v] - out[-2][v]) else u     # it came along, so it turns once and not twice
+            corner = b.copy()
+            corner[turn] = a[turn]
+            one = abs(corner - a)[axes].sum()
+            k = 3 - u - v
+            corner[k] = a[k] + (b[k] - a[k]) * one / (one + abs(b - corner)[axes].sum())
             out.append(corner)
         out.append(b)
-    return _with_height(straight(np.array(out)), points[0], points[-1], axes)
+    return straight(np.array(out))
 
 
-def straight(flat):
-    """Without the points that lie on a straight line between their neighbors."""
+def straight(flat, stay=()):
+    """Without the points that lie on a straight line between their neighbors. stay: places whose points stay, as they were set by hand."""
     out = [flat[0]]
     for k in range(1, len(flat) - 1):
         a, b = flat[k] - out[-1], flat[k + 1] - flat[k]
         if np.linalg.norm(a) < 1e-9:
             continue
         cross = a[0] * b[1] - a[1] * b[0] if len(a) == 2 else np.linalg.norm(np.cross(a, b))
-        if abs(cross) > 1e-6 * max(np.linalg.norm(a) * np.linalg.norm(b), 1e-12) or a @ b < 0:
+        if abs(cross) > 1e-6 * max(np.linalg.norm(a) * np.linalg.norm(b), 1e-12) or a @ b < 0 \
+                or any(np.abs(flat[k] - s).max() < 1e-6 for s in stay):
             out.append(flat[k])
     return np.array([*out, flat[-1]])
+
+
+def _set(points, axes):
+    """The points in the middle of a straight stretch: only a hand puts one there."""
+    out = []
+    for a, p, b in zip(points, points[1:], points[2:]):
+        u, v = (p - a)[axes], (b - p)[axes]
+        if u @ v > 0 and abs(u[0] * v[1] - u[1] * v[0]) <= 1e-6 * max(np.linalg.norm(u) * np.linalg.norm(v), 1e-12):
+            out.append(p.copy())
+    return out
 
 
 def _lies(a, b):
     """0 or 1 where a stretch goes along a line of the grid, else None."""
     d = np.abs(b - a)
+    if d.max() < 1e-9:      # it goes straight into the depth of the view
+        return None
     k = int(d[1] > d[0])
     return k if d[1 - k] < 0.02 * d[k] + 1e-9 else None
 
 
+def _deep(a, b, axes):
+    """Whether a stretch goes straight into the depth of the view, so that it is only a dot there."""
+    return np.abs((b - a)[axes]).max() < 1e-9
+
+
 def carry_end(points, end, goal, axes, grid=0.0):
-    """Take an end to another place. Stretches that lie on the grid stay on it."""
+    """Take an end to another place. Stretches that lie on the grid stay on it, and all other points keep their depth."""
     if end:
         return carry_end(points[::-1], 0, goal, axes, grid)[::-1]
     points, goal = np.array(points, float), np.asarray(goal, float)
+    k, t = 3 - sum(axes), lengths(points)
+    share = 1 - t / max(t[-1], 1e-12)
     if not grid:
-        t = lengths(points)
-        return points + (goal - points[0]) * (1 - t / max(t[-1], 1e-12))[:, None]
+        return points + (goal - points[0]) * share[:, None]
+    first = 0           # what goes straight up or down from the end goes along with it
+    while first < len(points) - 2 and _deep(points[first], points[first + 1], axes):
+        first += 1
+    if not first:
+        points[:, k] += (goal[k] - points[0][k]) * share
     if len(points) == 2:
         return square(goal, points[1], axes, grid, _lies(points[0][axes], points[1][axes]))
-    way = _lies(points[0][axes], points[1][axes])
-    if way is None:
-        points[0] = goal
-        return points
-    points[1][axes[1 - way]] = goal[axes[1 - way]]
+    here = points[first].copy()
+    here[axes] = goal[axes]
+    way = _lies(points[first][axes], points[first + 1][axes])
+    if way is not None:
+        side, along = axes[1 - way], axes[way]
+        last = first + 1        # how far the stretch goes, over points that were set in it by hand
+        while last < len(points) - 1 and _lies(points[last][axes], points[last + 1][axes]) == way:
+            last += 1
+        rest = last
+        while rest < len(points) - 1 and _deep(points[rest], points[rest + 1], axes):
+            rest += 1
+        if rest == len(points) - 1:
+            if abs(points[rest][side] - goal[side]) > 1e-9:
+                bent = square(here, points[last], axes, grid, way)
+                points = np.vstack((points[:first], bent, points[last + 1:]))
+                points[:first, axes] = goal[axes]
+                points[0] = goal
+                return points
+        else:
+            points[first + 1:rest + 1, side] = goal[side]
+        lo, hi = sorted((goal[along], points[last][along]))
+        keep = [n for n in range(len(points)) if not first < n < last or lo + 1e-9 < points[n][along] < hi - 1e-9]
+        points = points[keep]
+    points[:first + 1, axes] = goal[axes]
     points[0] = goal
-    flat = straight(points[:, axes])
-    return _with_height(flat, points[0], points[-1], axes)
+    return straight(points, _set(points, axes))
 
 
 def shift_stretch(points, k, move, axes, grid=0.0):
-    """Move one straight stretch of a wire sideways, as in a drawing program. Its neighbors get longer or shorter."""
+    """Move one straight stretch of a wire sideways, as in a drawing program. Its neighbors get longer or shorter. Depths stay."""
     points = [np.array(p, float) for p in points]
-    start, end = points[0].copy(), points[-1].copy()
-    flat = [p[axes] for p in points]
-    way = _lies(flat[k], flat[k + 1])
+    line = lambda a: _lies(points[a][axes], points[a + 1][axes])
+    way, stay = line(k), _set(points, axes)
     move = np.array(move, float)
     if way is not None:
         move[way] = 0
-    if k == len(flat) - 2:      # the ends stay on their parts, so a new corner comes beside them
-        flat.append(flat[-1].copy())
-    if k == 0:
-        flat.insert(0, flat[0].copy())
-        k = 1
-    for j in (k, k + 1):
-        flat[j] = flat[j] + move
+    lo, hi = k, k + 1
+    while hi < len(points) - 1 and _deep(points[hi], points[hi + 1], axes):       # what goes into the depth comes along
+        hi += 1
+    while lo > 0 and _deep(points[lo - 1], points[lo], axes):
+        lo -= 1
+    if hi == len(points) - 1:       # the ends stay on their parts, so a new corner comes beside them
+        hi = k + 1
+        points.insert(hi + 1, points[hi].copy())
+    elif way is not None and line(hi) == way:       # the rest of the same line stays
+        points.insert(hi + 1, points[hi].copy())
+    if lo == 0:
+        points.insert(k, points[k].copy())
+        lo, hi = k + 1, hi + 1
+    elif way is not None and line(lo - 1) == way:
+        points.insert(lo, points[lo].copy())
+        lo, hi = lo + 1, hi + 1
+    for p in points[lo:hi + 1]:
+        p[axes] += move
         if grid and way is not None:
-            flat[j][1 - way] = snap(flat[j][1 - way], grid)
-    return _with_height(straight(np.array(flat)), start, end, axes)
+            p[axes[1 - way]] = snap(p[axes[1 - way]], grid)
+    return straight(np.array(points), stay)
+
+
+def add_point(points, k, spot, axes, grid=0.0):
+    """(points, its number) with a new point in stretch k, close to a place in the plane."""
+    points = np.asarray(points, float)
+    a, b = points[k], points[k + 1]
+    d = b[axes] - a[axes]
+    way = _lies(a[axes], b[axes])
+    u = float((np.asarray(spot) - a[axes]) @ d) / max(float(d @ d), 1e-30)
+    if grid and way is not None:
+        on = (float(snap(a[axes][way] + u * d[way], grid)) - a[axes][way]) / d[way]
+        u = on if 0.02 < on < 0.98 else u
+    return np.insert(points, k + 1, a + (b - a) * min(max(u, 0.02), 0.98), 0), k + 1
+
+
+def move_point(points, k, move, axes, grid=0.0):
+    """Take one point along. On the grid a square corner stays square, and other points go to where lines cross."""
+    points = np.array(points, float)
+    one, two = _lies(points[k - 1][axes], points[k][axes]), _lies(points[k][axes], points[k + 1][axes])
+    if grid and None not in (one, two) and one != two:
+        return shift_stretch(shift_stretch(points, k, move, axes, grid), k - 1, move, axes, grid)
+    lo = hi = k
+    while lo > 1 and _deep(points[lo - 1], points[lo], axes):
+        lo -= 1
+    while hi < len(points) - 2 and _deep(points[hi], points[hi + 1], axes):
+        hi += 1
+    if grid and one != two:         # above or below an end that stays, so a corner comes beside it
+        if _deep(points[lo - 1], points[lo], axes) and two is not None:
+            return shift_stretch(points, hi, move, axes, grid)
+        if _deep(points[hi], points[hi + 1], axes) and one is not None:
+            return shift_stretch(points, lo - 1, move, axes, grid)
+    points[lo:hi + 1, axes] = snap(points[k][axes] + np.asarray(move), grid)
+    return points
 
 
 # ---- the mesh

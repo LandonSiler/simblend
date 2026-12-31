@@ -1,5 +1,15 @@
 # What is new
 
+## 0.44.0 (2026-12-31)
+A classic circuit diagram of your scene, at one click
+- The Schematic page has a switch: Layout is the drawing to scale, Diagram is the same circuit as in a textbook, with ground symbols and joints. It arranges itself.
+- Drag parts to order the diagram your way, or press Arrange. The parts in 3D stay where they are.
+- Parts and wires that you add or delete in the diagram are real ones, in 3D too. It works for pipes, pumps and tanks as well.
+- Shaping a cable or moving its end no longer changes its height: each view changes only the two directions that it shows. Before, a loose end dropped to the height of the 3D cursor.
+- Parts snap to the grid by their center, a terminal or a corner, whichever is closest. The Snap button, or S while you move a part, chooses one of them.
+- Ctrl + drag on a wire adds a point and bends the wire there. Drag a point to move it, Ctrl + click a point to take it away.
+- A branch stays straight when the wire that it is on moves along the grid.
+
 ## 0.43.0 (2026-12-31)
 Build circuits and pipes as a schematic, and the 3D scene follows
 - The Electric tab has a new page Schematic: your scene as a drawing to scale, with the standard symbols and live values. Drag parts in, move and turn them, and they move in 3D at once.

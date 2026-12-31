@@ -422,6 +422,31 @@ def survey(scene):
     tree.touching = json.dumps(sorted(rows))
 
 
+def wanted(net, tree, have):
+    """{pair of node names: {node name: its side}} of what is connected, by touch or by a link. have: {part: its node}"""
+    want = {}
+    for pair, sides in _touching(tree).items():
+        nodes = [tree.nodes.get(n) for n in pair]
+        if all(n and n.part for n in nodes):
+            a, b = (n.part for n in nodes)
+            cut = any(c.target == y for x, y in ((a, b), (b, a)) for c in x.flow_part.cuts)
+            if _touches(net, a, b) and not cut:
+                want[pair] = sides
+    for obj, node in have.items():
+        if model.connect_mode(obj, net) == 'TOUCH':
+            continue
+        for item in obj.flow_part.links:
+            other = have.get(item.target)
+            if other and other != node and model.connect_mode(item.target, net) != 'TOUCH' \
+                    and set(model.domains(obj)) & set(model.domains(item.target)):
+                pair = frozenset((node.name, other.name))
+                near = want.get(pair, {})
+                want[pair] = {
+                    n.name: near.get(n.name, 'AUTO') if end == 'AUTO' else end
+                    for n, end in ((node, item.end), (other, item.target_end))}
+    return want
+
+
 def pull(scene, measure=False):
     """Make the tree show the parts and connections of the scene."""
     tree, net = scene.flow_net.tree, scene.flow_net
@@ -446,26 +471,7 @@ def pull(scene, measure=False):
                 new.append(have[obj])
         if measure or new:
             survey(scene)
-        want = {}
-        for pair, sides in _touching(tree).items():
-            nodes = [tree.nodes.get(n) for n in pair]
-            if all(n and n.part for n in nodes):
-                a, b = (n.part for n in nodes)
-                cut = any(c.target == y for x, y in ((a, b), (b, a)) for c in x.flow_part.cuts)
-                if _touches(net, a, b) and not cut:
-                    want[pair] = sides
-        for obj, node in have.items():
-            if model.connect_mode(obj, net) == 'TOUCH':
-                continue
-            for item in obj.flow_part.links:
-                other = have.get(item.target)
-                if other and other != node and model.connect_mode(item.target, net) != 'TOUCH' \
-                        and set(model.domains(obj)) & set(model.domains(item.target)):
-                    pair = frozenset((node.name, other.name))
-                    near = want.get(pair, {})
-                    want[pair] = {
-                        n.name: near.get(n.name, 'AUTO') if end == 'AUTO' else end
-                        for n, end in ((node, item.end), (other, item.target_end))}
+        want = wanted(net, tree, have)
         _rewire(tree, want)
         if new:
             place(tree, new, everything=len(new) == len(have))

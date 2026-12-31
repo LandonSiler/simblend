@@ -2,7 +2,7 @@
 
 Adds fish, biofilters and plants to the tanks of SimBlend.
 
-It comes with SimBlend 0.43.0 and is on from the start. You can turn it off in the **Sim Config** tab. If you have the older separate add-on, press
+It comes with SimBlend 0.44.0 and is on from the start. You can turn it off in the **Sim Config** tab. If you have the older separate add-on, press
 **Move Over** there.
 
 ## Use

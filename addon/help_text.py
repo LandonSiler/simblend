@@ -21,6 +21,7 @@ SETTINGS = {
     'auto_mesh': ('BUILD', "A part that you add in the Network tab gets a simple 3D model at once.", "Turn it off if you want to use your own models.", "Make a 3D Model for New Parts"),
     # the Schematic page
     'sheet_lock': ('TABLE', "Parts and wires on the Schematic page lie on the lines of the grid, and wires turn only at right angles.", "Turn it off to shape wires freely."),
+    'sheet_snap': ('TARGET', "Which spot of a part goes onto the grid of the Schematic page when you move it.", "Choose Corners or Terminals for parts of odd sizes, such as solar panels."),
     'sheet_grid': ('RULER', "The distance between two lines of the grid on the Schematic page, in the units of your scene.", "Make it smaller for small parts, larger for the pipes of a house."),
     # electricity
     'contact_ohms': ('LINKS', "Every place where two parts touch holds the current back a little, as a real plug or clamp does. The unit is ohm.",
