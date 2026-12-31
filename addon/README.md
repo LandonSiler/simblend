@@ -1,4 +1,4 @@
-# SimBlend 0.37.0
+# SimBlend 0.38.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.37.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.38.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -832,12 +832,23 @@ The **Structure** tab shows how much of their strength beams, columns, slabs and
 The list at the left has five pages, with all pieces and how hard they work below them:
 
 - **Results** shows the bending, the forces and the numbers of the piece that you click.
-- **Add a Piece** has columns, beams, slabs, walls, loads and two examples. A click builds one onto the selected piece: a beam lies down on a column, a
+- **Add a Piece** begins with **Stock Sizes**: pick one from the list or type a part of its name, set the length and add it. Every size is the real one, so a 2x4 is
+  1.5 x 3.5 in. It keeps the length that you set, wherever it goes. Below are columns, beams, slabs, walls, loads and two examples. A click builds one onto the selected piece: a beam lies down on a column, a
   column goes below a beam or slab with the length that fits, and everything else stands on top. **Goes Where It Fits** at the top switches to the 3D
   cursor instead. **My Own Meshes** takes the meshes that you selected in the 3D view.
-- **Selected Piece** changes its material, size, loads and joints, duplicates it, leaves it out or deletes it.
+- **Selected Piece** changes its material, size, loads and joints, duplicates it, leaves it out or deletes it. **Size** swaps a beam or column for another one
+  that is sold. It keeps its length, its direction and the place of its foot or underside, and lumber stays the kind of wood that it is.
 - **Theory Materials** holds printed plastics: what was measured, its sources, and your own test results.
 - **Settings** holds what is shown, what counts as a load, the ground and the accuracy.
+
+**Snap Builder**, at the top of both pages, brings pieces in line. While you move one with the mouse, the 3D view shows in blue what it lines up with and in pink
+where it will be. When you let go, it goes there: first face to face, then edge to edge, then corner to corner. What lies on something stays on it, and the
+ground counts too. Undo takes back only the last bit, a second undo the whole move. **Snaps From** sets how close it has to be. A turned piece has no
+parallel faces, so it goes by its nearest corner. Places that you type into the sidebar are left alone.
+
+The sizes come from PS 20 for dry lumber, ANSI 117 for western glued beams, the AISC Manual for W shapes and square tubes, and ASME B36.10 for schedule 40 pipe. The
+round corners of rolled steel are left out, so a beam weighs up to 2% less than its name says. Posts of 6x6 and larger are not in the list, because other strengths
+are published for them.
 
 Pieces that touch are joined. What stands on the ground is held by it, as a column on its footing.
 

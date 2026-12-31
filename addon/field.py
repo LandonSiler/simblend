@@ -132,9 +132,11 @@ class FLOW_OT_field(bpy.types.Operator):
             else:
                 now.update(text="", at=0)
                 kept.pop(now['key'], None)
-                done = now['done']
+                done, run = now['done'], now['run']
                 if done and (text.strip() or now['blank']):
                     done(text)
+                if run != now['run']:       # it has ended, or another field has begun
+                    return self._end(context)
                 _redraw()
                 return {'RUNNING_MODAL'}
         elif event.type == 'BACK_SPACE':

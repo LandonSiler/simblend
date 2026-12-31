@@ -89,24 +89,207 @@ def number(x):
     return f"{x:,.0f}" if x >= 100 else f"{x:,.1f}" if x >= 10 else f"{x:,.2f}"
 
 
-def _boards(key, size, times):
-    """A beam or a deck of boards that are sold by the piece, or None."""
-    table, long = BOARDS[key], size[0] / FOOT
-    wide, thick = size[1] / INCH, nominal(size[2] / INCH)
+def feet(long):
+    """4 ft, or 3 ft 2-1/4 in: a length as it is marked for a cut, to 1/16 in."""
+    marks = round(long * 192)
+    whole, inches = divmod(marks, 192)
+    whole_in, rest = divmod(inches, 16)
+    part = ""
+    if rest:
+        n = 16
+        while rest % 2 == 0:
+            rest, n = rest // 2, n // 2
+        part = f"{rest}/{n}"
+    inch = (f"{whole_in}-{part}" if whole_in and part else part or (str(whole_in) if whole_in else ""))
+    return f"{whole} ft" + (f" {inch} in" if inch else "") if whole or not inch else f"{inch} in"
+
+
+LENGTHS = 8, 10, 12, 14, 16, 20          # ft that lumber is sold in, where only a price for a board foot is known
+SLACK = 0.001                           # ft, for the rounding of numbers only. Pieces are rounded to 1/16 in before
+
+
+def boards(piece, typed=0.0, times=1.0):
+    """How a piece is made of boards from a shop: (nominal size, how many side by side, length in ft, {length of a board: dollars}), or None."""
+    key = piece['material']
+    price, size = LIST.get(key), sorted(piece['size'], reverse=True)
+    if price is None or price.unit != 'BF' or not typed and key not in BOARDS:
+        return None
+    long, wide, thick = round(size[0] / FOOT * 192) / 192, size[1] / INCH, nominal(size[2] / INCH)
     if thick is None:
         return None
     many, names = 1, (thick, nominal(wide))
-    if names not in table:
+    if names[1] is None or not typed and names not in BOARDS[key]:
         if thick != 2 or wide < 12.5:
             return None
         many, names = math.ceil(wide / 5.5 - 0.02), (2, 6)          # a deck: 2x6 boards side by side
-    row = table[names]
-    stock = next((s for s in sorted(row) if s >= long - 0.05), None)
-    title = f"{names[0]}x{names[1]}"
-    if stock is None:
-        last = max(row)
-        return Cost(many, "board", many * row[last] / last * long * times, f"{many} x {title}, {long:.1f} ft. Longer than the shop has, so by the foot")
-    return Cost(many, "board", many * row[stock] * times, f"{many} x {title}, {stock} ft long")
+    if typed:
+        return names, many, long, {n: typed * n * names[0] * names[1] / 12 for n in LENGTHS}
+    return names, many, long, {n: v * times for n, v in BOARDS[key][names].items()}
+
+
+def _patterns(kinds, have, room, kerf):
+    """Every way to fill a board with the first kind of piece and as many others as fit: tuples of how many of each."""
+    out, n = [], len(kinds)
+
+    def fill(k, left, some):
+        if k == n:
+            if not any(some[j] < have[j] and kinds[j] + kerf <= left + 1e-9 for j in range(n)):       # nothing more would fit
+                out.append(tuple(some))
+            return
+        most = min(have[k], int((left + 1e-9) / (kinds[k] + kerf)) if kinds[k] + kerf > 0 else have[k])
+        for count in range(most, 0 if k == first else -1, -1):
+            fill(k + 1, left - count * (kinds[k] + kerf), [*some, count])
+    first = next(k for k in range(n) if have[k])
+    fill(0, room + kerf, [])                            # the last piece needs no cut after it
+    return out
+
+
+def _solve(kinds, need, stock, kerf, few):
+    """The cheapest boards, or with few the fewest: [(length of the board, pattern)]. None if there are too many ways to try them all."""
+    best, tries = {(0,) * len(kinds): ((0, 0), None, None)}, [0]
+    order = sorted(stock)
+
+    def rank(dollars, count):
+        return (count, dollars) if few else (dollars, count)
+
+    def look(have):
+        if have in best:
+            return best[have][0]
+        found = None
+        for long in order:
+            for some in _patterns(kinds, have, long + SLACK, kerf):
+                tries[0] += 1
+                if tries[0] > 12000:
+                    raise OverflowError
+                rest = look(tuple(a - b for a, b in zip(have, some)))
+                one = rank(round(stock[long], 4), 1)
+                value = round(rest[0] + one[0], 4), round(rest[1] + one[1], 4)
+                if found is None or value < found[0]:
+                    found = value, long, some
+        best[have] = found
+        return found[0]
+    try:
+        look(tuple(need))
+    except (OverflowError, RecursionError):
+        return None
+    out, have = [], tuple(need)
+    while any(have):
+        _value, long, some = best[have]
+        out.append((long, some))
+        have = tuple(a - b for a, b in zip(have, some))
+    return out
+
+
+def _greedy(kinds, need, stock, kerf, few):
+    """For very many different pieces: board after board, the one with the least money for each foot in use."""
+    have, out = list(need), []
+    while any(have):
+        found = None
+        for long in sorted(stock):
+            some, left = [0] * len(kinds), long + SLACK + kerf
+            first = next(k for k, n in enumerate(have) if n)
+            if kinds[first] + kerf > left + 1e-9:
+                continue
+            for k, kind in enumerate(kinds):            # the longest first
+                some[k] = min(have[k], int((left + 1e-9) / (kind + kerf)))
+                left -= some[k] * (kind + kerf)
+            used = sum(a * b for a, b in zip(some, kinds))
+            value = (-used if few else stock[long] / used), stock[long]
+            if found is None or value < found[0]:
+                found = value, long, tuple(some)
+        out.append(found[1:])
+        have = [a - b for a, b in zip(have, found[2])]
+    return out
+
+
+_plans = {}
+
+
+def shop(kinds, need, stock, kerf=0.0, few=False):
+    """The boards to buy for pieces of these lengths (ft, the longest first): ([(length of the board, how many pieces of each length)],
+    whether no other choice is better, because all were tried).
+    stock: {length: dollars}, long enough for every piece. kerf: what a saw cut takes, in ft."""
+    key = tuple(kinds), tuple(need), tuple(sorted(stock.items())), round(kerf, 6), few
+    if key not in _plans:
+        if len(_plans) > 200:
+            _plans.clear()
+        found = _solve(*key[:2], dict(stock), kerf, few)
+        sure = found is not None
+        if not sure:
+            other = min(stock, key=lambda n: (stock[n] / n))       # a second try with the best length alone, if all pieces fit in it
+            some = [_greedy(kinds, need, dict(stock), kerf, few)]
+            if other + SLACK >= kinds[0]:
+                some.append(_greedy(kinds, need, {other: stock[other]}, kerf, few))
+            found = min(some, key=lambda plan: (len(plan), sum(stock[n] for n, _s in plan)) if few else (sum(stock[n] for n, _s in plan), len(plan)))
+        _plans[key] = found, sure
+    return _plans[key]
+
+
+def buy(rows, kerf=0.0):
+    """What to buy for all pieces that are cut from boards. rows: [(piece, typed, times)], kerf in ft.
+    [{'material', 'names', 'cuts': [(length of the board, dollars, [(name, ft)])], 'cost', 'sure': whether nothing is cheaper, 'alone': one board for each piece, 'few': (cost, {length: count}) or None}]"""
+    groups = {}
+    for piece, typed, times in rows:
+        found = boards(piece, typed, times)
+        if found is None or found[2] > max(found[3]) + SLACK:
+            continue
+        names, many, long, stock = found
+        one = groups.setdefault((piece['material'], names), (stock, []))
+        one[1].extend([(long, piece['name'])] * many)
+    out = []
+    for (material, names), (stock, pieces) in groups.items():
+        by = {}
+        for long, name in pieces:
+            by.setdefault(long, []).append(name)
+        kinds = sorted(by, reverse=True)
+        need = [len(by[k]) for k in kinds]
+        (plan, sure), (few, _sure) = shop(kinds, need, stock, kerf), shop(kinds, need, stock, kerf, True)
+        left, cuts = {k: list(v) for k, v in by.items()}, []
+        for long, some in sorted(plan, key=lambda row: (-row[0], [-n for n in row[1]])):
+            cuts.append((long, stock[long], [(left[k].pop(0), k) for k, n in zip(kinds, some) for _ in range(n)]))
+        cost_, other = sum(c[1] for c in cuts), sum(stock[n] for n, _s in few)
+        out.append({'material': material, 'names': names, 'cuts': cuts, 'sure': sure, 'cost': cost_, 'alone': sum(min(v for n, v in stock.items() if n + SLACK >= k) * len(by[k]) for k in kinds),
+                    'few': (other, tally(n for n, _s in few)) if len(few) < len(plan) else None})
+    return sorted(out, key=lambda g: -g['cost'])
+
+
+def tally(lengths):
+    """{length: how many}, the longest first."""
+    some = list(lengths)
+    return {n: some.count(n) for n in sorted(set(some), reverse=True)}
+
+
+def shares(groups):
+    """{name of a piece: (dollars, its length, {length of a board: how many it is cut from}, size)}. What is left over of a board is shared by its pieces."""
+    out = {}
+    for g in groups:
+        for long, dollars, pieces in g['cuts']:
+            used = sum(k for _n, k in pieces)
+            for name, k in pieces:
+                value, _k, froms, _names = out.get(name, (0.0, k, {}, None))
+                out[name] = value + dollars * k / used, k, {**froms, long: froms.get(long, 0) + 1}, g['names']
+    return out
+
+
+def shared(found):
+    """The Cost of a piece from shares()."""
+    dollars, long, froms, names = found
+    many = sum(froms.values())
+    boards_ = " and ".join(f"{'an' if n in {8, 18} else 'a'} {n} ft board" if many == 1 else f"{n} ft boards" for n in froms)
+    return Cost(many, "board", dollars, f"{f'{many} x ' if many > 1 else ''}{names[0]}x{names[1]}, {feet(long)} long, cut from {boards_}")
+
+
+def _boards(piece, typed, times):
+    """A piece alone, of boards that are sold by the piece, or None."""
+    found = boards(piece, typed, times)
+    if found is None:
+        return None
+    names, many, long, stock = found
+    fits = next((n for n in sorted(stock) if n + SLACK >= long), None)
+    if fits is None:
+        last = max(stock)
+        return Cost(many, "board", many * stock[last] / last * long, f"{many} x {names[0]}x{names[1]}, {feet(long)} long. Longer than the shop has, so by the foot")
+    return shared((many * stock[fits], long, {fits: many}, names))
 
 
 def cost(piece, typed=0.0, times=1.0):
@@ -119,7 +302,7 @@ def cost(piece, typed=0.0, times=1.0):
     each = typed or (price.value * times if price.value is not None else None)
     if unit == 'BF':
         if not typed and key in BOARDS:
-            found = _boards(key, size, times)
+            found = _boards(piece, 0.0, times)
             if found:
                 return found
         count, names = board_feet(size)

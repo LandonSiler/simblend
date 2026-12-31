@@ -9,6 +9,8 @@ from .guide import CYAN, INK, SOFT, WARM, WHITE, _mix
 
 TINTS = {'COLOR', 'COLOR_GAMMA'}
 GREEN, GREY = (0.1, 0.68, 0.5), (0.6, 0.68, 0.76)
+# The one list that is open in a view: its id, how far it is scrolled, what was typed, and where its line was drawn last
+drops = views.Own({'open': None, 'at': 0.0, 'text': "", 'spot': None}, ())
 
 
 def _subtype(prop):
@@ -32,6 +34,28 @@ def _is_added(key):
 def _added(_key):
     from . import added
     return added
+
+
+def close_list():
+    drops.update(open=None, spot=None, at=0.0, text="")
+    if field.now['key'] and field.now['key'][:2] == ('DROP', views.key()):
+        field.now['closed'] = None
+        field.stop()
+
+
+def matches(groups, text):
+    """The choices of a list that have all the words in their name, note or group: [(group, [choice])]."""
+    words = text.lower().replace(",", " ").split()
+    out = [(title, [c for c in some if all(w in f"{title} {c[0]} {c[1]}".lower() for w in words)]) for title, some in groups]
+    return [row for row in out if row[1]]
+
+
+def choices(own, key, name, title=None):
+    """The line DROP for a setting that is a choice."""
+    items = own.bl_rna.properties[name].enum_items
+    now_ = next((i for i in items if i.identifier == getattr(own, name)), items[0])
+    return 'DROP', (key, name), title or own.bl_rna.properties[name].name, now_.name, now_.description, \
+        [("", [(i.name, i.description, i == now_, 'PICK', (key, name, i.identifier)) for i in items])]
 
 
 def meaning(key, own, prop):
@@ -77,6 +101,7 @@ class Form:
     def panels(self, front, plans, key, wide, ui, region, view):
         """What guide.columns() draws, from [(title, small title, icon, color, lines)] and the width of a column."""
         size, step, own = 11 * ui, 16 * ui, self.own(key)
+        drops['spot'] = None
         ink, out = (*_mix(INK, SOFT, 0.35), 1), []
         for title, jp, icon, tone, rows in plans:
             made = [self.line(front, one, key, own, wide - 32 * ui, tone, ui, size, step, ink, region, view) for one in rows]
@@ -177,6 +202,18 @@ class Form:
                 front.icon('MINUS', a + 7.5 * ui, low + 7.5 * ui, 9 * ui, (*INK, 1))
                 front.spot(a, low, a + 24 * ui, low + 24 * ui, 'TEST_DROP', one[1])
             return step + (12 + 14 * len(lines)) * ui, paint
+        if kind == 'DROP':                  # one of many: (id, title, what is chosen, a note about it, [(group, [(text, note, whether it is on, action, what)])])
+            return self.dropdown(front, one, wide, tone, ui, size, step, region, view)
+        if kind == 'FEW':                   # numbers that belong together, side by side with their names above: (title, [(setting, name)])
+            each = wide / max(len(one[2]), 2)
+
+            def paint(x, y, _right):
+                front.text(x, y - step + 2 * ui, one[1], size, (*INK, 1), True)
+                for k, (name, short) in enumerate(one[2]):
+                    a = x + k * each
+                    front.text(a + 2 * ui, y - step - 13 * ui, front.fit(short, 9.5 * ui, each - 10 * ui), 9.5 * ui, (*SOFT, 1))
+                    self.small(front, a, y - step - 47 * ui, each - 8 * ui, own, name, (key, name), tone, ui, size, region, view)
+            return step + 58 * ui, paint
         if kind == 'CHIPS':                 # ready-made choices: (title, [(text, whether it is on, action, what)])
             rows, x, y = [], 0.0, 0
             for text, on, action, what in one[2]:
@@ -303,6 +340,94 @@ class Form:
                 front.text(x + pad + 14 * ui, low - (k + 1) * 13 * ui + 3 * ui, line, 9.5 * ui, (*_mix(tone, INK, 0.62), 1))
             front.box(x + pad, y - whole + 7 * ui, x + wide, y - whole + 7.8 * ui, (*tone, 0.16))
         return whole, paint
+
+    def dropdown(self, front, one, wide, tone, ui, size, step, region, view):
+        """A line that opens a list to search in."""
+        _k, name, title, value, note, groups = one
+        small = front.wrap(note, 9.5 * ui, wide) if note else []
+        head = step + 6 * ui if title else 2 * ui
+
+        def paint(x, y, _right):
+            if title:
+                front.text(x, y - step + 2 * ui, title, size, (*INK, 1), True)
+            top = y - head
+            low, on, lit = top - 28 * ui, drops['open'] == name, self.lit(('DROP', name))
+            if on:
+                drops['spot'] = x, low, x + wide, top, view, tone, groups, ui
+                spot = x, low, x + wide - 34 * ui, top
+                field.now['box'] = region.x + spot[0], region.y + max(low, view[0]), region.x + spot[2], region.y + min(top, view[1])
+                field.draw(front, spot, ui, ('DROP', views.key(), name), "", 11)
+                if not field.text_of(('DROP', views.key(), name)):
+                    front.text(x + 18 * ui, low + 10 * ui, "Type to search", size, (*SOFT, 0.8))
+            else:
+                front.box(x, low, x + wide, top, (*_mix(WHITE, tone, 0.18 * lit), 1), 13 * ui, (*tone, 0.6 + 0.4 * lit))
+                front.box(x + 11 * ui, low + 10 * ui, x + 14 * ui, low + 18 * ui, (*tone, 1), 1.5 * ui)
+                front.text(x + 22 * ui, low + 10 * ui, front.fit(value, size, wide - 54 * ui, 0, True), size, (*INK, 1), True)
+                front.spot(x, low, x + wide, top, 'DROP', name)
+            front.icon('DOWN', x + wide - 22 * ui, low + 10 * ui, 9 * ui, (*_mix(tone, INK, 0.35), 1))
+            for k, line in enumerate(small):
+                front.text(x, low - (k + 1) * 13 * ui - 2 * ui, line, 9.5 * ui, (*SOFT, 1))
+        return head + 28 * ui + 13 * ui * len(small) + 11 * ui, paint
+
+    def overlay(self, pen):
+        """The open list, over everything else on the page."""
+        if drops['open'] is None:
+            return
+        if drops['spot'] is None:               # its line is gone
+            close_list()
+            return
+        x0, low, x1, top, view, tone, groups, ui = drops['spot']
+        text = field.text_of(('DROP', views.key(), drops['open']))
+        if text != drops['text']:
+            drops.update(text=text, at=0.0)
+        rows = []
+        for title, some in matches(groups, text):
+            rows += ([(title, None)] if title else []) + [(None, c) for c in some]
+        each, pad = 25 * ui, 7 * ui
+        under, over = low - view[0] - 10 * ui, view[1] - top - 10 * ui
+        down = under >= min(over, 8 * each)
+        count = min(max(int(((under if down else over) - 2 * pad) / each), 2), 12, max(len(rows), 1))
+        tall = count * each + 2 * pad
+        y1 = low - 5 * ui if down else top + 5 * ui + tall
+        y0 = y1 - tall
+        if drops['at'] is None:                 # it opens at what is chosen
+            drops['at'] = float(next((k for k, (_t, c) in enumerate(rows) if c and c[2]), 0) - count // 2)
+        drops['at'] = min(max(drops['at'], 0.0), float(max(len(rows) - count, 0)))
+        first = int(drops['at'] + 0.5)
+        pen.box(x0 - 4 * ui, y0 - 5 * ui, x1 + 4 * ui, y1 + 2 * ui, (*tone, 0.12), 14 * ui)
+        pen.box(x0, y0, x1, y1, (*WHITE, 1), 11 * ui, (*tone, 0.9))
+        pen.fan([(x0 + 5 * ui, y0 + 3 * ui), (x1 - 5 * ui, y0 + 3 * ui), (x1 - 5 * ui, y1 - 3 * ui), (x0 + 5 * ui, y1 - 3 * ui)], (*tone, 0.02), low=(*tone, 0.12))
+        pen.spot(x0, y0, x1, y1, 'LIST', drops['open'])
+        if not rows:
+            pen.text(x0 + 14 * ui, y1 - pad - 17 * ui, "Nothing with these words", 11 * ui, (*SOFT, 1))
+        right = x1 - (18 if len(rows) > count else 10) * ui
+        for k, (title, one) in enumerate(rows[first:first + count]):
+            high = y1 - pad - k * each
+            if title:
+                end = pen.text(x0 + 14 * ui, high - 17 * ui, title.upper(), 8 * ui, (*_mix(tone, INK, 0.35), 1), True, apart=1.1 * ui)
+                pen.box(end + 10 * ui, high - 14.5 * ui, right, high - 13.7 * ui, (*tone, 0.3))
+                continue
+            name, note, on, action, what = one
+            lit = max(self.lit((action, what)), 0.0)
+            if on or lit > 0.01:
+                pen.box(x0 + 6 * ui, high - each + 1 * ui, right, high - 1 * ui, (*tone, 0.85 if on else 0.2 * lit), 9 * ui)
+            shown = pen.fit(name, 11 * ui, right - x0 - 26 * ui, 0, on)
+            pen.text(x0 + 16 * ui, high - 16.5 * ui, shown, 11 * ui, (*(WHITE if on else INK), 1), on)
+            a = x0 + 28 * ui + pen.wide(shown, 11 * ui, 0, on)
+            if note and right - a > 70 * ui:
+                pen.text(a, high - 16 * ui, pen.fit(note, 9 * ui, right - a - 8 * ui), 9 * ui, (*(WHITE if on else SOFT), 1))
+            pen.spot(x0 + 6 * ui, high - each, right, high, action, what)
+        if len(rows) > count:
+            long = (tall - 2 * pad) * count / len(rows)
+            at = y1 - pad - (tall - 2 * pad - long) * first / (len(rows) - count)
+            pen.box(x1 - 10 * ui, at - long, x1 - 7 * ui, at, (*tone, 0.7), 1.5 * ui)
+
+    def wheel(self, pen, spot, rows):
+        """Scroll the open list. Returns whether the mouse is over it."""
+        if drops['open'] is None or pen is None or not any(s[4] == 'LIST' and s[0] <= spot[0] <= s[2] and s[1] <= spot[1] <= s[3] for s in pen.spots):
+            return False
+        drops['at'] = (drops['at'] or 0.0) + rows
+        return True
 
     def leads(self, front, one, wide, tone, ui, size, step):
         """A line that leads to another page, or to a part: (symbol, title, note, action, what)."""
@@ -510,7 +635,16 @@ class Form:
 
     def click(self, action, what):
         """Does what a switch, a choice, a number or its plus and minus ask for. Returns whether it was one of them."""
-        if action == 'FLIP':
+        if action == 'LIST':                # beside the choices of an open list
+            return True
+        was = drops['open']
+        if was is not None:                 # any click ends it. What was clicked still counts
+            close_list()
+        if action == 'DROP':
+            if was != what:
+                self.leave()
+                self.open_list(what)
+        elif action == 'FLIP':
             self.put(*what, not getattr(self.own(what[0]), what[1]))
         elif action == 'PICK':
             self.put(*what)
@@ -533,8 +667,33 @@ class Form:
         own = self.own(what[2][0])
         return float(bool(own and getattr(own, what[2][1], False)))
 
+    def open_list(self, name):
+        key, view = ('DROP', views.key(), name), views.key()
+        field.kept.pop(key, None)
+        drops.update(open=name, at=None, text="", spot=None)
+
+        def done(text):                     # Enter takes the first one
+            found = matches(drops['spot'][6], text) if drops['spot'] else []
+            if found:
+                _name, _note, _on, action, what = found[0][1][0]
+                close_list()
+                self.act(action, what)
+
+        def closed():
+            views.back(view)
+            field.kept.pop(key, None)
+            if drops['open'] == name:
+                drops.update(open=None, spot=None)
+        field.begin(key, done, closed=closed)
+
+    def act(self, action, what):
+        """What a click on that would do. A page with actions of its own puts its click here."""
+        self.click(action, what)
+
     def leave(self):
         """Keep what is being typed on this page."""
+        if drops['open'] is not None:
+            close_list()
         if field.now['key'] and field.now['key'][:2] == (self.name, views.key()):
             self.finish()
 

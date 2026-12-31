@@ -6,9 +6,9 @@ import time
 import bpy
 import numpy as np
 
-from . import added, guide, holo, loads, masses, theory, theory_page, views
+from . import added, guide, holo, loads, masses, stock, theory, theory_page, views
 from .canvas import Canvas, margins, stencil
-from .forms import Form
+from .forms import Form, choices
 from .guide import CYAN, INK, SOFT, WARM, WHITE, _mix, _smooth
 from .pace import timed, touch
 
@@ -56,8 +56,9 @@ def _changed():
 
 
 STEPS = {'thick_in': 0.05, 'thick_mm': 0.5, 'broke_lb': 1, 'broke_kg': 0.5, 'load_lb': 1, 'load_kg': 0.5, 'sag_in': 0.01, 'sag_mm': 0.5, 'long_in': 0.5, 'long_mm': 10, 'wide_in': 0.125, 'wide_mm': 1, 'long_ft': 1, 'long_m': 0.25, 'wide_ft': 1, 'wide_m': 0.25, 'deep_in': 0.5, 'deep_mm': 10, 'area_psf': 10, 'area_kpa': 0.5, 'line_plf': 50, 'line_knm': 1,
-         'mass_lb': 100, 'mass_kg': 50, 'force_lb': 100, 'force_kn': 0.5, 'side': 5, 'side_angle': 15, 'level': 0.1, 'bend': 10}
+         'mass_lb': 100, 'mass_kg': 50, 'force_lb': 100, 'force_kn': 0.5, 'side': 5, 'side_angle': 15, 'level': 0.1, 'bend': 10, 'stock_ft': 1, 'stock_m': 0.25, 'reach_in': 1, 'reach_cm': 2}
 form = Form('LOADS', _ease, _own, _changed, say, STEPS, lambda key: key in {'ALL', 'ONE'})
+form.act = lambda action, what: click(bpy.context, action, what)
 
 
 def _keep(pen, part, key, paint):
@@ -615,9 +616,11 @@ def _glyph(pen, key, x, y, size, tone):
     pen.icon({'WEIGHT': 'UPDATE', 'PUSH': 'AMPS', 'FRAME': 'BUILD', 'STAND': 'VOLUME'}.get(key, 'CHECK'), x - s * 0.8, y - s * 0.8, size * 0.8, (*ink, 1))
 
 
-def _shelf(back, pen, room, ui):
-    """All there is to add, as cards. A click builds it onto the selected piece."""
+def _shelf(back, pen, room, ui, region):
+    """All there is to add: sizes that are sold at any length, and below them cards. A click builds a card onto the selected piece."""
     x0, y0, x1, y1 = room
+    s = bpy.context.scene.flow_loads
+    above = _forms(back, pen, room, ui, region, 'ALL', _stock_plans(s, s.metric)) + 20 * ui
     ui *= _grow(room, ui)
     edge, gap = guide_edge(x0, x1, ui), 12 * ui
     groups = [(title, [(key, name, line, 'MAKE', key) for key, name, line in rows]) for title, _icon, rows in loads.SHELF]
@@ -625,7 +628,7 @@ def _shelf(back, pen, room, ui):
                                   ('OWN', "My Own Meshes", "The ones that you selected", 'USE', "")]))
     count = max(int((x1 - x0 - 2 * edge + gap) / (225 * ui)), 1)
     each, tall = min((x1 - x0 - 2 * edge - gap * (count - 1)) / count, 300 * ui), 64 * ui
-    y, order = y1 - 14 * ui + now['cards'], 0
+    y, order = y1 - 14 * ui + now['cards'] - above, 0
     for (title, rows), tone in zip(groups, TONES):
         y -= 14 * ui
         if y0 - 20 * ui < y < y1 + 20 * ui:
@@ -650,6 +653,7 @@ def _shelf(back, pen, room, ui):
             pen.spot(a, max(low, y0), a + each, min(high, y1), action, what)
         y -= math.ceil(len(rows) / count) * (tall + gap) + 6 * ui
     now['far'] = max(y1 + now['cards'] - y - (y1 - y0) + 8 * ui, 0.0)
+    added.more(pen, x1, y0, now['cards'] < 1 and now['far'] > 1, ui)
     _slide(pen, x1, y0, y1, now['cards'], now['far'], ui)
 
 
@@ -662,51 +666,111 @@ def guide_edge(x0, x1, ui):
     return min(max((x1 - x0) * 0.04, 24 * ui), 90 * ui)
 
 
-def _material(l, metric):
-    """The main list, which has allowed values from building codes, and Theory below it."""
+def _material(l):
+    """The list of all materials: those with allowed values from building codes, the user's own plastics, and Theory."""
     scene = bpy.context.scene
-    main = [(masses.MATERIALS[k].name, l.material == k, 'PICK', ('ONE', 'material', k)) for k in masses.ORDER]
+    groups = {}
+    for k in masses.ORDER:
+        m = masses.MATERIALS[k]
+        groups.setdefault({'Mineral': "Concrete and masonry"}.get(m.group, m.group), []).append((m.name, m.note, l.material == k, 'MATERIAL', k))
+    tested = []
     for one in scene.flow_loads.proved.split():
         key, _colon, way = one.partition(":")
         if key in theory.PLASTICS:
             plastic = theory.PLASTICS[key]
-            main.append((f"{plastic.name}, tested, {plastic.ways[int(way)][0].lower()}", l.material == key and l.way == int(way), 'MADE_OF', (key, int(way))))
+            tested.append((f"{plastic.name}, tested, {plastic.ways[int(way)][0].lower()}", "Proved by your own tests", l.material == key and l.way == int(way), 'MADE_OF', (key, int(way))))
+    if tested:
+        groups["Tested by you"] = tested
+    groups["Theory, 3D printed plastic"] = [(p.name, "Measured, but without rules from a building code", l.material == k, 'MATERIAL', k) for k, p in theory.PLASTICS.items()]
     printed = l.material in theory.PLASTICS
-    out = [("Material", "材料", 'STATE', TONES[0], [('CHIPS', "With published rules", main)] + ([] if printed else [('TEXT', masses.MATERIALS[l.material].note + ".")])),
-           ("Theory", "理論", 'BOOK', TONES[5], [('CHIPS', "Printed plastic", [(p.name, l.material == k, 'PICK', ('ONE', 'material', k)) for k, p in theory.PLASTICS.items()]),
-            ('TEXT', "Measured, but without rules from a building code. Results are a range from a weak to a strong print.")])]
-    return out + ([theory_page.piece(scene, l, metric, TONES[5])] if printed else [])
+    name = theory.PLASTICS[l.material].name if printed else masses.MATERIALS[l.material].name
+    note = "Measured, but without rules from a building code. Results are a range from a weak to a strong print." if printed else masses.MATERIALS[l.material].note + "."
+    return 'DROP', 'material', "Material", name, note, list(groups.items())
+
+
+def _dims(size, metric):
+    """The real size in words."""
+    if not metric:
+        return size.note
+    a, b = (round(v * 1000) for v in stock.span(size))
+    return f"{a} mm across" if size.kind in {'PIPE', 'ROUND'} else f"{a} x {b} mm"
+
+
+def _sizes(chosen, action, metric):
+    """The groups of the list of sizes that are sold."""
+    return [(f.name, [(s.name, _dims(s, metric), chosen == s.key, action, s.key) for s in stock.of(f.key)]) for f in stock.FAMILIES.values()]
+
+
+def _next_sizes(size, action):
+    """Buttons for the next smaller and larger size."""
+    some = [(way, stock.next_to(size.key, way)) for way in (-1, 1)]
+    return [(stock.SIZES[k].name, 'MINUS' if way < 0 else 'PLUS', action, k) for way, k in some if k]
+
+
+def _stock_plans(s, metric):
+    """Above the cards of new pieces: a size that is sold, at any length, and how new pieces are placed."""
+    size = stock.SIZES.get(s.stock) or stock.SIZES['LUMBER:2x4']
+    family = stock.FAMILIES[size.family]
+    lengths = [(f"{n} ft" if not metric else f"{n * masses.FOOT:.2f} m", abs(s.stock_long - n * masses.FOOT) < 1e-4, 'STOCK_LONG', n) for n in family.lengths]
+    return [("Stock Sizes", "規格材", 'RULER', TONES[1], [
+                ('DROP', 'stock_new', "Size", size.title, _dims(size, metric), _sizes(size.key, 'STOCK_NEW', metric)),
+                ('CHIPS', f"Other {family.name.lower()}", [(o.name, o.key == size.key, 'STOCK_NEW', o.key) for o in stock.of(size.family)])]),
+            ("Length", "長さ", 'TARGET', TONES[2], [('SET', 'stock_m' if metric else 'stock_ft'), ('CHIPS', "Common lengths", lengths), ('SET', 'stock_stands'),
+                ('ACT', [(f"Add {size.title}", 'PLUS', 'STOCK_ADD', "")])]),
+            ("Placing", "配置", 'LINKS', TONES[3], [('SET', 'snap')] + ([('SET', 'reach_cm' if metric else 'reach_in')] if s.snap else []) + [('SET', 'place')])]
 
 
 def _edit_plans(obj, b, metric):
-    """The panels of the selected object."""
+    """The panels of the selected object. What belongs together is in one panel."""
     l, u = obj.flow_load, lambda us, si: ('SET', si if metric else us)
     p = next((p for p in b.solid if p.name == obj.name), None) if b else None
     tank = l.use == 'NONE' and obj.type == 'MESH' and obj.flow_part.role == 'TANK'
-    plans = []
     if l.use == 'NONE' and not tank:
         return [("Not part of the structure yet", "追加", 'PLUS', CYAN, [('TEXT', f"{obj.name} carries nothing and weighs on nothing."), ('ACT', [("Use It", 'CHECK', 'USE', "")])])]
-    if l.use in {'AUTO', 'BEAM', 'PLATE'}:
-        plate = p.kind == 'PLATE' if p else l.use == 'PLATE'
+    solid = l.use in {'AUTO', 'BEAM', 'PLATE'}
+    acts = [("Duplicate", 'COPY', 'COPY', ""), ("Leave It Out", 'BACK', 'OUT', ""), ("Delete", 'WARNING', 'DELETE', "")] \
+        + ([("Same for All Selected", 'CHECK', 'SAME', "")] if len(bpy.context.selected_objects) > 1 else [])
+    plans = []
+    if solid:
+        plate = p.kind == 'PLATE' if p else l.use == 'PLATE' or l.use == 'AUTO' and not loads.is_bar(obj)
         small = max(obj.dimensions) * (bpy.context.scene.unit_settings.scale_length or 1.0) < 0.9
-        size = [u('long_in', 'long_mm') if small else u('long_ft', 'long_m')] + ([u('wide_in', 'wide_mm') if small else u('wide_ft', 'wide_m'), u('deep_in', 'deep_mm')] if plate else [])
-        plans += _material(l, metric)
-        plans.append(("Size", "寸法", 'TARGET', TONES[1], size + ([('TEXT', "A column keeps its foot where it is. To move it, use the 3D view.")] if p and p.stands else [])))
-        plans.append(("What it carries", "荷重", 'WEIGHT', TONES[2], [('SET', 'floor'), u('area_psf', 'area_kpa')] if plate else [u('line_plf', 'line_knm')]))
+        rows = [_material(l)]
+        if plate:
+            names = (('long_mm', 'wide_mm') if small else ('long_m', 'wide_m')) + ('deep_mm',) if metric else (('long_in', 'wide_in') if small else ('long_ft', 'wide_ft')) + ('deep_in',)
+            unit = lambda name: name.split("_")[1]
+            rows.append(('FEW', "Size", [(name, f"{word}, {unit(name)}") for name, word in zip(names, ("Length", "Width", "Thickness"))]))
+            sold = stock.thick(l.material, masses.MATERIALS[l.material].group if l.material in masses.MATERIALS else "")
+            if sold:
+                deep = loads._sizes(obj)[2][1] / masses.INCH
+                rows.append(('CHIPS', "Common thickness", [(f"{stock._part(v)} in" if not metric else f"{v * 25.4:.0f} mm", abs(deep - v) < 0.01 * v, 'THICK', v) for v in sold]))
+        else:
+            if loads.is_bar(obj):
+                size = loads.stock_of(obj)
+                sides = [v / masses.INCH for _k, v in loads._sizes(obj)[1:]]
+                own = f"{sides[1] * 25.4:.0f} x {sides[0] * 25.4:.0f} mm" if metric else f"{sides[1]:.3g} x {sides[0]:.3g} in"
+                rows.append(('DROP', 'stock', "Size", size.title if size else "A size of its own", _dims(size, metric) if size else own, _sizes(size.key if size else None, 'STOCK', metric)))
+                if size:
+                    rows.append(('ACT', _next_sizes(size, 'STOCK')))
+            rows.append(u('long_in', 'long_mm') if small else u('long_ft', 'long_m'))
+        plans.append(("Material and Size", "材料", 'STATE', TONES[0], rows))
+        if l.material in theory.PLASTICS:
+            plans.append(theory_page.piece(bpy.context.scene, l, metric, TONES[5]))
+        plans.append(("What It Carries", "荷重", 'WEIGHT', TONES[2], [choices(l, 'ONE', 'floor'), u('area_psf', 'area_kpa')] if plate else [u('line_plf', 'line_knm')]))
     elif l.use == 'PUSH':
         plans.append(("Push", "荷重", 'AMPS', TONES[2], [u('force_lb', 'force_kn'), ('TEXT', "It pushes the way its arrow points. Turn it in the 3D view.")]))
-    elif l.use == 'WEIGHT' or tank:
-        plans.append(("Empty tank" if tank else "Weight", "荷重", 'WEIGHT', TONES[2], [u('mass_lb', 'mass_kg')] + ([('TEXT', "The fluid in it is added by itself.")] if tank else [])))
+    else:
+        plans.append(("Empty Tank" if tank else "Weight", "荷重", 'WEIGHT', TONES[2], [u('mass_lb', 'mass_kg')] + ([('TEXT', "The fluid in it is added by itself.")] if tank else [])))
     if not tank:
-        plans.append(("Actions", "操作", 'NEXT', TONES[4], [('ACT', [("Duplicate", 'COPY', 'COPY', ""), ("Leave It Out", 'BACK', 'OUT', ""), ("Delete", 'WARNING', 'DELETE', "")]
-                        + ([("Same for All Selected", 'CHECK', 'SAME', "")] if len(bpy.context.selected_objects) > 1 else []))]))
-    if l.use in {'AUTO', 'BEAM', 'PLATE'}:
-        plans.append(("How it is joined", "接合", 'LINKS', TONES[3], [('SET', 'pinned'), ('SET', 'use')]))
+        plans.append(("In the Structure", "接合", 'LINKS', TONES[3], ([choices(l, 'ONE', 'use', "Carries As"), ('SET', 'pinned')] if solid else []) + [('ACT', acts)]))
     return plans + added.panels('STRUCTURE', 'EDIT')
 
 
+def _snap_button(s):
+    return "Snap Builder Is On" if s.snap else "Snap Builder", 'LINKS', 'SNAP', "", s.snap
+
+
 def _forms(body, front, room, ui, region, key, plans):
-    """Settings in columns."""
+    """Settings in columns. Returns how much room they take."""
     x0, y0, x1, y1 = room
     ui *= _grow(room, ui)
     edge, gap = guide_edge(x0, x1, ui), 16 * ui
@@ -717,6 +781,7 @@ def _forms(body, front, room, ui, region, key, plans):
     tall = guide.columns(body, front, rows, x0 + edge, wide, gap, count, y0, y1, now['clock'] - now['opened'], now['cards'], ui)
     now['far'] = max(tall + 24 * ui - (y1 - y0), 0.0)
     _slide(front, x1, y0, y1, now['cards'], now['far'], ui)
+    return tall
 
 
 @timed("Structure")
@@ -752,12 +817,12 @@ def draw():
     body, front, box = Canvas(ui), Canvas(ui), None
     if view == 'NEW':
         title, line = "Add a Piece", loads.whereto(context)
-        buttons = [("Goes Where It Fits" if scene.flow_loads.place == 'FIT' else "Goes to the 3D Cursor", 'TARGET', 'PLACE', "", False)]
+        buttons = [_snap_button(scene.flow_loads), ("Goes Where It Fits" if scene.flow_loads.place == 'FIT' else "Goes to the 3D Cursor", 'TARGET', 'PLACE', "", False)]
     elif view == 'EDIT':
         title, line = obj.name if obj else "Selected Piece", "Changes count at once. Undo works as always" if obj else "Click a piece in the list or in the 3D view"
-        buttons = [("Add a Piece", 'PLUS', 'VIEW', 'NEW', False)]
+        buttons = [_snap_button(scene.flow_loads), ("Add a Piece", 'PLUS', 'VIEW', 'NEW', False)]
         if p and obj and p.name == obj.name:
-            line = f"{p.word}. {loads.verdict(p, b)[0]}, {'not held' if p.name in b.loose else f'uses {p.use:.0%} of its {loads.limit(p)}'}"
+            line = f"{p.word}. {loads.verdict(p, b)[0]}{'' if p.name in b.loose else f', uses {p.use:.0%} of its {loads.limit(p)}'}"
             buttons.append(("See Its Results", 'SPEED', 'VIEW', 'RESULT', True))
     elif view == 'THEORY':
         title, line, buttons = "Theory Materials", "Printed plastics: what was measured, where it comes from, and your own tests", []
@@ -778,14 +843,14 @@ def draw():
     page = room[0], y0, x1, bar
     if view == 'NEW':
         box = page
-        _shelf(body, front, page, ui)
+        _shelf(body, front, page, ui, region)
     elif view == 'SETUP':
         s, box = scene.flow_loads, page
         _forms(body, front, page, ui, region, 'ALL', [
             ("In the 3D view", "表示", 'STATE', TONES[0], [('SET', 'show'), ('SET', 'metric'), ('SET', 'wires'), ('SET', 'auto_bend')] + ([] if s.auto_bend else [('SET', 'bend')])),
             ("What counts", "荷重", 'WEIGHT', TONES[2], [('SET', 'own_weight'), ('SET', 'fluids'), ('SET', 'side')] + ([('SET', 'side_angle')] if s.side else [])),
             ("Ground", "地面", 'GROUND', TONES[1], [('SET', 'ground')] + ([('SET', 'soil'), ('SET', 'level')] if s.ground else [])),
-            ("Building", "精度", 'BUILD', TONES[3], [('SET', 'place'), ('SET', 'detail')]), *added.panels('STRUCTURE', 'SETUP')])
+            ("Building", "精度", 'BUILD', TONES[3], [('SET', 'snap'), ('SET', 'reach_cm' if metric else 'reach_in'), ('SET', 'place'), ('SET', 'detail')]), *added.panels('STRUCTURE', 'SETUP')])
     elif view == 'THEORY':
         box = page
         _forms(body, front, page, ui, region, 'DRAFT', theory_page.plans(scene, metric))
@@ -812,7 +877,10 @@ def draw():
         body.draw(1.2, clip=box)
         front.draw(1.4, clip=box)
     pen.draw(1.4)
-    pen.spots = front.spots + pen.spots
+    over = Canvas(ui)
+    form.overlay(over)
+    over.draw(1.3)
+    pen.spots = front.spots + pen.spots + over.spots
     _canvas[region.as_pointer()] = pen
 
 
@@ -917,6 +985,32 @@ def click(context, action, what):
         elif action == 'USE':
             bpy.ops.flow_sim.load_use('INVOKE_DEFAULT', True, kind='AUTO')
             go('RESULT')
+        elif action == 'MATERIAL':
+            obj = _object()
+            if obj:
+                loads.dye(obj, what)
+                _changed()
+        elif action == 'STOCK':
+            bpy.ops.flow_sim.load_swap('INVOKE_DEFAULT', True, kind=what)
+            say(f"{stock.SIZES[what].title} now, with the same length")
+        elif action == 'THICK':
+            bpy.ops.flow_sim.load_swap('INVOKE_DEFAULT', True, thick=what * masses.INCH)
+        elif action == 'STOCK_NEW':
+            old, new = stock.SIZES.get(s.stock), stock.SIZES[what]
+            s.stock = what
+            if not old or old.family != new.family:
+                family = stock.FAMILIES[new.family]
+                s.stock_long, s.stock_stands = family.long * masses.FOOT, family.stands
+        elif action == 'STOCK_LONG':
+            s.stock_long = what * masses.FOOT
+        elif action == 'STOCK_ADD':
+            form.leave()
+            before = loads.anchor(context)
+            bpy.ops.flow_sim.load_add('INVOKE_DEFAULT', True, kind=s.stock, long=s.stock_long, up='STANDS' if s.stock_stands else 'LIES')
+            say(f"{stock.SIZES[s.stock].title} added" + (f". {before.name} is still selected" if before and loads.anchor(context) == before else " and selected"))
+        elif action == 'SNAP':
+            s.snap = not s.snap
+            say("Move a piece close to another one, and it lines up when you let go" if s.snap else "Pieces stay where you put them")
         elif action == 'PLACE':
             s.place = 'CURSOR' if s.place == 'FIT' else 'FIT'
         elif action in {'COPY', 'OUT', 'DELETE'}:
@@ -1028,7 +1122,7 @@ class FLOW_OT_structure_watch(bpy.types.Operator):
         kind = event.type
         if kind in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN'}:
             move = 90 * context.preferences.system.ui_scale * (1 if kind == 'WHEELDOWNMOUSE' else -1)
-            if added.roll(now, spot, move):
+            if form.wheel(pen, spot, (event.mouse_y - event.mouse_prev_y) / 25 if kind == 'TRACKPADPAN' else 3 * (1 if kind == 'WHEELDOWNMOUSE' else -1)) or added.roll(now, spot, move):
                 self.area.tag_redraw()
                 return {'RUNNING_MODAL'}
             which = 'goal' if spot[0] < now['side'] else 'aim'

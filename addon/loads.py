@@ -11,7 +11,7 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from mathutils import Matrix, Vector
 
-from . import building, masses, pace, statics, theory
+from . import building, masses, pace, statics, stock, theory
 from .masses import FOOT, INCH, LB, PSF
 
 G = 9.80665
@@ -79,6 +79,7 @@ class FlowLoad(bpy.types.PropertyGroup):
     material: EnumProperty(name="Material", default='STEEL', update=_touch,
                            items=[(k, masses.MATERIALS[k].name, masses.MATERIALS[k].note, 0, list(masses.MATERIALS).index(k)) for k in masses.ORDER]
                            + [(k, p.name, p.about, 0, 100 + n) for n, (k, p) in enumerate(theory.PLASTICS.items())])
+    stock: StringProperty()                             # the size that it was made with. It counts only while the mesh still has it
     way: IntProperty(name="How It Is Printed", min=0, max=9, update=_touch)
     grade: EnumProperty(name="Count With", default='LOW', update=_touch, items=(
         ('LOW', "Weaker Print", "The lower end of what was measured. Colors and bending in the 3D view follow this choice"),
@@ -249,6 +250,12 @@ def prove(scene, key, way, on, save=True):
     now['touched'] = True
 
 
+def _snapped():
+    from . import snap
+    snap.rest(bpy.context.scene)
+    redraw()
+
+
 def _switch(self, _context):
     now['touched'] = True
     if not self.show:
@@ -262,6 +269,16 @@ class FlowLoads(bpy.types.PropertyGroup):
     place: EnumProperty(name="New Pieces Go", default='FIT', items=(
         ('FIT', "Where They Fit", "A beam lies down on the selected column, a column goes below the selected beam or slab and gets as long as it has to be"),
         ('CURSOR', "At the 3D Cursor", "Where you put the 3D cursor")))
+    stock: StringProperty(default='LUMBER:2x4')         # the next piece from the list of sizes
+    stock_long: FloatProperty(default=8 * FOOT, min=0.01, max=300.0)
+    stock_ft: FloatProperty(name="Length (ft)", description="It gets exactly this long", **_measured('stock_long', FOOT))
+    stock_m: FloatProperty(name="Length (m)", description="It gets exactly this long", **_measured('stock_long', 1))
+    stock_stands: BoolProperty(name="Stands Upright", default=False, description="On for a post or column, off for a beam or joist")
+    snap: BoolProperty(name="Snap Builder", default=False, update=lambda s, c: _snapped(),
+                       description="A piece that you move lines up with the pieces near it: first their faces, then edges, then corners. It happens when you let go")
+    reach: FloatProperty(name="Snaps From (m)", default=6 * INCH, min=0.001, max=5.0)
+    reach_in: FloatProperty(name="Snaps From (in)", description="How close a face, edge or corner has to be", **_measured('reach', INCH))
+    reach_cm: FloatProperty(name="Snaps From (cm)", description="How close a face, edge or corner has to be", **_measured('reach', 0.01))
     tests: CollectionProperty(type=FlowTest)
     draft: PointerProperty(type=FlowTest)
     proved: StringProperty()                            # plastics with enough of the user's results, as "PLA:0 PETG:1"
@@ -747,6 +764,9 @@ def tick():
         if scene is None or bpy.context.mode != 'OBJECT' or now['busy']:
             return 0.3
         at = time.perf_counter()
+        if scene.flow_loads.snap:
+            from . import snap
+            snap.rest(scene)
         if now['job'] is not None:
             if now['touched'] and at - now['start'] > 1:            # what it works on is out of date, and the end is not near
                 now['job'] = None
@@ -790,6 +810,9 @@ def _go_on():
 def _on_change(scene, depsgraph):
     if now['busy']:
         return
+    if scene.flow_loads.snap:
+        from . import snap
+        snap.follow(scene, depsgraph)
     for u in depsgraph.updates:
         thing = u.id
         if isinstance(thing, bpy.types.Object):
@@ -891,6 +914,11 @@ PROFILES = {
     'PRINT': ("Printed Bar", _box(1, 0.5), None, 8 / 12, False, 'PLA'),
     'PILLAR': ("Concrete Column 12x12", _box(12, 12), None, 10, True, 'CONCRETE'),
 }
+# The same sizes in the list of what is sold
+SAME = {'W12': 'W:W12x26', 'W8': 'W:W8x31', 'TUBE': 'HSS:4x4x1/4', 'JOIST': 'LUMBER:2x10', 'POST': 'LUMBER:4x4', 'GLULAM': 'GLULAM:5x12', 'PILLAR': 'CONCRETE:12x12'}
+for _size in stock.SIZES.values():
+    _family = stock.FAMILIES[_size.family]
+    PROFILES[_size.key] = (_size.title, *stock.outline(_size), _family.long, _family.stands, _family.material)
 FLATS = {'SLAB': ("Concrete Slab", (16 * FOOT, 12 * FOOT, 6 * INCH), 'CONCRETE'), 'WALL': ("Brick Wall", (12 * FOOT, 8 * INCH, 9 * FOOT), 'BRICK'),
          'DECK': ("Wood Deck", (12 * FOOT, 8 * FOOT, 1.5 * INCH), 'FIR'), 'PLATE': ("Steel Plate", (4 * FOOT, 4 * FOOT, 0.375 * INCH), 'MILD'),
          'TILE': ("Printed Plate", (6 * INCH, 6 * INCH, 0.25 * INCH), 'PLA')}
@@ -906,13 +934,14 @@ SHELF = (
 )
 
 
-def profile_mesh(name, outline, hole, long, stands):
-    """A bar of that outline. It lies along X or stands along Z, with its middle at the origin."""
+def profile_mesh(name, outline, hole, long, stands, spot=None):
+    """A bar of that outline. It lies along X or stands along Z, with its middle at the origin. spot(x, y, z): where a corner goes instead."""
+    spot = spot or ((lambda x, y, z: (-z, y, x)) if stands else (lambda x, y, z: (x, y, z)))
     n, rings = len(outline), [outline] + ([hole] if hole else [])
     points, faces = [], []
     for ring in rings:
         for x in (-long / 2, long / 2):
-            points += [(-z, y, x) if stands else (x, y, z) for y, z in ring]
+            points += [spot(x, y, z) for y, z in ring]
     for k, ring in enumerate(rings):
         a, b = 2 * n * k, 2 * n * k + n
         for i in range(n):
@@ -952,9 +981,10 @@ def _put(context, name, mesh, at, use, material=None, **more):
     return obj
 
 
-def bar(context, key, at, long=None, name=None, turn=0.0, **more):
-    title, outline, hole, feet, stands, material = PROFILES[key]
-    obj = _put(context, name or title, profile_mesh(title, outline, hole, long or feet * FOOT, stands), at, 'AUTO', material, **more)
+def bar(context, key, at, long=None, name=None, turn=0.0, stands=None, **more):
+    title, outline, hole, feet, up, material = PROFILES[key]
+    obj = _put(context, name or title, profile_mesh(title, outline, hole, long or feet * FOOT, up if stands is None else stands), at, 'AUTO', material, **more)
+    obj.flow_load.stock = SAME.get(key, key if key in stock.SIZES else "")
     obj.rotation_euler.z = turn
     return obj
 
@@ -965,6 +995,87 @@ def flat(context, size, material, at, name, use='AUTO', **more):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(points, [], [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)])
     return _put(context, name, mesh, at, use, material, **more)
+
+
+_SPANS = {k: sorted(stock.span(s), reverse=True) for k, s in stock.SIZES.items()}
+
+
+def stock_of(obj):
+    """The size from the list that a bar has now, or None if it has one of its own."""
+    if obj.type != 'MESH' or obj.flow_load.use not in {'AUTO', 'BEAM'}:
+        return None
+    load, sides = obj.flow_load, [v for _k, v in _sizes(obj)[1:]]
+
+    def has(key, part):
+        return all(abs(a - b) <= part * b for a, b in zip(sides, _SPANS[key]))
+    if load.stock in stock.SIZES:
+        return stock.SIZES[load.stock] if has(load.stock, 0.015) else None
+    if len(obj.data.vertices) != 8 or load.material not in masses.MATERIALS:            # a plain box, as in files from before the list
+        return None
+    group = masses.MATERIALS[load.material].group
+    return next((s for s in stock.SIZES.values() if s.kind == 'BAR' and stock.FAMILIES[s.family].group == group and has(s.key, 0.01)), None)
+
+
+def is_bar(obj):
+    if obj.type != 'MESH' or obj.flow_load.use not in {'AUTO', 'BEAM'} or not obj.data.vertices:
+        return False
+    long, wide, _deep = (v for _k, v in _sizes(obj))
+    return long > 2.5 * wide
+
+
+def swap(obj, key):
+    """Give a bar another size from the list. It keeps its length and direction, and the place of its foot or underside."""
+    size, old = stock.SIZES[key], stock_of(obj)
+    family = stock.FAMILIES[size.family]
+    unit = bpy.context.scene.unit_settings.scale_length or 1.0
+    rows, m = _sizes(obj), obj.matrix_world.to_3x3()
+    along, long = rows[0]
+    (a, first), (b, second) = rows[1:]                  # the deeper side first
+    if first < 1.03 * second:                           # a square tells nothing: the one that points up, or for a post as new ones stand
+        ups = {k: abs(m.col[k].normalized().z) for k in (a, b)}
+        deep = max(ups, key=ups.get) if max(ups.values()) > 0.5 else {0: 2, 1: 2, 2: 0}[along]
+    else:
+        deep = a
+    wide = a + b - deep
+    corners = [Vector(c) for c in obj.bound_box]
+    middle = [(min(c[k] for c in corners) + max(c[k] for c in corners)) / 2 for k in range(3)]
+    scale = [max(abs(v), 1e-9) * unit for v in m.to_scale()]
+    ring, hole = stock.outline(size)
+
+    def spot(x, y, z):
+        out = [0.0] * 3
+        out[along], out[wide], out[deep] = x, y, z
+        return tuple(v / s + c for v, s, c in zip(out, scale, middle))
+    mesh, was = profile_mesh(size.title, ring, hole, long, False, spot), obj.data
+    for one in was.materials:
+        mesh.materials.append(one)
+    spans = stock.span(size)
+    before = dict(rows)
+    obj.data = mesh
+    if was.users == 0:
+        bpy.data.meshes.remove(was)
+    for k, span in ((wide, spans[0]), (deep, spans[1])):
+        way = m.col[k].normalized()
+        if abs(way.z) > 0.7:                            # what lies keeps its underside
+            obj.matrix_world.translation += way * (span - before[k]) / 2 / unit * (1 if way.z > 0 else -1)
+    load = obj.flow_load
+    if old and old.title in obj.name:
+        obj.name = obj.name.split(".")[0].replace(old.title, size.title)
+    elif old and f" {old.name}" in obj.name:
+        obj.name = obj.name.split(".")[0].replace(f" {old.name}", f" {size.name}")
+    group = masses.MATERIALS[load.material].group if load.material in masses.MATERIALS else None
+    if (old.family != size.family) if old else (group != family.group or group == 'Metal'):
+        dye(obj, family.material)
+    load.stock = key
+    now['touched'] = True
+
+
+def dye(obj, material, way=None):
+    """Make a piece of that material, also in the color of the 3D view."""
+    obj.flow_load.material = material
+    if way is not None:
+        obj.flow_load.way = way
+    obj.color = (*(theory.PLASTICS.get(material) or masses.MATERIALS[material]).color, 1)
 
 
 def _room(obj, unit):
@@ -981,14 +1092,16 @@ def anchor(context):
     return obj
 
 
-def fit(context, key):
-    """Where a new piece belongs: (middle of its foot in meters, its length, the size of a slab or None, turned by 90 degrees, whether the selected piece stays selected)."""
+def fit(context, key, exact=None, upright=None):
+    """Where a new piece belongs: (middle of its foot in meters, its length or the size of a slab or None, turned by 90 degrees, whether the selected piece stays selected).
+    exact: a length in meters that it keeps, whatever it is built onto. upright: whether it stands, if not as usual."""
     s, unit = context.scene.flow_loads, context.scene.unit_settings.scale_length or 1.0
     context.view_layer.update()
     a, level = anchor(context), s.level * unit
     boxes = [_room(o, unit) for o in members(context.scene) if o.type == 'MESH' and len(o.data.vertices)]
     if key in PROFILES:
         _title, ring, _hole, feet, stands, _material = PROFILES[key]
+        feet, stands = exact / FOOT if exact else feet, stands if upright is None else upright
         wide, deep = max(y for y, _z in ring) * 2, max(z for _y, z in ring) * 2
         size = np.array([deep, wide, feet * FOOT] if stands else [feet * FOOT, wide, deep])
     elif key in FLATS:
@@ -1018,12 +1131,12 @@ def fit(context, key):
                 spots = [(mid[0] - x, mid[1]), (mid[0] + x, mid[1])] if along else [(mid[0], mid[1] - y), (mid[0], mid[1] + y)]
             else:
                 spots = [(mid[0] + i * x, mid[1] + j * y) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-            if low[2] - level > 0.3:
+            if low[2] - level > 0.3 and (not exact or abs(low[2] - level - exact) < 0.01):
                 under = low[2] - level
                 found = first([(*p, level) for p in spots], np.array([*size[:2], under - 0.01]))
                 if found is not None:
                     return found, under, False, True
-            else:
+            elif low[2] - level <= 0.3:
                 found = first([(*p, high[2]) for p in spots], size)
                 if found is not None:
                     return found, None, False, True
@@ -1049,8 +1162,10 @@ def fit(context, key):
                         others.append((float(np.linalg.norm(m - mid)), m, d))
                 for far, m, d in sorted(others, key=lambda row: row[0]):
                     turned = abs(m[1] - mid[1]) > abs(m[0] - mid[0])
-                    long = far + (span[1] + d[1] if turned else span[0] + d[0]) / 2
-                    spot = ((m[0] + mid[0]) / 2, (m[1] + mid[1]) / 2, high[2])
+                    whole = far + (span[1] + d[1] if turned else span[0] + d[0]) / 2
+                    long = exact or whole
+                    k, spot = int(turned), [(m[0] + mid[0]) / 2, (m[1] + mid[1]) / 2, high[2]]
+                    spot[k] += (long - whole) / 2 * (1 if m[k] > mid[k] else -1)       # flush with the selected column
                     if free(spot, np.array([size[1], long, size[2]]) if turned else np.array([long, *size[1:]])):
                         return spot, long, turned, False
                 foot[0] = low[0] + size[0] / 2
@@ -1077,35 +1192,35 @@ def whereto(context, key='W12'):
     return f"New pieces are built onto {a.name}: columns below it or on it, all else on top"
 
 
-def make(context, key):
+def make(context, key, exact=None, upright=None):
     """One new piece, where it fits or at the 3D cursor, standing on the ground if it can. Returns it, and whether the old one stays selected."""
     if context.scene.flow_loads.place == 'CURSOR':
-        return _make(context, key), False
-    foot, long, turned, stays = fit(context, key)
+        return _make(context, key, exact, upright), False
+    foot, long, turned, stays = fit(context, key, exact, upright)
     if key in PROFILES:
         row = PROFILES[key]
-        long = long or row[3] * FOOT
-        tall = long if row[4] else 2 * max(z for _y, z in row[1])
-        return bar(context, key, Vector(foot) + Vector((0, 0, tall / 2)), long, turn=math.pi / 2 if turned else 0.0), stays
+        long, stands = exact or long or row[3] * FOOT, row[4] if upright is None else upright
+        tall = long if stands else 2 * max(z for _y, z in row[1])
+        return bar(context, key, Vector(foot) + Vector((0, 0, tall / 2)), long, turn=math.pi / 2 if turned else 0.0, stands=stands), stays
     if key in FLATS and long:
         return flat(context, long, FLATS[key][2], Vector(foot) + Vector((0, 0, long[2] / 2)), FLATS[key][0]), stays
     unit, cursor = context.scene.unit_settings.scale_length or 1.0, context.scene.cursor
     old = cursor.location.copy()
     cursor.location = Vector(foot) / unit
     try:
-        return _make(context, key), stays
+        return _make(context, key, exact, upright), stays
     finally:
         cursor.location = old
 
 
-def _make(context, key):
+def _make(context, key, exact=None, upright=None):
     unit = context.scene.unit_settings.scale_length or 1.0
     at = Vector(context.scene.cursor.location) * unit
     if key in PROFILES:
         row = PROFILES[key]
-        long = row[3] * FOOT
-        tall = long if row[4] else 2 * max(z for _y, z in row[1])
-        return bar(context, key, at + Vector((0, 0, tall / 2)))
+        long, stands = exact or row[3] * FOOT, row[4] if upright is None else upright
+        tall = long if stands else 2 * max(z for _y, z in row[1])
+        return bar(context, key, at + Vector((0, 0, tall / 2)), long, stands=stands)
     if key in FLATS:
         title, size, material = FLATS[key]
         return flat(context, size, material, at + Vector((0, 0, size[2] / 2)), title)
@@ -1173,10 +1288,18 @@ class FLOW_OT_load_add(_InObjectMode, bpy.types.Operator):
     bl_label = "Add to the Structure"
     bl_description = "Add a beam, column, slab, wall or load. It goes onto or below the selected piece, or to the 3D cursor"
     kind: StringProperty(default='W12', options={'HIDDEN'})
+    long: FloatProperty(name="Length", default=0.0, min=0.0, options={'HIDDEN', 'SKIP_SAVE'}, description="In meters. 0 for as long as it fits")
+    up: EnumProperty(items=(('USUAL', "As Usual", ""), ('STANDS', "Stands", ""), ('LIES', "Lies", "")), options={'HIDDEN', 'SKIP_SAVE'})
 
     def execute(self, context):
+        if self.kind not in {*PROFILES, *FLATS, 'WEIGHT', 'PUSH'}:
+            self.report({'ERROR'}, f"There is no piece {self.kind}")
+            return {'CANCELLED'}
         before = anchor(context)
-        obj, stays = make(context, self.kind)
+        obj, stays = make(context, self.kind, self.long or None, {'USUAL': None, 'STANDS': True, 'LIES': False}[self.up])
+        if context.scene.flow_loads.snap and context.scene.flow_loads.place == 'CURSOR':
+            from . import snap
+            snap.settle(context, [obj])
         if not (stays and before):                      # else the next column goes below its other end
             _select(context, [obj])
         now['touched'] = True
@@ -1211,6 +1334,32 @@ class FLOW_OT_load_use(_InObjectMode, bpy.types.Operator):
             return {'CANCELLED'}
         for o in found:
             o.flow_load.use = self.kind
+        return {'FINISHED'}
+
+
+class FLOW_OT_load_swap(_InObjectMode, bpy.types.Operator):
+    bl_idname = "flow_sim.load_swap"
+    bl_label = "Change the Size"
+    bl_description = "Give the selected beams and columns another size that is sold. They keep their length"
+    kind: StringProperty(options={'HIDDEN'})
+    thick: FloatProperty(default=0.0, min=0.0, options={'HIDDEN', 'SKIP_SAVE'})       # m, for slabs and walls
+
+    def execute(self, context):
+        some = [o for o in context.selected_objects if o.type == 'MESH' and o.flow_load.use in {'AUTO', 'BEAM', 'PLATE'}]
+        if self.thick:
+            some = [o for o in some if not is_bar(o)]
+            for o in some:
+                _resize(o, 2, self.thick)
+        elif self.kind in stock.SIZES:
+            some = [o for o in some if is_bar(o)]
+            for o in some:
+                swap(o, self.kind)
+        else:
+            some = []
+        if not some:
+            self.report({'ERROR'}, "Select a beam or a column first" if not self.thick else "Select a slab or a wall first")
+            return {'CANCELLED'}
+        now['touched'] = True
         return {'FINISHED'}
 
 
@@ -1275,7 +1424,7 @@ class FLOW_MT_load_add(bpy.types.Menu):
             col.operator("flow_sim.load_example", text=name, icon='PRESET').kind = key
 
 
-CLASSES = (FlowLoad, FlowTest, FlowLoads, FLOW_OT_load_add, FLOW_OT_load_example, FLOW_OT_load_use, FLOW_OT_load_copy, FLOW_OT_load_do, FLOW_MT_load_add)
+CLASSES = (FlowLoad, FlowTest, FlowLoads, FLOW_OT_load_add, FLOW_OT_load_example, FLOW_OT_load_use, FLOW_OT_load_swap, FLOW_OT_load_copy, FLOW_OT_load_do, FLOW_MT_load_add)
 _handles = []
 
 

@@ -159,6 +159,12 @@ SETTINGS = {
     'soil': ('GROUND', "What the ground is made of. Soft ground gives way.", "Matters for beams and slabs that lie on the ground."),
     'level': ('GROUND', "How high the ground lies in your scene.", ""),
     'place': ('PLUS', "Where a new piece is put.", ""),
+    'snap': ('LINKS', "A piece that you move lines up with the ones near it: faces first, then edges, then corners. You see it in the 3D view, and it happens when you let go.", "Turn it off to leave a small gap on purpose.", "Snap Builder"),
+    'reach_in': ('RULER', "How close a face, edge or corner has to be to line up.", "Lower it when pieces jump to the wrong place."),
+    'reach_cm': ('RULER', "How close a face, edge or corner has to be to line up.", "Lower it when pieces jump to the wrong place."),
+    'stock_ft': ('RULER', "The piece gets exactly this long, wherever it goes.", ""),
+    'stock_m': ('RULER', "The piece gets exactly this long, wherever it goes.", ""),
+    'stock_stands': ('ARROWS', "On, it stands as a post or column. Off, it lies as a beam or joist.", ""),
     ('LOADS', 'detail'): ('TARGET', "How finely each piece is divided to work it out.", "Choose Coarse if it takes long, Fine for exact slabs.", "Accuracy"),
     # a piece of a structure
     ('PIECE', 'use'): ('BUILD', "How it carries. Beam or Slab is decided by the shape of the mesh.", "Change it only if the piece is taken for the wrong thing.", "Carries As"),

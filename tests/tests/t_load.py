@@ -23,7 +23,7 @@ f=S.objects['Stand Beam'].flow_load; f.area_psf=40; ok('units',abs(f.area_kpa-1.
 f.floor='HOME'; ok('floor preset',abs(f.area_psf-40)<1e-3); f.floor='NONE'
 S.objects['Stand Post'].location.x+=3; b=L.work(S); ok('moved post stands alone',b.ok); report(b)
 S.flow_loads.place="CURSOR"
-for k in (*L.PROFILES,*L.FLATS,'WEIGHT','PUSH'): bpy.ops.flow_sim.load_add(kind=k)
+for k in (*(q for q in L.PROFILES if ':' not in q),*L.FLATS,'WEIGHT','PUSH'): bpy.ops.flow_sim.load_add(kind=k)
 b=L.work(S); ok('all kinds',b.ok,L.now['fault']); report(b)
 u,s=b.use,b.frame.u.copy(); L.now['key']=None; L.now['touched']=True; n=0; most=0; t0=time.time()
 while (L.now['touched'] or L.now['job']) and time.time()-t0<100:

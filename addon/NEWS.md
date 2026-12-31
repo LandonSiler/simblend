@@ -1,5 +1,14 @@
 # What is new
 
+## 0.38.0
+- Cost: pieces shorter than a board show their own length. Two 4 ft pieces used to be listed as two 8 ft ones.
+- Cost has a Buying List: the cheapest set of boards for all lumber pieces, and which piece is cut from which board. Two 4 ft pieces come from one 8 ft board, and six from two 12 ft or three 8 ft boards, whichever costs less. Lost in Each Cut sets how much length the saw takes away.
+- Add a Piece starts with stock sizes: lumber from 2x4 to 4x12, glued beams, steel beams, tubes and pipes, aluminum tubes and concrete columns, at their real sizes and at the length that you choose.
+- Selected Piece has a list to change the size of a placed piece, for example a 2x4 into a 2x6. It keeps its length, its direction and its foot. Slabs and walls have common thicknesses.
+- Materials, sizes and uses are lists that you can search. Click, type a few letters and press Enter.
+- Selected Piece is shorter: material and size, what it carries, and how it is joined, in one panel each.
+- Snap Builder: turn it on, and a piece that you move lines up with the pieces near it by faces, edges and corners. The 3D view shows where it will go before you let go.
+
 ## 0.37.0
 - The Oscilloscope explains itself while there is nothing to measure. Three cards show how direct current, alternating current and fast switching look as a line, and each builds an example and shows its signals.
 

@@ -19,13 +19,14 @@ _now = {'thread': None, 'answer': None, 'table': None, 'asked': 0.0, 'fault': ""
 
 
 class Settings(bpy.types.PropertyGroup):
-    waste: FloatProperty(name="Waste (%)", default=0.0, min=0.0, max=100.0, description="Added for what is cut off or breaks. Many builders count 5 to 10")
+    waste: FloatProperty(name="Waste (%)", default=0.0, min=0.0, max=100.0, description="Added for what breaks or is cut wrong. What is left over of a board is already counted")
+    kerf: FloatProperty(name="Lost in Each Cut (in)", default=0.0, min=0.0, max=1.0, precision=4, description="How much length the saw takes away at each cut. Most blades take 1/8 in, which is 0.125")
     tax: FloatProperty(name="Sales Tax (%)", default=0.0, min=0.0, max=50.0)
     fresh: BoolProperty(name="Keep Prices Up to Date", default=False, description="Ask for the indexes by itself, once a week, while you look at the Cost page")
 
     def page(self):
         return [('TITLE', "Prices"), ('TEXT', "The Cost page is in the Structure tab, in the menu at the left."), ('BUTTON', "Open the Cost Page", 'flow_sim.added', {'page': f"{KEY}:cost"}, ""),
-                ('SET', "waste"), ('SET', "tax"), ('SET', "fresh")]
+                ('SET', "waste"), ('SET', "kerf"), ('SET', "tax"), ('SET', "fresh")]
 
 
 for _name, _price in prices.LIST.items():
@@ -123,18 +124,21 @@ def money(x):
 
 
 def count():
-    """{'rows': [(piece, Cost, dollars with waste or None)], 'sum', 'tax', 'missing': {materials without a price}}"""
+    """{'rows': [(piece, Cost, dollars with waste or None)], 'sum', 'tax', 'missing': {materials without a price}, 'buy': what prices.buy() gives}"""
     s, known = _set(), table()['series']
-    rows, missing = [], []
+    rows, missing, pieces = [], [], []
     for piece in _api().pieces()['pieces']:
-        key = piece['material']
-        price = prices.LIST.get(key)
-        found = prices.cost(piece, own(key) if price else 0.0, prices.moved(price, known)[0] if price else 1.0)
+        price = prices.LIST.get(piece['material'])
+        pieces.append((piece, own(piece['material']) if price else 0.0, prices.moved(price, known)[0] if price else 1.0))
+    groups = prices.buy(pieces, s.kerf / 12)
+    parts = prices.shares(groups)
+    for piece, typed, times in pieces:
+        found = prices.shared(parts[piece['name']]) if piece['name'] in parts else prices.cost(piece, typed, times)
         rows.append((piece, found, None if found.value is None else found.value * (1 + s.waste / 100)))
         if found.value is None and piece['label'] not in missing:
             missing.append(piece['label'])
     whole = sum(v for _p, _c, v in rows if v is not None)
-    return {'rows': rows, 'sum': whole, 'tax': whole * s.tax / 100, 'missing': missing}
+    return {'rows': rows, 'sum': whole, 'tax': whole * s.tax / 100, 'missing': missing, 'buy': groups}
 
 
 def _used(key):
@@ -162,6 +166,45 @@ def _about(key):
 
 # ---- the page and the panel
 
+def _wood(group):
+    return f"{group['names'][0]}x{group['names'][1]}"
+
+
+def _lengths(some):
+    return ", ".join(f"{many} x {long} ft" for long, many in some.items())
+
+
+def _cut(long, pieces, kerf):
+    """How one board is cut up, in words."""
+    parts = {}
+    for name, k in pieces:
+        parts.setdefault(k, []).append(name)
+    text = ", ".join(f"{len(names)} x {prices.feet(k)} ({', '.join(dict.fromkeys(names))})" for k, names in parts.items())
+    left = long - sum(k for _n, k in pieces) - kerf * (len(pieces) - 1)
+    return text + (f". {prices.feet(left)} left over" if left > 1 / 24 else ". Nothing left over")
+
+
+def _buying(groups, kerf):
+    """The lines of the buying list."""
+    out = [('TITLE', "Buying List", 'CHECK', "購入")]
+    for g in groups:
+        out.append(('ITEM', f"{prices.LIST[g['material']].name}, {_wood(g)}", f"Buy {_lengths(prices.tally(c[0] for c in g['cuts']))}", money(g['cost']), None))
+        plans = {}
+        for long, _dollars, pieces in g['cuts']:                    # boards that are cut the same way in one line
+            plans.setdefault((long, tuple(k for _n, k in pieces)), []).append(pieces)
+        for (long, _ks), same in list(plans.items())[:12]:
+            out.append(('TEXT', f"{len(same)} x {long} ft: " + (_cut(long, same[0], kerf) if len(same) == 1 else f"each {_cut(long, [('', k) for _n, k in same[0]], kerf).replace(' ()', '')}")))
+        if len(plans) > 12:
+            out.append(('TEXT', f"And {len(plans) - 12} more ways to cut. Copy the List has every one."))
+        if not g['sure']:
+            out.append(('TEXT', "There are too many different lengths to try every way, so a slightly cheaper one may exist."))
+        if g['few'] and g['few'][0] > g['cost'] + 0.005:
+            out.append(('TEXT', f"With fewer boards: {_lengths(g['few'][1])} for {money(g['few'][0])}, {money(g['few'][0] - g['cost'])} more."))
+    saved = sum(g['alone'] - g['cost'] for g in groups)
+    if saved > 0.005:
+        out.append(('GOOD', f"Saves {money(saved)} against a board of its own for each piece."))
+    return out + [('FIELD', "kerf", "", "", "What the saw shaves off, 0.125 in for most blades. From the smallest loss on, two full 4 ft pieces no longer fit in one 8 ft board")]
+
 def _rows(_context):
     s, found = _set(), count()
     rows, known = found['rows'], table()
@@ -176,7 +219,10 @@ def _rows(_context):
             out.append(('WARN', f"Not counted, because it has no price yet: {', '.join(found['missing'])}. Type one below"))
         if s.tax:
             out += [('FACT', "Without tax", money(found['sum'])), ('FACT', "Tax", money(found['tax']))]
-        out += [('FIELD', "waste"), ('FIELD', "tax"), ('TITLE', "By Material", 'STATE', "材料")]
+        out += [('FIELD', "waste"), ('FIELD', "tax")]
+        if found['buy']:
+            out += _buying(found['buy'], s.kerf / 12)
+        out.append(('TITLE', "By Material", 'STATE', "材料"))
         parts = {}
         for piece, _c, value in rows:
             if value is not None:
@@ -232,6 +278,9 @@ def _click(context, what):
     elif what == 'COPY':
         found = count()
         lines = ["Piece\tMaterial\tCounted as\tUS dollars"] + [f"{p['name']}\t{p['label']}\t{c.how}\t{'' if v is None else format(v, '.2f')}" for p, c, v in found['rows']]
+        if found['buy']:
+            lines += ["", "Buy\tMaterial\tCut into\tUS dollars"]
+            lines += [f"1 x {_wood(g)}, {long} ft\t{prices.LIST[g['material']].name}\t{_cut(long, some, _set().kerf / 12)}\t{dollars:.2f}" for g in found['buy'] for long, dollars, some in g['cuts']] + [""]
         lines += [f"Tax\t\t\t{found['tax']:.2f}", f"Total\t\t\t{found['sum'] + found['tax']:.2f}"]
         context.window_manager.clipboard = "\n".join(lines)
         return "Copied. Paste it into a spreadsheet"

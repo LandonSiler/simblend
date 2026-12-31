@@ -26,7 +26,7 @@ for first,below in (('W12',2),('CONCRETE_SLAB',4)):
 S.unit_settings.scale_length=.01; clear(); a=add('W8'); b=add('W8'); c=add('W12'); r=L.work(S); ok('in cm',r.ok and not r.loose and a.dimensions.z>300,a.dimensions.z); S.unit_settings.scale_length=1
 # all kinds, each onto the last, never fail
 clear()
-for k in (*L.PROFILES,*L.FLATS,'WEIGHT','PUSH'): add(k)
+for k in (*(q for q in L.PROFILES if ':' not in q),*L.FLATS,'WEIGHT','PUSH'): add(k)
 ok('all kinds',L.work(S) is not None and L.now['fault'] in (None,''),L.now['fault'])
 # sizes
 clear(); a=add('W8'); f=a.flow_load; foot=ends(a)[0][2]; f.long_ft=14; C.view_layer.update(); ok('longer',abs(a.dimensions.z-14*.3048)<1e-3 and abs(f.long_ft-14)<1e-3 and abs(f.long_m-4.2672)<1e-3,a.dimensions.z); ok('keeps its foot',abs(ends(a)[0][2]-foot)<1e-3,ends(a)[0][2])

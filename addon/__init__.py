@@ -14,7 +14,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
 from mathutils import Matrix, Vector
 
 from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, display, examples, extend, extend_view, field, fix, geometry, grow, help_text, leads, live, loads, loads_view, look, matter, mend, \
-    model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, stepdown, styles, sun, tags, guide, start as start_page, \
+    model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, snap, stepdown, styles, sun, tags, guide, start as start_page, \
     workspace
 from .pace import timed
 
@@ -1959,6 +1959,7 @@ def register():
     extend_view.start()
     chem_view.start()
     loads.start()
+    snap.start()
     loads_view.start()
     bench_view.start()
     added.start()
@@ -1975,6 +1976,7 @@ def unregister():
     added.stop()
     bench_view.stop()
     loads_view.stop()
+    snap.stop()
     loads.stop()
     chem_view.stop()
     extend_view.stop()
