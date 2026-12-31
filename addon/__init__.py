@@ -14,7 +14,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
 from mathutils import Matrix, Vector
 
 from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, defaults, display, examples, extend, extend_view, field, fix, geometry, grow, help_text, leads, live, loads, loads_view, look, matter, mend, \
-    model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, snap, stepdown, styles, sun, tags, guide, start as start_page, \
+    model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, shine, slow, snap, stepdown, styles, sun, tags, undo, guide, start as start_page, \
     workspace
 from .pace import timed
 
@@ -59,7 +59,7 @@ FIELDS = {
                 "battery_ohms", "unrealistic"),
     'CABLE': ("metal", "diameter", "length", "ohms", "rating", "unrealistic"),
     'SWITCH': ("closed",),
-    'LOAD': ("running", "runs_on", "volts", "watts", "heats"),
+    'LOAD': ("running", "runs_on", "volts", "watts", "shines", "heats"),
     'SUPPLY': ("psi", "max_gpm", "celsius"),
     'TANK': ("capacity", "unrealistic", "fill", "gas_psi", "celsius", "sealed", "stirred", "insulated"),
     'PIPE': ("pipe_wall", "diameter", "length", "fittings", "rating",
@@ -110,6 +110,10 @@ def _chosen(self, context):
     if self.role == 'BUZZER' and not self.is_property_set("volts"):
         self.volts, self.watts = 5.0, 0.15
     _changed(self, context)
+
+
+def _lights(self, context):
+    shine.again(context.scene)
 
 
 def _changed(self, _context):
@@ -306,6 +310,8 @@ class FlowPart(bpy.types.PropertyGroup):
     cathode: EnumProperty(name="Out Electrode", default='CARBON', items=[(k, v[0], v[4]) for k, v in matter.ELECTRODES.items()])
     plate_cm2: FloatProperty(name="Electrode Area (cm2)", default=100.0, min=0.01, description="Surface of each electrode in the liquid")
     gap_cm: FloatProperty(name="Gap (cm)", default=2.0, min=0.05, description="Distance between the electrodes")
+    shines: EnumProperty(name="Gives Light", default='AUTO', items=(
+        ('AUTO', "If a Lamp", "The lamp models give light, other loads don't"), ('ON', "Yes", "Like a lamp with a filament of the same watts"), ('OFF', "No", "")), update=_lights)
     heats: PointerProperty(name="Heats", type=bpy.types.Object, update=_changed, poll=lambda self, obj: leads.reads('LEVEL', obj),
                            description="The tank that all of its heat goes into. A part that sits inside a tank heats it by itself")
     celsius: FloatProperty(name="Temperature (C)", default=20.0, min=0.0, max=100.0, precision=1,
@@ -612,6 +618,14 @@ class FlowNet(bpy.types.PropertyGroup):
     show_particles: BoolProperty(name="Show Particles", default=True, update=_shown)
     see_through: BoolProperty(name="See-Through Parts", default=True, update=_shells,
                               description="Their own materials come back when this is off")
+    real_lights: BoolProperty(name="Real Lights", default=True, update=_lights,
+                              description="LEDs and lamps light up the scene, as strongly as their current and power say")
+    light_size: EnumProperty(name="Light Fits", default='MODEL', update=_lights, items=(
+        ('MODEL', "The Model", "A model that is larger than the real part also lights a larger room, so it looks as bright as the real one"),
+        ('TRUE', "The Real Part", "The light of the real part in a scene of true size. A 5 mm LED is faint beside a large model")))
+    light_gain: FloatProperty(name="Brightness", default=1.0, min=0.0, soft_max=10.0, max=10000.0, update=_lights, description="Multiplies all of these lights. 1 is the real amount")
+    light_shadows: BoolProperty(name="Shadows", default=False, update=_lights, description="Things hold back this light. Slower with many lights")
+    lights_seen: BoolProperty()
     slow: BoolProperty(name="Slow Motion", default=False, options={'SKIP_SAVE'}, update=_changed)
     slow_seconds: FloatProperty(name="Seconds per Cycle", default=4.0, min=0.2, max=600.0, soft_max=30.0,
                                 description="How long one pulse or wave takes in slow motion")
@@ -732,6 +746,7 @@ def run(context):
         setattr(net, f"{key}_field", field)
         setattr(net, f"{key}_carriers", carriers)
     look.show(net)
+    shine.again(context.scene)
     if bool(net.electric_carriers) != bool(net.fluid_carriers):
         net.look_page = 'ELECTRIC' if net.electric_carriers else 'FLUID'
     for obj in model.parts_in(context.scene):
@@ -1953,6 +1968,7 @@ def register():
     mend.start()
     fix.start()
     live.start()
+    shine.start()
     pace.start()
     scope.start()
     scope_view.start()
@@ -1973,10 +1989,12 @@ def register():
     start_page.start()
     extend.start()
     updater.start()
+    undo.start()        # last, so that it comes after all others before a step, and before them after it
 
 
 def unregister():
     global _handle
+    undo.stop()
     updater.stop()
     extend.stop()
     start_page.stop()
@@ -1996,6 +2014,7 @@ def unregister():
     hover.stop()
     scope_view.stop()
     scope.stop()
+    shine.stop()
     live.stop()
     fix.stop()
     mend.stop()

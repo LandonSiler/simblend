@@ -1452,7 +1452,7 @@ def add_module(name, scene=None, at=None, undo=True):
     if key is None:
         raise SpecError(["modules: " + _unlike(name, [m['name'] for _k, m in rows])])
     try:
-        made = library.place(library.get(key)['circuit'], scene or bpy.context.scene, at, undo)
+        made = library.add(key, scene, at, undo)
         return {obj.name: obj for obj in made.values()}
     except library.ModuleError as err:
         raise SpecError([str(err)]) from err

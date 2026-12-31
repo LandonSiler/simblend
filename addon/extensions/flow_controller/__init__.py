@@ -280,6 +280,8 @@ class Maker:
     def make(self, obj, board):
         brain = self._make(obj, board)
         brain.typed = _typed(obj)
+        if ours(obj) and isinstance(brain, runner.Program):
+            brain.rules = api().brain.Rules(obj.flow_bench.pins, board.logic)
         return brain
 
     def _make(self, obj, board):
@@ -750,11 +752,17 @@ def _tick():
     return 0.4
 
 
-@persistent
 def _heal(obj):
     p = obj.flow_program
-    if p.code == _blinks(api(), obj, p.runs) == draft(obj) and p.language == p.runs and pinjobs.has_jobs(api(), obj):
-        text_of(obj).from_string(starter(obj, p.language))
+    if not pinjobs.has_jobs(api(), obj):
+        return
+    ran = obj.flow_bench.brain == KEY and p.code == _blinks(api(), obj, p.runs) == draft(obj) and p.language == p.runs
+    for language, _name, _about in LANGUAGES:       # also one that was only opened, while the pin rules ran the board
+        text = text_of(obj, language)
+        if text and text.as_string() == _blinks(api(), obj, language):
+            text.from_string(starter(obj, language))
+            ran = ran or not obj.flow_bench.brain and language == p.language
+    if ran:
         upload(obj, False)
 
 
@@ -763,11 +771,12 @@ def _renew():
     _state['old'] = False
     _state['rules'].clear()
     for obj in bpy.data.objects:
-        if obj.type != 'MESH' or obj.flow_bench.kind != 'CONTROLLER' or obj.flow_bench.brain != KEY:
+        if obj.type != 'MESH' or obj.flow_bench.kind != 'CONTROLLER' or obj.flow_bench.brain not in {"", KEY}:
             continue
         _heal(obj)
 
 
+@persistent
 def _on_load(*_):
     _state['old'] = True
     _files.clear()

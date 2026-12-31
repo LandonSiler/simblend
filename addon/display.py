@@ -614,6 +614,15 @@ def row_of(obj, part_name, frame):
     return dict(zip(COLUMNS, table[f, names.index(part_name)]))
 
 
+def rows_at(obj, frame):
+    """{part name: {column: value}} of a whole network at a scene frame."""
+    table, (start, count) = table_of(obj)[0], span(obj)
+    if not len(table) or not count:
+        return {}
+    f = int(np.clip(frame - start, 0, len(table) - 1))
+    return {name: dict(zip(COLUMNS, row)) for name, row in zip(obj['flow_part_names'], table[f])}
+
+
 def pins_of(obj, frame, ohms=False):
     """{(part name, leg): (volts to ground, amps into the part, the most amps in a pulse)} at a scene frame.
 
@@ -667,6 +676,9 @@ def lines_for(obj, part_name, frame):
         said = now.lines(part_name, role) if hasattr(now, 'swing') else None
         part = bpy.data.objects.get(part_name)
         said = said or _electric_lines(role, row, bool(part) and part.flow_part.transistor_type == 'MOSFET')
+        from . import shine
+        if part and role in {'LED', 'LOAD'} and shine.shines(part):
+            said = [*said, f"{_num(shine.lumens(part, row))} lm"]
         return _seen(part, row) + said if part and role == 'SENSOR' else said
     out = [f"{_num(row['pot'] / PSI)} psi", f"{_num(row['flow'] / GPM)} gpm"]
     if role == 'PIPE':

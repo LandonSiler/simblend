@@ -419,6 +419,41 @@ def save():
     bpy.context.preferences.is_dirty = True
 
 
+def _older(key):
+    """Whether a separate add-on is older than what comes with SimBlend. One without a number that can be read counts as old."""
+    name, row = separate(key), find(key)
+    if name is None or row is None or row['own'] or row.get('broken'):
+        return False
+    try:
+        import addon_utils
+        module = sys.modules.get(name)
+        there = tuple(addon_utils.module_bl_info(module).get('version', ())) if module else ()
+    except Exception:       # noqa: BLE001  whatever an old add-on says about itself
+        there = ()
+    return there < _number(row['version'])
+
+
+def replace_old():
+    """Take the place of our own separate add-ons from before 0.20. While they are on, the ones that come with SimBlend can't start,
+    so nothing that was improved since then would arrive. Their settings and files come along. Returns the ids."""
+    done = []
+    for row in list(rows()):
+        key = row['id']
+        if not _older(key):
+            continue
+        try:
+            move_over(key)
+            done.append(key)
+            print(f"SimBlend turned off the old separate add-on {row['name']} and uses its own newer one")
+        except Exception:   # noqa: BLE001  the old one stays, and its page offers Move Over
+            print(f"SimBlend could not replace the old add-on {key}:\n{traceback.format_exc()}")
+    return done
+
+
+def _replace_later():
+    replace_old()
+
+
 # ----
 
 def _begin():
@@ -431,9 +466,13 @@ def _begin():
 def start():
     _state.update(rows=None, told=None)
     _begin()
+    # Blender turns its add-ons on one after the other, and none can be turned off while that goes on
+    bpy.app.timers.register(_replace_later, first_interval=0.5, persistent=True)
 
 
 def stop():
+    if bpy.app.timers.is_registered(_replace_later):
+        bpy.app.timers.unregister(_replace_later)
     for key in reversed(list(_loaded)):
         unload(key)
     _faults.clear()

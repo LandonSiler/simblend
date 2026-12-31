@@ -140,7 +140,7 @@ def panels(scene):
 
 
 def _lamps(scene):
-    return [o for o in scene.objects if o.type == 'LIGHT' and not o.hide_render]
+    return [o for o in scene.objects if o.type == 'LIGHT' and not o.hide_render and 'flow_kind' not in o]
 
 
 def _blockers(scene):
@@ -245,6 +245,8 @@ def changed(updates):
             if u.is_updated_geometry:
                 _touched.add(thing.name)
             _known['dirty'] = True
+        elif isinstance(thing, bpy.types.Light) and 'flow_kind' in thing:
+            continue
         elif isinstance(thing, (bpy.types.Light, bpy.types.World, bpy.types.Action, bpy.types.NodeTree)):
             _known['dirty'] = True
 

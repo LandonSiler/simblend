@@ -1,5 +1,16 @@
 # What is new
 
+## 0.42.0 (2026-12-31)
+LEDs and lamps give real light, and undo no longer crashes
+- Every LED and lamp has a real light in its own color that follows the simulation. Turn a knob up and it gets brighter, also while the timeline plays.
+- The amount comes from data sheets: a common LED gives 1.4 to 6 lumens at its rated current, a 100 W lamp 1750. Lamps get redder and much dimmer with less voltage. The label shows the lumens.
+- The light fits the size of the model, because the breadboard is 20 times larger than a real one. Sim Config > Electricity Look > Real Light has this, the brightness, shadows and an off switch.
+- SimBlend turns on Scene Lights once in Material Preview, because the lights would not show there. Rendered view shows them best.
+- Undo and Redo no longer crash Blender after placing, deleting or connecting parts. SimBlend kept links to parts that the undo had taken away. All connections come back with the undo.
+- The old separate add-ons Controller, Assistant and Aquaponics from before 0.20 are turned off by themselves, and the newer ones in SimBlend take their place with your settings. While they were on, presets such as the LED Dimmer still showed the old blinking program.
+- Boards on which the blinking program was only opened, or that come from a file opened later, get their own program too.
+- A preset with a board works from its very first frame again, instead of starting dark.
+
 ## 0.41.1 (2026-12-31)
 The code of a preset is the code that runs
 - Every ready-made circuit with a board now shows and runs one program that does its job, such as the LED Dimmer. Before, opening Code put an unrelated blinking light on the board. Files that were saved with it are put right when you open them.

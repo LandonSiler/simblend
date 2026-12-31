@@ -128,12 +128,17 @@ class Program:
         self.over, self.hungry = None, False    # the second at which the program ended, and whether it waits for text
         self.does, self.process, self.trouble = {}, None, _stuck.get(key)
 
+    rules = None        # the pin rules that this program was made from. They answer for the first moment, before it has begun
+
     # ---- what the simulation calls
 
     def think(self, clock, read):
         if self.zero is None:
             self.zero = clock
         if self.trouble or self.last is not None and clock <= self.last:
+            if self.rules and clock <= self.zero and not self.trouble:
+                self.rules.linked = self.linked
+                return self.rules.think(clock, read)
             return self.does
         volts = {}
         for label, n in self.pins.items():

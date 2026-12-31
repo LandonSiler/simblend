@@ -435,6 +435,8 @@ def _style(domain):
         return [('SLIDE', name, key) for name in names]
     shape += slide("speed", *(("amount", "size") if moves else ()), *(("reach",) if now.movers in {'LIGHTNING', 'WAVES'} else ()), *(("aura", "heat", "photons") if power else ()))
     out = [("Style", "様式", 'STATE', tone, pick), ("Shape and Motion", "形状", 'FLOW' if not power else 'VOLTS', tone, shape), ("Color", "配色", 'TUNE', tone, _colors(net, now, key, power)), _default(domain)]
+    if power:
+        out.insert(3, ("Real Light", "照明", 'SUN', AMBER, _sets('NET', "real_lights", *(("light_size", "light_gain", "light_shadows") if net.real_lights else ()))))
     for title, jp, icon, use, names in (
             ("Surface", "水面", 'VOLUME', solid and not power, ("waves", "foam", "bubbles")),
             ("Pulses in Cables" if power else "Pulses in Pipes", "脈動", 'RIPPLE', solid, ("pulse", "pulse_spacing", "swell")),

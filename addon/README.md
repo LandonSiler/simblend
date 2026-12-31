@@ -1,4 +1,4 @@
-# SimBlend 0.41.1
+# SimBlend 0.42.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.41.1.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.42.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -44,6 +44,7 @@ If you get SimBlend from an online repository in Blender one day, Blender update
 
 Did you install SimBlend Controller, SimBlend Assistant or the Aquaponics Pack before as separate add-ons? They keep working. To let SimBlend
 manage them, open the **Sim Config** tab and press **Move Over** on each. Settings, allowed programs and the compiler come along.
+Since 0.42.0 SimBlend does this by itself when it starts and finds an older one.
 
 New files, and files that already have parts, get a **Sim** tab at the top, next to Layout.
 You can turn that off in the add-on's preferences. In other files, press Open Sim Workspace on the Sim page of the 3D view sidebar (press N).
@@ -479,6 +480,22 @@ The curves are typical ones, and real parts differ. A **Transistor** lets a smal
 current. The MOSFET kind needs almost no current for that, and the NPN kind needs a resistor of about 1,000 ohm before
 its Base. A **Potentiometer** is a dial that gives a share of its volts. **Buzzer** and **Push Button** work as you
 would expect.
+
+### Light of LEDs and lamps
+
+Every LED and every lamp has a real Blender light in its own color. Its strength follows the simulation at every frame, also while you turn a knob.
+
+| Part | How much light | How it changes |
+|---|---|---|
+| LED | At 20 mA: red 2.0 lumens, yellow 2.0, green 6.0, blue 1.4, white 3.7 | In step with its current |
+| Lamp | By its rated watts: 1 W about 7 lumens, 60 W 880, 100 W 1750 | With its volts to the power of 3.4, so half the volts leave a tenth of the light. It also gets redder |
+
+The label shows the lumens. **Sim Config > Electricity Look > Real Light** has the settings. **The Model** makes the light fit the size of the model, because the
+breadboard is 20 times larger than a real one. **The Real Part** gives the light of the real part in a scene of true size. **Brightness** multiplies it, and **Shadows** let
+things hold it back, which takes longer to draw with many lights. For a load of your own that is a lamp, set **Gives Light** to Yes in its settings.
+
+Rendered view shows the lights best. Material Preview needs **Scene Lights**, at the arrow beside its button. SimBlend turns it on once. The lights belong to SimBlend:
+it makes them, keeps them and removes them with their part. Solar panels ignore them.
 
 ### Heat of a resistor
 
@@ -1007,6 +1024,9 @@ rectifier comes out up to 10% too high. A slab on slim legs bends about 3% too l
 - Particle speed is for looks. The numbers do not depend on it.
 
 ## Where the specs come from
+
+- Light of LEDs: typical candela and angles in the data sheets of Cree C503B-RCN, ACN, GCN, BCN and C513A-WSN, summed over the beam. An LED of another make can give several times more or less.
+- Light of lamps: a No. 47 miniature lamp, and the lamps of 7 to 150 W in the handbook of the Lighting Research Center. The exponents are those of Fink and Beaty's *Standard Handbook for Electrical Engineers*.
 
 The numbers and leg orders in the Parts Guide follow these pages, mostly the makers' own data sheets. **Compare with the sheet of the part you
 really have before you wire it**, because two parts with nearly the same name can have their legs the other way around.

@@ -278,11 +278,11 @@ def _named(circuit, free):
     return names
 
 
-def add(key, scene=None, at=None):
+def add(key, scene=None, at=None, undo=True):
     """Put a module into the scene as normal parts. at: where its middle goes on the ground, or None for a free place.
     Returns {name in the module: object}."""
     scene = scene or bpy.context.scene
-    made = place(get(key)['circuit'], scene, at)
+    made = place(get(key)['circuit'], scene, at, undo)
     brain.adopt(made.values())
     return made
 

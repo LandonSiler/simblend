@@ -14,7 +14,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from . import bench, brain, build, display, fix, geometry, look, model, nodes, pace, packs, scope, slow, sun, workspace
+from . import bench, brain, build, display, fix, geometry, look, model, nodes, pace, packs, scope, shine, slow, sun, workspace
 from .pace import timed
 
 KEYS = {'ELECTRIC': "electric", 'FLUID': "fluid"}
@@ -833,6 +833,7 @@ def _slow(scene, seconds):
 
 def _show(scene, again=False):
     """Put the current moment into the objects."""
+    shine.show(scene)       # these follow a knob even while the rest waits
     if turning() and _playing():
         return
     run, field = _run, scene.flow_net.electric_field
@@ -933,6 +934,7 @@ def _taken(scene, run, create, first):
         run.places = None
     if create:
         _dress(scene, run)
+        shine.sync(scene)
         if first and run.sim:
             _open(scene, run)
     _show(scene, True)
@@ -1271,7 +1273,7 @@ def _ours(thing):
     """Whether a change of this may change the numbers. The objects that show the network change at every frame."""
     if isinstance(thing, (bpy.types.Mesh, bpy.types.Material, bpy.types.NodeTree, bpy.types.Image)):
         return False
-    return 'flow_kind' not in thing if isinstance(thing, bpy.types.Object) else True
+    return 'flow_kind' not in thing if isinstance(thing, (bpy.types.Object, bpy.types.Light)) else True
 
 
 @persistent

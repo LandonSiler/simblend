@@ -12,7 +12,7 @@ from . import look, model, styles, tags
 KINDS = {'LABELS': "labels", 'FLUID': "the fluid", 'ELECTRIC': "electricity"}
 # Settings of the scene that are on the same page, and so belong to the same default
 WITH = {'LABELS': ("show_labels", "see_through", "show_field", "show_particles", "show_ground", "charge_bar", "charge_text", "charge_model"),
-        'FLUID': ("fluid_color",), 'ELECTRIC': ("electric_color",)}
+        'FLUID': ("fluid_color",), 'ELECTRIC': ("electric_color", "real_lights", "light_size", "light_gain", "light_shadows")}
 _cache = {'stamp': None, 'data': {}}
 
 

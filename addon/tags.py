@@ -81,7 +81,7 @@ for _look in PRESETS.values():
 
 # (pattern, kind, icon). The first one that fits counts.
 WORDS = [(re.compile(p), kind, icon) for p, kind, icon in (
-    (r"ripple", 'VOLTS', 'RIPPLE'), (r"^\S+ \w?W lost", 'HEAT', 'HEAT'), (r"\bF$", 'HEAT', 'TEMPERATURE'),
+    (r" lm$", 'OTHER', 'SUN'), (r"ripple", 'VOLTS', 'RIPPLE'), (r"^\S+ \w?W lost", 'HEAT', 'HEAT'), (r"\bF$", 'HEAT', 'TEMPERATURE'),
     (r"(Fills|Gives back|flows on)", 'AMPS', 'AMPS'), (r"^from [-\d.]+ to", 'VOLTS', 'RIPPLE'),
     (r"\bk?m?u?V\b", 'VOLTS', 'VOLTS'), (r"\d k?W$|\d m?u?k?M?W\b", 'WATTS', 'WATTS'), (r"\d m?u?k?A\b", 'AMPS', 'AMPS'),
     (r"(\bm?u?k?J\b|\bk?Wh\b)", 'STORE', 'ENERGY'), (r"%? speed", 'OTHER', 'SPEED'), (r"\bpsi\b", 'FLUID', 'PRESSURE'),

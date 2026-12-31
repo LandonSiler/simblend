@@ -36,6 +36,7 @@ wipe(); M.bench_plans.build(S,'DIMMER'); u=unos()[0]; pot=next(o for o in S.obje
 v=[]
 for x in (0,50,100): pot.flow_part.position=x; v.append(A.simulate(1)['parts'][led]['amps'])
 print(v); ck('the knob dims',v[0].get('average',v[0]['max'])<v[1].get('average',v[1]['max'])<v[2].get('average',v[2]['max']),v)
+sim=M.model.Simulation(C); sim.begin(); sim.step(0); ck('first moment lit',sim.parts['ELECTRIC'][led].through and float(sim.record['ELECTRIC']['table'][0][list(sim.parts['ELECTRIC']).index(led)][1])>.01)
 K.maker.open(C,u); ck('opening the code keeps it','analogRead(A0)' in u.flow_program.code); t=K.text_of(u); t.from_string(t.as_string().replace('analogWrite(9, ','analogWrite(9, 0 * ')); ck('not yet on the board',u.flow_program.code!=K.draft(u) and K.ours(u)); K.upload(u); ck('now it is',not K.ours(u) and K.maker.allowed(u)); r=A.simulate(1); ck('the change counts',r['parts'][led]['amps']['max']<1e-6,r['parts'][led]['amps'])
 # code that somebody else changed still waits for a yes
 u.flow_program.code+='// x'; r=A.simulate(1); ck('others wait',any('waits for you' in f['text'] for f in r['findings']))
