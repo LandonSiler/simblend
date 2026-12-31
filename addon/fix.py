@@ -16,7 +16,7 @@ from mathutils import Matrix
 
 from . import anchor, batteries, bench, bench_make, check, components, geometry, grow, model, nodes, power, stepdown
 from .batteries import short
-from .pace import timed
+from .pace import steady, timed
 
 E12 = (1.0, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2, 10.0)
 E24 = tuple(sorted((*E12[:-1], 1.1, 1.3, 1.6, 2.0, 2.4, 3.0, 3.6, 4.3, 5.1, 6.2, 7.5, 9.1, 10.0)))
@@ -723,6 +723,7 @@ def draw(layout, name, text):
 
 
 @timed("Circuit check")
+@steady(2.0)
 def tick():
     """Tests while Blender has nothing else to do. Live mode calls this by itself."""
     from . import live

@@ -40,6 +40,9 @@ heat, pH, gases and solids: the chemistry tool lists them, and mix tries a mixtu
 a reaction. Electrodes are type CELL with "tank" and settings anode and cathode. A RESISTOR with "heats": "Tank" warms a tank. The breadboard sensors PH, PROBE (temperature) and SALT \
 (conductivity) read a tank through "watch". Slow life, such as bacteria, needs a time_scale of up to 86400. simulate tells ph, celsius and what is in each tank.
 
+look shows any object of the scene, such as lumber, furniture or a mesh of the user, with its place and size, and tells whether pieces touch. Use it when the user speaks of what \
+they see, when places matter, or when structure says that something is not held.
+
 Way of working: look at modules first when the user asks for something common, since a ready-made one may do. Read what is there, describe the parts you need, build, then simulate and examine, and mend what they find before you say \
 that it works. build adds to the scene. Use "clear" only when the user wants to start over. All changes can be undone with Ctrl+Z.\
 """
@@ -77,6 +80,11 @@ TOOLS = [
     _tool("describe", "Tells what parts, legs, settings and limits there are. Look a part up before you set something on it.", ("what",),
           what=_text("'index' for a line about every part, the name of one kind of part or board for all about it (such as LED, PUMP, UNO), "
                      "or 'settings', 'pin_rules' or 'programs'. Several with commas between them")),
+    _tool("look", "Shows what stands where in the scene: any object, not only parts, with its place, size and turn, and what is selected. Give names for their corners in "
+                  "the world and more, and near to measure what touches, overlaps or leaves a gap. Reads only. In meters and degrees.",
+          names={'type': "array", 'items': {'type': "string"}, 'minItems': 1, 'description': "Objects to see closely. Left out, a line about every object"},
+          find=_text("Only objects with these words in their name or kind"), start={'type': "integer", 'minimum': 0, 'description': "Where to go on in a long list"},
+          near={'type': "number", 'minimum': 0, 'description': "Also list the neighbors closer than this many meters, with the gap in mm. 0.05 is good for pieces that should touch"}),
     _tool("read", "Gives the scene as a description, in the same form that build takes.",
           layout={'type': "boolean", 'description': "Include places, sizes and jumper wires. Off by default, as it gets long"}),
     _tool("validate", "Checks a description without building it, and lists all that is wrong with it.", ("spec",), spec=_spec,

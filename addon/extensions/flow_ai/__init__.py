@@ -98,7 +98,7 @@ def _answer(name, values):
 
 
 def _heard(job):
-    if job.short and not (job.name in {'describe', 'read', 'validate'}):
+    if job.short and not (job.name in {'describe', 'read', 'look', 'validate'}):
         talk.add('DO', f"Outside app: {job.short}", bad=job.bad)
     if job.name in tools.CHANGES and not job.bad:
         talk.remark("Another assistant has changed the scene since your last answer.")

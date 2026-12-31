@@ -19,7 +19,7 @@ else:
 NEW = "2026-07-28"
 OLD = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 PRE = "io.modelcontextprotocol/"
-SELF = {'name': "simblend", 'title': "SimBlend in Blender", 'version': "0.2.1"}
+SELF = {'name': "simblend", 'title': "SimBlend in Blender", 'version': "0.2.2"}
 CLOSED = ("Blender can't be reached. It has to be open, with Allow AI Apps on This Computer turned on in the Sim Config "
           "tab of SimBlend, under SimBlend Assistant.")
 _lock = threading.Lock()
@@ -27,7 +27,7 @@ _lock = threading.Lock()
 
 def tools():
     return [{'name': t['name'], 'description': t['description'], 'inputSchema': t['input_schema'],
-             'annotations': {'readOnlyHint': t['name'] in {'describe', 'read', 'validate', 'simulate', 'examine', 'chemistry', 'mix', 'modules', 'structure'}, 'openWorldHint': False}}
+             'annotations': {'readOnlyHint': t['name'] in {'describe', 'read', 'look', 'validate', 'simulate', 'examine', 'chemistry', 'mix', 'modules', 'structure'}, 'openWorldHint': False}}
             for t in TOOLS]
 
 

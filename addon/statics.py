@@ -497,8 +497,9 @@ class Frame:
         if hasattr(self, 'steps') and self.loose and self.beds:
             self.rests = dict.fromkeys(self.rests, True)
             del self.steps
-        f, seen = None, set()
-        for turn in range(40):
+        f, seen, few = None, set(), False
+        last = 90
+        for turn in range(last + 1):
             if not hasattr(self, 'steps'):
                 yield from self.factoring()
             f = self.loads()
@@ -516,11 +517,17 @@ class Frame:
             up = u[nodes, 2]
             least = 1e-7 * max(abs(up).max(), 1e-12)
             rests = {n: bool(z < -least) or (self.rests[n] and bool(z <= least)) for n, z in zip(nodes, up)}
-            if turn > 12:                           # it goes back and forth: one at a time, the one that is furthest off
-                wrong = [(abs(z), n) for n, z in zip(nodes, up) if rests[n] != self.rests[n]]
-                rests = {**self.rests, **({max(wrong)[1]: rests[max(wrong)[1]]} if wrong else {})}
-            if rests == self.rests:
-                break
+            wrong = sorted(((abs(z), n) for n, z in zip(nodes, up) if rests[n] != self.rests[n]), reverse=True)
+            state = tuple(self.rests[n] for n in nodes)
+            again = state in seen                   # it goes back and forth
+            if again and few and len(wrong) <= 2 or not wrong or turn == last:
+                break                               # a point that touches by next to nothing. It must not go on without a solution
+            if again and not few:
+                few = True
+                seen.clear()
+            seen.add(state)
+            if few:                                 # one at a time, the one that is furthest off
+                rests = {**self.rests, wrong[0][1]: rests[wrong[0][1]]}
             self.rests = rests
             del self.steps
         self.u = u

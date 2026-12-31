@@ -1336,6 +1336,20 @@ def repair(number, undo=True):
     _done(idea.label, undo)
 
 
+# ---- the scene as it is
+
+def look(names=None, find="", start=0, near=None, scene=None):
+    """What stands where in the scene, any object and not only parts. Without names an overview: place, size, turn and what it is for SimBlend.
+    names: their corners in the world, origin, materials, modifiers and parent. near: also what touches, overlaps or stands closer than this many
+    meters to what, with the gap in mm. In meters and degrees. It changes nothing."""
+    from . import sight
+    scene = scene or bpy.context.scene
+    wrong = sight.missing(scene, names or ())
+    if wrong:
+        raise SpecError(wrong)
+    return sight.look(names, find, start, near, scene)
+
+
 # ---- structures
 
 def structure(scene=None):

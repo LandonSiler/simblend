@@ -19,7 +19,7 @@ import zipfile
 import bpy
 
 from . import github
-from .pace import timed
+from .pace import steady, timed
 
 KEY = "updates"         # its page in the Sim Config tab
 EVERY = 20.0            # seconds between two looks into the folders
@@ -252,6 +252,7 @@ def _take():
 
 
 @timed("Updates timer")
+@steady(30.0)
 def _watch():
     own = settings()
     if own is None:

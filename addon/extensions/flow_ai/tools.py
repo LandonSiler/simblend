@@ -94,6 +94,19 @@ def _count(number, one):
     return f"{number} {one}" + ("" if number == 1 else "s")
 
 
+def _glance(core, scene, key):
+    """What describe answers about the scene itself. An app that still has the tools of an older version can ask for it this way."""
+    word, _space, rest = key.partition(" ")
+    word, names = word.lower(), [n.strip() for n in rest.split("+") if n.strip()]
+    if word == 'scene':
+        return core.look(find=rest, scene=scene)
+    if word == 'object' and names:
+        return core.look(names, near=0.05, scene=scene)
+    if word == 'near':
+        return core.look(names or None, near=0.05, scene=scene)['near']
+    return core.structure(scene) if key.lower() == 'structure' else None
+
+
 def _do(job):
     """Carry out a job. Returns False when it has to wait."""
     core, v, name = api(), job.values, job.name
@@ -114,6 +127,10 @@ def _do(job):
         keys = [k.strip() for k in v['what'].split(",") if k.strip()]
         out = {}
         for key in keys:
+            seen = _glance(core, scene, key)
+            if seen is not None:
+                out[key] = seen
+                continue
             row = core.describe(key if key == key.upper() else key.lower())
             if not set(row) - {'format', 'version'} and key.lower() not in {'settings', 'pin_rules', 'programs'}:
                 out[key] = "There is nothing of this name. Look at describe('index')"
@@ -124,6 +141,9 @@ def _do(job):
         out = core.read(scene, layout=v.get('layout', False))
         count = len(out.get('parts', ())) + len(out.get('breadboard', ()))
         job.end(_json(out), short=f"Read the scene, {_count(count, 'part')}")
+    elif name == 'look':
+        out = core.look(v.get('names'), v.get('find', ""), v.get('start', 0), v.get('near'), scene)
+        job.end(_json(out), short="Looked at " + (", ".join(v['names'][:3]) if v.get('names') else "the scene"))
     elif name == 'validate':
         found = core.validate(v['spec'], scene, v.get('clear', False))
         job.end(_json(found) if found else "Nothing is wrong with it", short="Checked a plan")

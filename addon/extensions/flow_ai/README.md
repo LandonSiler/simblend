@@ -1,11 +1,11 @@
-# SimBlend Assistant 0.3.2
+# SimBlend Assistant 0.4.0
 
 An AI helper for SimBlend. It builds circuits and fluid networks, runs them, checks them and repairs what is wrong. Use the chat inside
 Blender, or let an AI app outside of Blender do the work.
 
 ## Install
 
-It comes with SimBlend 0.38.1. Open the **Sim Config** tab and turn it on. A click on its card opens its settings. If you have the older separate add-on,
+It comes with SimBlend 0.39.0. Open the **Sim Config** tab and turn it on. A click on its card opens its settings. If you have the older separate add-on,
 press **Move Over** there. An extension that you installed in Claude Desktop before keeps working.
 
 ## The chat in Blender
@@ -22,7 +22,7 @@ The chat takes a quarter of the screen while it is open. The arrow at its top cl
 **Model** and **Care** in the settings set how much it thinks and costs. If the model declines a request for safety reasons, a second model can
 answer it, and this is on by default.
 
-**What is sent:** your messages, and a description of the parts in the scene. They go to Anthropic. The settings tell you which models keep them for 30 days.
+**What is sent:** your messages, a description of the parts in the scene, and, when the assistant looks at the scene, the names, places, sizes and corners of its objects. They go to Anthropic. The settings tell you which models keep them for 30 days.
 
 ## AI apps outside of Blender
 
@@ -47,6 +47,14 @@ Turn on Allow AI Apps on This Computer, press **Copy Command for Claude Code** a
 
 Other apps that speak the Model Context Protocol work as well, with the same command. Only programs on this computer can connect, and only those that can
 read a password file in your own user folder (`.flow_network`, which kept its name so that apps that were set up earlier stay connected). It is there only while the setting is on.
+
+## It can see the scene
+
+The assistant can look at every object that you see, not only at SimBlend parts: where it is, how large, how it is turned, its corners, and which pieces touch, overlap
+or leave a gap, in millimeters. Ask, for example, *Do my posts really touch the beam?* It gets a short list first and asks for more only where it matters.
+Looking changes nothing in the scene.
+
+An app that was connected before may show the new tool only after it is started again. Until then it can use `describe` with `scene`, `object` and a name, `near`, or `structure`.
 
 ## Modules
 

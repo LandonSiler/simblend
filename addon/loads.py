@@ -4,6 +4,7 @@ import json
 import math
 import os
 import time
+import traceback
 
 import bpy
 import numpy as np
@@ -438,7 +439,11 @@ def working(scene, force=False):
                 at = time.perf_counter()
             spent += time.perf_counter() - at
         now.update(building=b, key=key, loads=loads, scene=name, fault='')
-    except (np.linalg.LinAlgError, ValueError, ZeroDivisionError, IndexError) as err:
+    except ReferenceError:                  # the scene is gone
+        raise
+    except Exception as err:                # whatever it is, the next change of the scene gets a fresh try
+        if not isinstance(err, (np.linalg.LinAlgError, ValueError, ZeroDivisionError, IndexError)):
+            traceback.print_exc()
         now.update(building=None, key=key, loads=None, fault=f"Can't be worked out: {err}")
     now.update(stamp=now['stamp'] + 1, batches=None, took=spent)
     scene = bpy.data.scenes.get(name)
@@ -797,6 +802,10 @@ def tick():
         return _go_on()
     except ReferenceError:
         now.update(touched=True, job=None)
+    except Exception:                       # Blender never calls a timer again that has failed, and the structure would stand still
+        traceback.print_exc()
+        now['job'] = None
+        return 0.5
     finally:
         now['busy'] = False
     return 0.1

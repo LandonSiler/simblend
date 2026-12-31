@@ -1,5 +1,11 @@
 # What is new
 
+## 0.39.0
+- The structure no longer stands still for good. With some places of a weight, a point on the ground went back and forth between touching and lifted without an end, that led to an error, and Blender never called the update again. It settles now, in fewer steps than before, and no error can stop the updates of the structure, the simulation or the circuit check.
+- SimBlend Assistant, and AI apps that you connect, can look at the whole scene: every object that you see with its place, size, turn and corners, and which pieces touch, overlap or leave a gap, in millimeters. Before, they only saw circuits, pipes and tanks.
+- Looking changes nothing in the scene. They get a short list first and ask for more only where it matters.
+- For developers: `look()` in the API.
+
 ## 0.38.1
 - Pieces that stand on each other are no longer shown as not held when a heavy load sits at one end, when a frame is tall and narrow, or when the ground is soft. The pieces did touch. Rounding in the solver made them look free to move.
 - Not Held says which it is: a piece that touches nothing, or pieces that touch but would tip over or slide away.

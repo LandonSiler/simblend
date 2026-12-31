@@ -8,6 +8,7 @@ goes back to the state of the current frame and continues from there with the ne
 import math
 import operator
 import time
+import traceback
 
 import bpy
 import numpy as np
@@ -954,6 +955,11 @@ def tick():
         if _run:
             _run.stale = True
         return 0.05
+    except Exception:           # Blender never calls a timer again that has failed
+        traceback.print_exc()
+        if _run:
+            _run.stale = True
+        return 1.0
 
 
 def _tick():

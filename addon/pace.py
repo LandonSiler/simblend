@@ -6,6 +6,7 @@ It costs less than a thousandth of a millisecond for each. The readout and the s
 import functools
 import gc
 import time
+import traceback
 from collections import deque
 
 KEPT = 240          # of each, the latest
@@ -39,6 +40,21 @@ def timed(name):
                 return func(*args, **more)
             finally:
                 note(name, began, time.perf_counter() - began)
+        return run
+    return wrap
+
+
+def steady(wait):
+    """Marks a timer that has to live as long as Blender: Blender never calls a timer again that has failed, so an error is told and it goes on
+    after so many seconds."""
+    def wrap(func):
+        @functools.wraps(func)
+        def run():
+            try:
+                return func()
+            except Exception:
+                traceback.print_exc()
+                return wait
         return run
     return wrap
 
