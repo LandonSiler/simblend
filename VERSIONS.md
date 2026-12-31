@@ -59,3 +59,4 @@ Oldest first, with UTC times. `tools/build_zip.py --ref` takes the names in the 
 | v0.41.1 | 2dec1f96301f | 2026-12-31 05:05 | SimBlend 0.41.1: board program fixes |
 | v0.42.0 | 0afbe300709a | 2026-12-31 05:55 | SimBlend 0.42.0: real light and safe undo |
 | v0.42.1 | 8c2f5ba63104 | 2026-12-31 06:23 | SimBlend 0.42.1: smooth moving and resizing |
+| v0.43.0 | 32cf809a54cd | 2026-12-31 07:03 | SimBlend 0.43.0: Schematic |
