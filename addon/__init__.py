@@ -13,7 +13,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, display, examples, extend, extend_view, field, fix, geometry, grow, help_text, leads, live, loads, loads_view, look, matter, mend, \
+from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, defaults, display, examples, extend, extend_view, field, fix, geometry, grow, help_text, leads, live, loads, loads_view, look, matter, mend, \
     model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, slow, snap, stepdown, styles, sun, tags, guide, start as start_page, \
     workspace
 from .pace import timed
@@ -115,6 +115,11 @@ def _chosen(self, context):
 def _changed(self, _context):
     """Something that the node editor shows was changed elsewhere."""
     nodes.schedule(survey=True)
+
+
+def _turned(_self, _context):
+    """Playback can swallow Blender's own word of a change, so the simulation hears of it here."""
+    live.touch()
 
 
 ENDS = (('AUTO', "By Place", "Decided by where the meshes meet"),
@@ -276,21 +281,21 @@ class FlowPart(bpy.types.PropertyGroup):
                                 description="Largest ripple or noise to accept here, from the lowest to the "
                                             "highest point. The oscilloscope draws it, and the circuit check "
                                             "warns above it. 0 accepts any")
-    duty: FloatProperty(name="On Time", default=50.0, min=0.0, max=100.0, subtype='PERCENTAGE', precision=2,
+    duty: FloatProperty(name="On Time", update=_turned, default=50.0, min=0.0, max=100.0, subtype='PERCENTAGE', precision=2,
                         description="Share of the time that it is on. Can be animated")
     khz: FloatProperty(name="Frequency (kHz)", default=20.0, min=0.01, soft_max=1000.0,
                        description="Thousands of pulses in each second. Faster pulses need a smaller "
                                    "capacitor or inductor")
     sensor_type: EnumProperty(name="Senses", default='TEMPERATURE', update=_changed, items=[
         (key, kind.label, kind.text) for key, kind in components.SENSORS.items()])
-    degrees: FloatProperty(name="Temperature (F)", default=72.0, min=-40.0, max=257.0,
+    degrees: FloatProperty(name="Temperature (F)", update=_turned, default=72.0, min=-40.0, max=257.0,
                            description="What the sensor feels. Can be animated")
-    lux: FloatProperty(name="Light (lux)", default=300.0, min=0.0, soft_max=2000.0, max=100000.0,
+    lux: FloatProperty(name="Light (lux)", update=_turned, default=300.0, min=0.0, soft_max=2000.0, max=100000.0,
                        description="10 is dusk, 300 a lit room and 10,000 daylight. Can be animated")
-    inches: FloatProperty(name="Distance (in)", default=12.0, min=0.0, soft_max=40.0,
+    inches: FloatProperty(name="Distance (in)", update=_turned, default=12.0, min=0.0, soft_max=40.0,
                           description="How far away the thing in front of it is. Can be animated")
     motion: BoolProperty(name="Something Moves", default=False, description="Can be animated")
-    moisture: FloatProperty(name="Moisture", default=40.0, min=0.0, max=100.0, subtype='PERCENTAGE',
+    moisture: FloatProperty(name="Moisture", update=_turned, default=40.0, min=0.0, max=100.0, subtype='PERCENTAGE',
                             description="0% is dry soil and 100% is water. Can be animated")
     watch: PointerProperty(name="Watches", type=bpy.types.Object, update=_changed,
                            poll=lambda self, obj: leads.reads('LEVEL' if self.role == 'CELL' else self.sensor_type, obj),
@@ -311,7 +316,7 @@ class FlowPart(bpy.types.PropertyGroup):
     insulated: BoolProperty(name="Insulated", default=False, description="Lose no heat to the room, which is at 20 C (68 F)")
     span_gpm: FloatProperty(name="Reads Up To (gpm)", default=10.0, min=0.01, description="Full-scale flow rate, at its highest output")
     span_psi: FloatProperty(name="Reads Up To (psi)", default=30.0, min=0.1, description="Full-scale pressure, at its highest output")
-    position: FloatProperty(name="Turned", default=50.0, min=0.0, max=100.0, subtype='PERCENTAGE',
+    position: FloatProperty(name="Turned", update=_turned, default=50.0, min=0.0, max=100.0, subtype='PERCENTAGE',
                             description="Wiper position. Can be animated")
     transistor_type: EnumProperty(name="Kind", default='MOSFET', update=_changed, items=(
         ('NPN', "NPN", "Passes up to 100 times the current that goes into its base. Needs a resistor before "
@@ -336,11 +341,11 @@ class FlowPart(bpy.types.PropertyGroup):
     coil_volts: FloatProperty(name="Coil Voltage (V)", default=12.0, min=0.1)
     coil_watts: FloatProperty(name="Coil Power (W)", default=1.0, min=0.001)
     efficiency: FloatProperty(name="Efficiency", default=90.0, min=1.0, max=99.9, subtype='PERCENTAGE')
-    motor_load: FloatProperty(name="Load", default=100.0, min=0.0, soft_max=200.0, subtype='PERCENTAGE',
+    motor_load: FloatProperty(name="Load", update=_turned, default=100.0, min=0.0, soft_max=200.0, subtype='PERCENTAGE',
                               description="How hard the machine is to turn. Can be animated")
     spin_up: FloatProperty(name="Spin-Up Time (s)", default=1.0, min=0.001,
                            description="Time to reach full speed at the rated push, without a load")
-    sunlight: FloatProperty(name="Sunlight", default=100.0, min=0.0, soft_max=100.0, max=1000.0,
+    sunlight: FloatProperty(name="Sunlight", update=_turned, default=100.0, min=0.0, soft_max=100.0, max=1000.0,
                             subtype='PERCENTAGE',
                             description="100% is full sun, 1000 W on each square metre. A panel can't use more. Can be animated")
     use_world: BoolProperty(name="Use World", default=False, update=_changed,
@@ -369,7 +374,7 @@ class FlowPart(bpy.types.PropertyGroup):
                           description="Runs only when a cable or battery feeds it")
     behavior: StringProperty(name="Extension", description="What a pack adds to this tank")
     sources: CollectionProperty(type=FlowSource)
-    opened: FloatProperty(name="Open", default=100.0, min=0.0, max=100.0, subtype='PERCENTAGE')
+    opened: FloatProperty(name="Open", update=_turned, default=100.0, min=0.0, max=100.0, subtype='PERCENTAGE')
     opening: FloatProperty(name="Hole Diameter (mm)", default=25.0, min=0.1)
 
 
@@ -541,6 +546,7 @@ class FlowNet(bpy.types.PropertyGroup):
                                             "next round and a render do the same. Move or delete them in the Timeline like all keyframes")
     length: FloatProperty(name="Length", min=0.05, soft_max=300.0, get=_length, set=_set_length, subtype='TIME_ABSOLUTE', unit='TIME_ABSOLUTE',
                           description="Seconds of playback that Calculate works out")
+    dressed: BoolProperty(options={'HIDDEN'}, description="Whether this scene has been given the default looks")
     look: PointerProperty(type=FlowLook)
     scope: PointerProperty(type=scope.FlowScope)
     tags: PointerProperty(type=tags.FlowTags)
@@ -1906,7 +1912,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
 
 
 CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
-           *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *guide.CLASSES, *modules_view.CLASSES, *extend_view.CLASSES, *chem_view.CLASSES, *loads.CLASSES, *loads_view.CLASSES, *added.CLASSES, *start_page.CLASSES, FlowNet,
+           *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *defaults.CLASSES, *guide.CLASSES, *modules_view.CLASSES, *extend_view.CLASSES, *chem_view.CLASSES, *loads.CLASSES, *loads_view.CLASSES, *added.CLASSES, *start_page.CLASSES, FlowNet,
            FLOW_OT_run, FLOW_OT_restart, FLOW_OT_proof, FLOW_OT_proof_open,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
            FLOW_MT_behavior, FLOW_OT_set_behavior, FLOW_OT_load_config, FLOW_OT_save_config,
@@ -1954,6 +1960,7 @@ def register():
     workspace.start()
     styles.start()
     tags.start()
+    defaults.start()
     guide.start()
     modules_view.start()
     extend_view.start()
@@ -1982,6 +1989,7 @@ def unregister():
     extend_view.stop()
     modules_view.stop()
     guide.stop()
+    defaults.stop()
     tags.stop()
     styles.stop()
     workspace.stop()

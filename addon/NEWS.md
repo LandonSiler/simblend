@@ -1,5 +1,12 @@
 # What is new
 
+## 0.40.0
+- Labels in the 3D view have switches and knobs. Click to press a button or to turn a pump off, and drag to turn a potentiometer, a valve or the value of a sensor. Shift turns finely, and Esc goes back. During a run that is not endless they are recorded like presses on the breadboard.
+- Turning something during playback is smooth. Before, every small turn built the whole simulation anew. Now it goes on with the new value, the oscilloscope and the values stay live, and the 3D animation waits until you let go.
+- Changes that you make during playback always count from the next frame. On slow computers they could take up to two seconds.
+- Set as Default, on the pages for the look of the fluid, the electricity and the labels: new files begin with your look. Files that you already have keep theirs, and there is a way back to the original.
+- A label stays on its side of the part while its values change, so it no longer jumps away from the mouse.
+
 ## 0.39.0
 - The structure no longer stands still for good. With some places of a weight, a point on the ground went back and forth between touching and lifted without an end, that led to an error, and Blender never called the update again. It settles now, in fewer steps than before, and no error can stop the updates of the structure, the simulation or the circuit check.
 - SimBlend Assistant, and AI apps that you connect, can look at the whole scene: every object that you see with its place, size, turn and corners, and which pieces touch, overlap or leave a gap, in millimeters. Before, they only saw circuits, pipes and tanks.

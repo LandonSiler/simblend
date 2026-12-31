@@ -6,7 +6,7 @@ import re
 
 import bpy
 
-from . import check, chemistry, help_text, live, look, matter, model, models, pace, packs, proof, styles, sun, tags
+from . import check, chemistry, defaults, help_text, live, look, matter, model, models, pace, packs, proof, styles, sun, tags
 from .guide import CYAN, WARM
 
 GREEN, VIOLET, BLUE, AMBER = (0.1, 0.65, 0.55), (0.5, 0.42, 0.95), (0.12, 0.58, 0.95), (0.95, 0.62, 0.1)
@@ -392,6 +392,20 @@ def _contents(obj, part, net):
     return [*out, _do("See Its Chemistry", 'flow_sim.chemistry', page=PART)]
 
 
+def _default(kind):
+    """The buttons that say what new files begin with."""
+    net, own = bpy.context.scene.flow_net, kind in defaults.chosen()
+    same = defaults.is_default(net, kind)
+    out = [('TEXT', ("New files begin with this look." if own else "New files begin with this look, the original one. Choose another one to set it as default.") if same else
+            "New files begin with your default look, which is another one." if own else "New files begin with the original look.")]
+    if not same:
+        out += [_do("Set as Default", 'flow_sim.default', "New files begin with this look", kind=kind, action='SET'),
+                _do("Use the Default Here", 'flow_sim.default', "This file has the default look", kind=kind, action='USE')]
+    if own:
+        out.append(_do("Restore the Original Default", 'flow_sim.default', "New files begin with the original look", kind=kind, action='FORGET'))
+    return "Default for New Files", "初期設定", 'BOOK', GREEN, out
+
+
 def _style(domain):
     """The page for the look of the fluid, or that of the electricity."""
     net, power = bpy.context.scene.flow_net, domain == 'ELECTRIC'
@@ -420,7 +434,7 @@ def _style(domain):
     def slide(*names):
         return [('SLIDE', name, key) for name in names]
     shape += slide("speed", *(("amount", "size") if moves else ()), *(("reach",) if now.movers in {'LIGHTNING', 'WAVES'} else ()), *(("aura", "heat", "photons") if power else ()))
-    out = [("Style", "様式", 'STATE', tone, pick), ("Shape and Motion", "形状", 'FLOW' if not power else 'VOLTS', tone, shape), ("Color", "配色", 'TUNE', tone, _colors(net, now, key, power))]
+    out = [("Style", "様式", 'STATE', tone, pick), ("Shape and Motion", "形状", 'FLOW' if not power else 'VOLTS', tone, shape), ("Color", "配色", 'TUNE', tone, _colors(net, now, key, power)), _default(domain)]
     for title, jp, icon, use, names in (
             ("Surface", "水面", 'VOLUME', solid and not power, ("waves", "foam", "bubbles")),
             ("Pulses in Cables" if power else "Pulses in Pipes", "脈動", 'RIPPLE', solid, ("pulse", "pulse_spacing", "swell")),
@@ -462,9 +476,10 @@ def _labels():
 
     def slide(*names):
         return [('SLIDE', name, LABELS) for name in names]
-    return [("Shown in the 3D view", "表示", 'TARGET', VIOLET, [('SET', name, 'NET', text) for name, text in (
+    return [("Label Style", "様式", 'CHAT', VIOLET, pick), _default('LABELS'),
+            ("Shown in the 3D view", "表示", 'TARGET', VIOLET, [('SET', name, 'NET', text) for name, text in (
                 ("show_labels", "Labels"), ("see_through", "See-Through Parts"), ("show_field", "Contents"), ("show_particles", "Moving Pieces"), ("show_ground", "Ground"))]),
-            ("Label Style", "様式", 'CHAT', VIOLET, pick), ("Which Values", "数値", 'TUNE', VIOLET, _sets(LABELS, "show") + slide("lines", "size") + _sets(LABELS, "icons", "graph", "by_unit", "pointer")),
+            ("Which Values", "数値", 'TUNE', VIOLET, _sets(LABELS, "show") + slide("lines", "size") + _sets(LABELS, "controls", "icons", "graph", "by_unit", "pointer")),
             ("Charge", "充電", 'ENERGY', GREEN, _sets('NET', "charge_bar", "charge_text", "charge_model")),
             ("Text", "文字", 'BOOK', VIOLET, slide("title_size", "shadow") + _sets(LABELS, "bold", "capitals", "mono")),
             ("Card", "枠", 'COPY', VIOLET, slide("opacity", "corners", "edge", "glow", "padding", "gap") + _sets(LABELS, "marks", "bar")),

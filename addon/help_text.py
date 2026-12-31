@@ -194,7 +194,7 @@ SETTINGS = {
     'tint_color': ('STATE', "The color that is mixed in.", ""),
     'speed': ('SPEED', "How fast the picture moves. The simulation itself stays the same.", ""),
 }
-SYMBOLS = {'size': 'RULER', 'title_size': 'RULER', 'amount': 'PLUS', 'opacity': 'EYE', 'glow': 'SUN', 'gloss': 'SUN', 'aura': 'SUN', 'heat': 'HEAT', 'photons': 'SUN', 'reach': 'RIPPLE', 'waves': 'RIPPLE',
+SYMBOLS = {'controls': 'TARGET', 'size': 'RULER', 'title_size': 'RULER', 'amount': 'PLUS', 'opacity': 'EYE', 'glow': 'SUN', 'gloss': 'SUN', 'aura': 'SUN', 'heat': 'HEAT', 'photons': 'SUN', 'reach': 'RIPPLE', 'waves': 'RIPPLE',
            'foam': 'STATE', 'bubbles': 'STATE', 'pulse': 'RIPPLE', 'pulse_spacing': 'RULER', 'swell': 'RIPPLE', 'dot_size': 'RULER', 'drift': 'CYCLE', 'length': 'RULER', 'piece_opacity': 'EYE',
            'piece_glow': 'SUN', 'softness': 'STATE', 'volts': 'VOLTS', 'amps': 'AMPS', 'watts': 'WATTS', 'heat_': 'HEAT', 'store': 'ENERGY', 'fluid': 'FLOW', 'gap': 'RULER', 'padding': 'RULER',
            'corners': 'STATE', 'edge': 'COPY', 'shadow': 'COPY', 'icons': 'STATE', 'graph': 'RIPPLE', 'by_unit': 'STATE', 'pointer': 'NEXT', 'marks': 'TARGET', 'bar': 'ENERGY', 'bold': 'BOOK', 'capitals': 'BOOK', 'mono': 'BOOK'}

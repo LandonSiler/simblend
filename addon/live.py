@@ -29,11 +29,15 @@ ARRAYS = ('head', 'q', 'table', 'level', 'conc', 'life', 'state', 'energy', 'pin
 # Settings that say how a part starts. A change starts that part again.
 STARTS = {'TANK': ("fill", "contents", "behavior", "celsius", "sealed", "gas_psi"), 'BATTERY': ("fill",), 'CAPACITOR': ("start_volts",)}
 OURS = {'measured', 'tie_a', 'tie_b', 'panel_most', 'panel_watts'}         # written by the add-on itself
+# What a hand turns while all runs. Every step reads these anew, so a change goes on with the same simulation instead of a new one
+TURNS = ("position", "degrees", "lux", "inches", "moisture", "duty", "motor_load", "sunlight", "opened")
+REST = 0.35                 # seconds after the last turn when the 3D animation goes on, at least
 HOLDING = ("TRANSFORM_OT_", "NODE_OT_", "FLOW_SIM_OT_", "VIEW3D_OT_")
 
 _run = None                 # the Run of the scene in use
 _state = dict(moved=True, lazy=not bpy.app.background, touched=True, checked=0.0, programs=None,       # lazy: read the settings only after something has changed
               busy=False, quiet=False, calm=0.0, at=0.0,
+              posing=False, rest=REST, turned=-math.inf, rough=False,     # when something was turned last, and whether a full look at the scene is still to come
               loop=False, least=48)        # least: frames of the shortest timeline that is fitted; loop: treat every jump back as playback that loops, for tests
 
 
@@ -115,7 +119,7 @@ class Setup:
         _extras.clear()
         net = scene.flow_net
         self.scene, self.objs = scene, model.parts_in(scene)
-        self.keyed, self.driven, keys, parts = [], False, [], {}
+        self.keyed, self.driven, keys, parts, turns = [], False, [], {}, []
         for owner in (scene, *self.objs):
             curves, drivers = _curves(owner)
             self.driven |= bool(drivers)
@@ -123,16 +127,21 @@ class Setup:
                 self.keyed.append((owner, path, curve))
                 co = np.empty(2 * len(curve.keyframe_points), np.float32)
                 curve.keyframe_points.foreach_get("co", co)
-                keys.append((owner.name, path, co.tobytes(),
-                             *(p.interpolation for p in curve.keyframe_points)))
+                points = co.tobytes(), *(p.interpolation for p in curve.keyframe_points)
+                if path.startswith("flow_part.") and path[10:] in TURNS:
+                    keys.append((owner.name, path))
+                    turns.append(points)
+                else:
+                    keys.append((owner.name, path, *points))
             skip = drivers | {path for path, _ in curves}
             if owner is scene:
                 moving, extra = skip, _extra(scene, skip)
             else:
                 own = {path.partition('.')[2] for path in skip if path.startswith("flow_part.")}
-                parts[owner.name] = (_group(owner.flow_part, own | OURS), _extra(owner, skip),
+                parts[owner.name] = (_group(owner.flow_part, own | OURS | set(TURNS)), _extra(owner, skip),
                                      _group(owner.flow_bench) if owner.flow_bench.kind else None,
                                      brain.key_of(owner) if owner.flow_bench.brain else None)
+                turns.append(tuple(getattr(owner.flow_part, key) for key in TURNS if key not in own))
         self.starts = {}
         for obj in self.objs:
             pack = packs.pack_of(obj)
@@ -141,16 +150,18 @@ class Setup:
                                           STARTS.get(obj.flow_part.role, ())) + tuple(aside)
         render = scene.render
         parts[''] = [(o.name, o.flow_bench.x, o.flow_bench.y) for o in bench.items(scene) if o.flow_bench.kind == 'BOARD']
-        self.numbers = (parts, tuple(keys), extra, render.fps, render.fps_base,
+        self.fixed = (parts, tuple(keys), extra, render.fps, render.fps_base,
                         scene.unit_settings.scale_length, *(
                             _plain(getattr(net, key)) for key in (
                                 "connect", "touch_distance", "contact_ohms", "frame_start", "time_scale",
                                 "live_accuracy", "liquid", "density", "viscosity", "reactions", "chem_library", "detail",
                                 "particles", "show_ground") if f"flow_net.{key}" not in moving), sun.signature(scene))
+        self.turns = tuple(turns)
+        self.numbers = self.fixed, self.turns
 
     def pose(self, frame):
         """Give animated settings their values at a frame. Returns the old ones."""
-        old = []
+        old, _state['posing'] = [], True
         for owner, path, curve in self.keyed:
             where, _, key = path.rpartition('.')
             group = owner.path_resolve(where) if where else owner
@@ -164,13 +175,22 @@ class Setup:
                 value = prop.enum_items[int(np.clip(round(value), 0, len(prop.enum_items) - 1))].identifier
             if getattr(group, key) != value:
                 setattr(group, key, value)
+        _state['posing'] = False
         return old
 
 
 def _put_back(old):
+    _state['posing'] = True
     for group, key, value in old:
         if getattr(group, key) != value:
             setattr(group, key, value)
+    _state['posing'] = False
+
+
+def touch():
+    """A setting has another value now."""
+    if not _state['posing']:
+        _state['touched'] = True
 
 
 def _size(thing):
@@ -211,6 +231,7 @@ class Run:
         self.saved = {}             # {frame: state} now and then, to get back to frames that were dropped
         self.half = None            # (state before it, the rest of the work, what the state leaves out) of a frame that is being worked out
         self.next = None            # the rest of the work of taking over a change
+        self.turned = 0             # how often something was turned
         self.redo = None            # the frame from which all has to be worked out again
         self.weight, self.full = 0.0, False     # bytes of a frame, and whether there is no room to work ahead
 
@@ -276,6 +297,22 @@ class Run:
         self.points, self.routes = {}, {}
         self.compute(1)
         self._lay_out(scene, create)
+
+    def turn(self, frame, setup):
+        """Go on from a frame with other values of what a hand turns, but the same parts."""
+        frame = min(max(frame, self.base), self.ready())
+        if frame < self.ready():
+            state = self.states[frame - self.base]
+            self.cut(frame)
+            self.sim.past = self.past
+            self.sim.adopt(state)
+        else:
+            self.leave()
+        self.setup, self.said, self.lasting = setup, [], False
+        self.edited = self.edited or frame > 0
+        self.probe, self.turned = None, self.turned + 1
+        if not self.states:
+            self.compute(1)
 
     def cut(self, frame):
         """Forget what was worked out from a frame on."""
@@ -671,7 +708,7 @@ class Run:
             self.probe = None
             return False
         i = int(np.clip(frame - self.base, 0, len(self.states) - 1))
-        want = i, self.sim.serial, net.scope.waves, net.scope.window, net.scope.follow
+        want = i, self.sim.serial, self.turned, net.scope.waves, net.scope.window, net.scope.follow
         if self.probe is None or self.probe['done']:
             if self.probe and self.probe['want'] == want:
                 return False
@@ -749,6 +786,16 @@ def _held():
                for op in getattr(w, 'modal_operators', ()))
 
 
+def turning():
+    """Whether the user is turning a knob or a slider of a part. The 3D animation waits meanwhile, so that the values can keep up."""
+    return time.perf_counter() - _state['turned'] < _state['rest']
+
+
+def hold():
+    """A knob is in the hand, also while it stands still."""
+    _state['turned'] = time.perf_counter()
+
+
 def _hide(scene, on):
     net = scene.flow_net
     for key in KEYS.values():
@@ -786,6 +833,8 @@ def _slow(scene, seconds):
 
 def _show(scene, again=False):
     """Put the current moment into the objects."""
+    if turning() and _playing():
+        return
     run, field = _run, scene.flow_net.electric_field
     now = run.slow if scene.flow_net.slow and run.slow and run.slow.ready else None
     if field and field.name in display.live:
@@ -808,6 +857,8 @@ def _due(scene):
     """Whether the settings may have changed since they were read last. Blender tells of most changes. For the others, such as in a text,
     programs are asked every time, and all is read again now and then."""
     now = time.perf_counter()
+    if _state['rough'] and not turning():
+        return True
     programs = [brain.key_of(o) for o in bench.items(scene) if o.flow_bench.brain]
     if _state['lazy'] and not _state['touched'] and not _state['moved'] and programs == _state['programs'] \
             and now - _state['checked'] < (0.5 if pace.rests() > 0.5 else 2.0):
@@ -829,9 +880,16 @@ def refresh(scene, create=True, seconds=None):
         run.next, _state['touched'] = None, True
     if run.setup and not run.stale and run.redo is None and not _due(scene):
         return False
-    setup = Setup(scene)
-    if not run.stale and run.setup and run.setup.numbers == setup.numbers:
-        if not _state['moved']:
+    setup, settle = Setup(scene), _state['rough'] and not turning()
+    if not run.stale and run.setup and run.setup.fixed == setup.fixed and not settle:
+        if run.setup.turns != setup.turns and seconds and run.sim and run.states:
+            spot = _spot(scene) if run.redo is None else min(_spot(scene), run.redo)
+            run.redo = None
+            _state.update(turned=time.perf_counter(), rough=True)
+            run.turn(spot + _playing(), setup)      # the next frame comes right away, so the one that shows needs no second reckoning
+            return True
+    if not run.stale and run.setup and run.setup.numbers == setup.numbers and not settle:
+        if not _state['moved'] or turning():        # the model of a knob turns along, which is no move
             return False
         _state['moved'] = False
         depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -844,7 +902,7 @@ def refresh(scene, create=True, seconds=None):
     first, spot = run.setup is None, _spot(scene)
     if run.redo is not None:        # an input counts from its own moment, also when the playhead has moved on since
         spot, run.redo = max(min(spot, run.redo), run.base), None
-    _state['moved'] = False
+    _state.update(moved=False, rough=False)
     work = run.rebuilding(scene, spot, setup, create)
     if seconds and run.sim and run.states and not run.stale:
         run.next = work
@@ -964,6 +1022,9 @@ def tick():
 
 def _tick():
     scene = bpy.context.scene
+    if not scene.flow_net.dressed:
+        from . import defaults
+        defaults.dress(scene)
     if not wanted(scene) or bpy.app.is_job_running('RENDER'):
         return 0.25
     net = scene.flow_net
@@ -978,7 +1039,7 @@ def _tick():
     now, playing = time.perf_counter(), _playing()
     hand = pace.rests() < 0.4 or _held()       # then the window has to follow the mouse, and this can wait
     spare = min(max(SHARE * (now - _state['at']), 0.004), 0.06) if playing else HAND if hand else IDLE
-    _state.update(busy=True, at=now)
+    _state.update(busy=True, rest=min(max(REST, 3 * (now - _state['at'])), 1.2) if playing else REST, at=now)     # longer where drawing is slow
     try:
         changed = refresh(scene, seconds=max(spare, CHANGE[hand]))
         run = _run
@@ -991,7 +1052,7 @@ def _tick():
         if not more and run.ready() < end and not run.setup.driven and run.make_room(scene):
             run.compute(end - run.ready(), spare)
             more = run.ready() < end
-            if net.run_length == 'FIT':
+            if net.run_length == 'FIT' and not turning():
                 _fit(scene, run, end)
             if not more and not playing:
                 _show(scene, True)     # with the final range of colours
@@ -1002,7 +1063,7 @@ def _tick():
             if run.slow.done:
                 _show(scene, True)
                 nodes.redraw()
-        if changed or not more:
+        if (changed or not more) and not turning():
             _tell(net, run)
         if changed:
             nodes.redraw()
@@ -1019,6 +1080,8 @@ def _tick():
 def _goal(scene, run):
     """How many frames are worth working out ahead."""
     net = scene.flow_net
+    if turning():           # what lies ahead changes again right away
+        return min(_spot(scene) + 1, last_frame(scene) - net.frame_start + 1)
     if net.run_length != 'FIT' or not run.programs():
         return last_frame(scene) - net.frame_start + 1
     over = run.over()
@@ -1102,6 +1165,23 @@ def press(context, obj, key):
         redo(scene, frame - net.frame_start)
     else:
         setattr(part, key, not getattr(part, key))
+
+
+def turn(context, obj, key, value, first=False):
+    """Give a setting of a part another value while it is in the hand. first: the first change since it was taken, so that a recorded turn begins here."""
+    scene, net, part = context.scene, context.scene.flow_net, obj.flow_part
+    path, frame = f"flow_part.{key}", scene.frame_current
+    keyed = any(p == path for p, _curve in _curves(obj)[0])
+    if keyed or net.live and net.record_inputs and net.run_length != 'ENDLESS' and _playing():
+        if first and frame > net.frame_start:       # it holds its old value up to now
+            if not keyed:
+                obj.keyframe_insert(path, frame=net.frame_start)
+            obj.keyframe_insert(path, frame=frame - 1)
+        setattr(part, key, value)
+        obj.keyframe_insert(path, frame=frame)
+        redo(scene, frame - net.frame_start)
+    else:
+        setattr(part, key, value)
 
 
 def redo(scene, frame=None):

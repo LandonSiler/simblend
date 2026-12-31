@@ -23,6 +23,7 @@ DEFAULTS = {
     'show': 'ALL', 'lines': 4, 'size': 12.0, 'title_size': 1.15, 'bold': True, 'mono': False, 'capitals': False,
     'icons': True, 'graph': False, 'pointer': True, 'gap': 14.0, 'padding': 7.0, 'corners': 6.0, 'edge': 1.2,
     'bar': 'STATE', 'shadow': 0.5, 'by_unit': True, 'opacity': 0.82, 'glow': 0.0, 'marks': False,
+    'controls': True,
     'back': (0.055, 0.065, 0.085), 'back_low': (0.03, 0.036, 0.05), 'edge_color': (0.3, 0.35, 0.42), 'title_color': (1.0, 1.0, 1.0),
     'text_color': (0.72, 0.78, 0.85), 'chosen_color': (1.0, 0.62, 0.15),
     'volts': (1.0, 0.82, 0.25), 'amps': (0.35, 0.8, 1.0), 'watts': (1.0, 0.6, 0.85), 'heat': (1.0, 0.5, 0.3),
@@ -106,6 +107,56 @@ def pieces(line):
     return [(text, value) for text, value in (*out, (line[last:], not last)) if text]
 
 
+# ---- switches and knobs on the labels
+
+# {role: ((setting, text when off, text when on), ...)}
+SWITCHES = {'SWITCH': ("closed", "Open", "Closed"), 'GENERATOR': ("running", "Off", "On"), 'LOAD': ("running", "Off", "On"),
+            'PUMP': ("running", "Off", "On"), 'PWM': ("running", "Off", "On"), 'MOTOR': ("running", "Off", "On")}
+# {role: (setting, least, most, whether each step multiplies, what to write behind it)}
+KNOBS = {'POTENTIOMETER': ("position", 0.0, 100.0, False, "%"), 'VALVE': ("opened", 0.0, 100.0, False, "%"), 'PWM': ("duty", 0.0, 100.0, False, "%"),
+         'MOTOR': ("motor_load", 0.0, 200.0, False, "% load"), 'SOLAR': ("sunlight", 0.0, 100.0, False, "% sun")}
+SENSES = {'TEMPERATURE': ("degrees", -40.0, 257.0, False, " F"), 'LIGHT': ("lux", 1.0, 20000.0, True, " lux"), 'DISTANCE': ("inches", 0.0, 40.0, False, " in"),
+          'MOISTURE': ("moisture", 0.0, 100.0, False, "%")}
+SWEEP = 240         # pixels of the way of the mouse from one end of a knob to the other
+
+
+def controls(obj):
+    """What a click on the label of a part can set: ('FLIP', setting, on, text) and ('TURN', setting, share of its range, text)."""
+    part, out = obj.flow_part, []
+    role = part.role
+    if role == 'SENSOR' and part.sensor_type == 'MOTION':
+        out.append(('FLIP', "motion", part.motion, "Motion" if part.motion else "No motion"))
+    elif role in SWITCHES:
+        key, off, on = SWITCHES[role]
+        now = getattr(part, key)
+        if obj.flow_bench.kind == 'BUTTON':
+            off, on = "Released", "Pressed"
+        out.append(('FLIP', key, now, on if now else off))
+    knob = knob_of(obj)
+    if knob:
+        value = getattr(part, knob[0])
+        out.append(('TURN', knob[0], step_of(_share(knob, value), 200), f"{value:,.4g}{knob[4]}" if abs(value) < 1000 else f"{value:,.0f}{knob[4]}"))
+    return tuple(out)
+
+
+def knob_of(obj):
+    part = obj.flow_part
+    return SENSES.get(part.sensor_type) if part.role == 'SENSOR' else KNOBS.get(part.role)
+
+
+def _share(knob, value):
+    _key, low, high, times, _unit = knob
+    share = np.log(max(value, low) / low) / np.log(high / low) if times else (value - low) / (high - low)
+    return float(min(max(share, 0.0), 1.0))
+
+
+def _value(knob, share):
+    _key, low, high, times, _unit = knob
+    share = min(max(share, 0.0), 1.0)
+    value = low * (high / low) ** share if times else low + (high - low) * share
+    return float(f"{value:.3g}") if times else round(value, 1)
+
+
 # ---- settings
 
 def _redraw(_self=None, _context=None):
@@ -152,6 +203,8 @@ class FlowTags(bpy.types.PropertyGroup):
                         description="A soft light around the card, in the color of its edge")
     marks: BoolProperty(name="Corner Marks", default=False, update=_redraw,
                         description="Small brackets around the corners")
+    controls: BoolProperty(name="Switches and Knobs", default=True, update=_redraw,
+                           description="Flip a switch or turn a knob on the label itself: click a switch, drag a knob to the side")
     by_unit: BoolProperty(name="Color by Unit", default=True, update=_redraw,
                           description="Volts, amps, watts and so on each have their own color")
     back: _tone("Background", "back")
@@ -222,6 +275,7 @@ def use(tags, name):
 # ---- drawing
 
 _places = {}        # labels by region: {region pointer: Canvas with the places to click}
+_sides = {}         # {(region, part): the side of the part that its label was on}
 _flash = {'name': None, 'at': 0.0}
 _runs = {}
 
@@ -278,16 +332,16 @@ def _curve_of(rows, at):
 _sizes = {}         # {(style, name, lines, whether it has a curve, size of the interface): what _measured gives}
 
 
-def _measure(pen, tags, name, lines, curve, ui, style):
-    key = style, name, tuple(lines), curve is not None, ui
+def _measure(pen, tags, name, lines, curve, ui, style, tools=()):
+    key = style, name, tuple(lines), curve is not None, ui, tuple(t[0::3] for t in tools)
     if key not in _sizes:
         if len(_sizes) > 3000:
             _sizes.clear()
-        _sizes[key] = _measured(pen, tags, name, lines, curve, ui)
+        _sizes[key] = _measured(pen, tags, name, lines, curve, ui, tools)
     return _sizes[key]
 
 
-def _measured(pen, tags, name, lines, curve, ui):
+def _measured(pen, tags, name, lines, curve, ui, tools=()):
     """(width, height, rows) of a label. A row is (text pieces, kind, icon)."""
     size, font = tags.size * ui, 1 if tags.mono else 0
     title = tags.title_size * size
@@ -297,11 +351,51 @@ def _measured(pen, tags, name, lines, curve, ui):
         parts = tuple(pieces(line))
         rows.append((parts, kind, icon))
         wide = max(wide, sum(pen.wide(t, size, font) for t, _v in parts) + (size * 1.35 if tags.icons else 0))
-    tall = title * 1.25 + len(rows) * size * 1.38 + (size * 0.25 if rows else 0) + (size * 2.2 if curve else 0)
+    for tool in tools:
+        wide = max(wide, size * 3.6 + pen.wide(tool[3] if tool[0] == 'FLIP' else "0" * max(len(tool[3]), 6), size, font))
+    tall = title * 1.25 + len(rows) * size * 1.38 + (size * 0.25 if rows else 0) + (size * 2.2 if curve else 0) + _room(tools, size)
     return (max(wide, size * 9) if curve else wide), tall, tuple(rows)
 
 
-def _paint(pen, tags, name, x, y, wide, tall, rows, curve, state, chosen, lit, ui):
+def _room(tools, size):
+    """Height that the switches and knobs take at the foot of a label."""
+    return sum(size * (2.1 if tool[0] == 'FLIP' else 2.9) for tool in tools)
+
+
+def _spots(tools, x, y, size):
+    """[(tool, x, middle, height)] of the switches and knobs of a label, whose content begins at x and ends at y."""
+    out = []
+    for tool in reversed(tools):
+        high = _room((tool,), size)
+        out.append((tool, x, y + high / 2 - size * 0.12, high))
+        y += high
+    return out
+
+
+def _tools(pen, tags, tools, x, y, size, font, edge, held):
+    """The switches and knobs at the foot of a label."""
+    lively, quiet = (*tags.amps, 1.0), (*(a + (b - a) * 0.45 for a, b in zip(tags.back, tags.text_color)), 1.0)
+    for (how, _key, now, text), left, mid, _high in _spots(tools, x, y, size):
+        if how == 'FLIP':
+            wide, r = size * 2.5, size * 0.66
+            tone = lively if now else quiet
+            pen.box(left, mid - r, left + wide, mid + r, (*tone[:3], 0.9 if now else 0.35), r, tone)
+            pen.circle(left + (wide - r if now else r), mid, r * 0.68, (1, 1, 1, 1), 20)
+        else:
+            r = size * 1.12
+            cx, tone = left + r + size * 0.1, (*tags.chosen_color, 1.0) if held else lively
+            for share, shade in ((1.0, (*quiet[:3], 0.7)), (now, tone)):
+                if share > 0.004:
+                    steps = max(int(28 * share), 2)
+                    pen.line([(cx + r * np.cos(a), mid + r * np.sin(a)) for a in np.radians(225 - 270 * share * np.arange(steps + 1) / steps)], shade)
+            pen.circle(cx, mid, r * 0.74, (*tags.back_low, 1.0), 24)
+            pen.circle(cx, mid, r * 0.66, (*(c + (1 - c) * 0.22 for c in tags.back), 1.0), 24)
+            a = np.radians(225 - 270 * now)
+            pen.line([(cx + r * 0.2 * np.cos(a), mid + r * 0.2 * np.sin(a)), (cx + r * 0.62 * np.cos(a), mid + r * 0.62 * np.sin(a))], tone)
+        pen.text(left + size * 3.0, mid - size * 0.36, text, size, (*tags.title_color, 1.0), False, font)
+
+
+def _paint(pen, tags, name, x, y, wide, tall, rows, curve, state, chosen, lit, ui, tools=(), held=False):
     """One label with its lower left corner at x, y."""
     size, font, pad = tags.size * ui, 1 if tags.mono else 0, tags.padding * ui
     title, colors = tags.title_size * size, {k: (*getattr(tags, k.lower()), 1.0) for k in KINDS}
@@ -344,7 +438,7 @@ def _paint(pen, tags, name, x, y, wide, tall, rows, curve, state, chosen, lit, u
             along = pen.text(along, at, text, size, tone if value else (*tags.text_color, 1), False, font)
     if curve:
         share, now, height = curve
-        tone, low = colors[rows[0][1]] if rows and tags.by_unit else colors['OTHER'], y + pad
+        tone, low = colors[rows[0][1]] if rows and tags.by_unit else colors['OTHER'], y + pad + _room(tools, size)
         high, right = low + size * 1.7, x + pad + wide
         spots = [(left + (right - left) * k / (len(share) - 1), low + (high - low) * s) for k, s in enumerate(share)]
         for (a, b), (c, d) in zip(spots, spots[1:]):
@@ -352,6 +446,7 @@ def _paint(pen, tags, name, x, y, wide, tall, rows, curve, state, chosen, lit, u
             pen.tones += [(*tone[:3], 0.18)] * 6
         pen.line(spots, tone)
         pen.circle(left + (right - left) * now, low + (high - low) * height, 3 * ui, tone)
+    _tools(pen, tags, tools, left, y + pad, size, font, edge, held)
 
 
 BAR = 24            # room for the charge bar next to a label
@@ -390,6 +485,21 @@ def _battery(pen, x, y, tall, charge, tell, ui):
 SPOTS = ((1, 1), (-1, 1), (1, -1), (-1, -1), (1, 2.2), (-1, 2.2), (0, 3.2))     # where a label may go, the best one first
 
 
+_said = {}          # {part: (when, what its label says)}
+
+
+def _lines(readout, context, obj, calm):
+    """The values of a part. While a knob is turned, the other parts are read ten times a second."""
+    now = time.perf_counter()
+    held = _said.get(obj.name)
+    if calm and held and now - held[0] < 0.1:
+        return held[1]
+    if len(_said) > 500:
+        _said.clear()
+    _said[obj.name] = now, readout(context, obj)
+    return _said[obj.name][1]
+
+
 def draw(readout, gauge):
     """Draw the labels of all parts over a 3D view."""
     import gpu
@@ -399,6 +509,8 @@ def draw(readout, gauge):
     ui, now = context.preferences.system.ui_scale, live.slow_now() if net.slow else None
     now = now if now and now.ready else None
     pen, rows, room = Canvas(ui), check.rows(net), margins(context)
+    if len(_sides) > 2000:
+        _sides.clear()
     found, marks, hands = [], [], []
     for obj in model.parts_in(context.scene):
         if not obj.visible_get():
@@ -419,16 +531,17 @@ def draw(readout, gauge):
         if bare and not charge:
             continue
         depth = (context.region_data.view_matrix @ middle).z
-        found.append((not (now and now.swing(obj.name) or chosen or glow(obj.name)), -state,
+        found.append((not (now and now.swing(obj.name) or chosen or glow(obj.name)), not (tags.controls and (knob_of(obj) or obj.flow_part.role in SWITCHES)), -state,
                       obj.flow_part.role in model.TUBES, -depth, obj.name, obj, spot, state, chosen, bare, charge))
-    taken, pad, style = [], tags.padding * ui, live._group(tags)
-    for *_order, name, obj, spot, state, chosen, bare, charge in sorted(found, key=lambda f: f[:5]):
+    taken, pad, style, busy = [], tags.padding * ui, live._group(tags), live.turning()
+    for *_order, name, obj, spot, state, chosen, bare, charge in sorted(found, key=lambda f: f[:6]):
         if bare:
             x, y = spot.x + 12 * ui, spot.y
             taken.append((x, y, BAR * ui, 62 * ui))
             _battery(pen, x, y, 46 * ui, charge, True, ui)
             continue
-        lines, side = readout(context, obj), 0
+        lines, side = _lines(readout, context, obj, busy and not chosen and name != _grip['name']), 0
+        tools = controls(obj) if tags.controls else ()
         if obj.flow_part.role in look.CHARGED:
             lines = display.charge_first(lines, net.charge_text)
         if charge and not (now and now.swing(name)):
@@ -436,15 +549,18 @@ def draw(readout, gauge):
         curve = _curve(net, obj) if tags.graph and lines else None
         head = name.upper() if tags.capitals else name
         most = max(tags.lines, 3 if now and now.swing(name) else 0)
-        tries = [(lines[:most], curve)]
+        tries = [(lines[:most], curve, tools)]
         if lines[:most]:
-            tries += [(lines[:min(1, most)], None), ([], None)]
+            tries += [(lines[:min(1, most)], None, tools), ([], None, tools)]
+        if tools:
+            tries.append(([], None, ()))
         done = False
-        for some, graph in tries:
-            wide, tall, shown = _measure(pen, tags, head, some, graph, ui, style)
+        for some, graph, tools in tries:
+            wide, tall, shown = _measure(pen, tags, head, some, graph, ui, style, tools)
             wide += 2.5 * ui if tags.bar != 'NONE' else 0
             w, h = wide + 2 * pad + side, tall + 2 * pad
-            for sx, sy in SPOTS if chosen or some == tries[0][0] else SPOTS[:2]:
+            sides, last = SPOTS if chosen or some == tries[0][0] else SPOTS[:2], _sides.get((region.as_pointer(), name))
+            for sx, sy in (last, *sides) if last in sides else sides:       # where it was, so that it doesn't jump away from the mouse
                 gap = tags.gap * ui
                 x = spot.x + (gap * sx if sx > 0 else -w - gap if sx < 0 else -w / 2)
                 y = spot.y + (gap * min(sy, 1) + (sy - 1) * h * 0.6 if sy > 0 else -h - gap * 2)
@@ -454,6 +570,7 @@ def draw(readout, gauge):
                 if any(x < a + c + 3 and a < x + w + 3 and y < b + d + 3 and b < y + h + 3 for a, b, c, d in taken):
                     continue
                 taken.append((x, y, w, h))
+                _sides[region.as_pointer(), name] = sx, sy
                 if tags.pointer and tags.gap > 3:
                     end = min(max(spot.x, x + side), x + w), min(max(spot.y, y), y + h)
                     tone = tags.chosen_color if chosen else tags.edge_color
@@ -463,9 +580,12 @@ def draw(readout, gauge):
                     _battery(pen, x, y, h, charge, not net.charge_text or not some, ui)
                 x, w = x + side, w - side
                 look_ = head, wide - (2.5 * ui if tags.bar != 'NONE' else 0), tall, shown, state, chosen, step_of(glow(name))
-                stencil((pen,), None if graph else ('LABEL', style, *look_), x, y,
-                        lambda pen, x, y: _paint(pen, tags, head, x, y, *look_[1:4], graph, *look_[4:], ui))
+                held = _grip['name'] == name
+                stencil((pen,), None if graph else ('LABEL', style, *look_, tools, held), x, y,
+                        lambda pen, x, y: _paint(pen, tags, head, x, y, *look_[1:4], graph, *look_[4:], ui, tools, held))
                 pen.spot(x, y, x + w, y + h, 'SELECT', name)
+                for tool, left, mid, high in _spots(tools, x + pad + (2.5 * ui if tags.bar != 'NONE' else 0), y + pad, tags.size * ui):
+                    pen.spot(left - pad / 2, mid - high / 2, x + w, mid + high / 2, tool[0], (name, tool[1]))
                 if now and now.swing(name) and obj.flow_part.role == 'CAPACITOR':
                     hands.append((x - 16 * ui, y, max(h, 60 * ui), now.swing(name)))
                 done = True
@@ -483,6 +603,8 @@ def draw(readout, gauge):
 
 
 # ---- clicks
+
+_grip = {'name': None}      # the part whose knob is in the hand
 
 def flash(name):
     _flash.update(name=name, at=time.perf_counter())
@@ -535,8 +657,8 @@ def choose(context, obj, extend=False):
 
 class FLOW_OT_tag_click(bpy.types.Operator):
     bl_idname = "flow_sim.tag_click"
-    bl_label = "Select by Label"
-    bl_description = "Select the part of the label under the mouse, here and in the nodes"
+    bl_label = "Use Label"
+    bl_description = "Select the part of the label under the mouse, here and in the nodes, flip its switch or turn its knob"
     bl_options = {'INTERNAL', 'UNDO'}
 
     @classmethod
@@ -546,11 +668,55 @@ class FLOW_OT_tag_click(bpy.types.Operator):
 
     def invoke(self, context, event):
         found = _places[context.region.as_pointer()].hit(event.mouse_region_x, event.mouse_region_y)
-        obj = found and context.view_layer.objects.get(found[5])
+        what = found and found[4]
+        obj = found and context.view_layer.objects.get(found[5] if what == 'SELECT' else found[5][0])
         if obj is None:
             return {'PASS_THROUGH'}
-        choose(context, obj, event.shift)
-        return {'FINISHED'}
+        if what == 'SELECT':
+            choose(context, obj, event.shift)
+            return {'FINISHED'}
+        if what == 'FLIP':
+            live.press(context, obj, found[5][1])
+            flash(obj.name)
+            return {'FINISHED'}
+        self.part, self.knob, self.first = obj.name, knob_of(obj), True
+        self.was = getattr(obj.flow_part, self.knob[0])
+        self.share, self.x, self.y = _share(self.knob, self.was), event.mouse_x, event.mouse_y
+        _grip['name'] = obj.name
+        live.hold()
+        context.window.cursor_modal_set('SCROLL_X')
+        context.window_manager.modal_handler_add(self)
+        context.region.tag_redraw()
+        return {'RUNNING_MODAL'}
+
+    def modal(self, context, event):
+        obj = context.view_layer.objects.get(self.part)
+        if obj is None or event.type in {'ESC', 'RIGHTMOUSE'}:
+            if obj and not self.first:
+                live.turn(context, obj, self.knob[0], self.was)
+            return self._let_go(context, {'CANCELLED'})
+        live.hold()
+        if event.type == 'MOUSEMOVE':
+            way = event.mouse_x - self.x + event.mouse_y - self.y
+            self.x, self.y = event.mouse_x, event.mouse_y
+            if way:
+                self.share = min(max(self.share + way / SWEEP / context.preferences.system.ui_scale * (0.1 if event.shift else 1.0), 0.0), 1.0)
+                value = _value(self.knob, self.share)
+                if value != getattr(obj.flow_part, self.knob[0]):
+                    live.turn(context, obj, self.knob[0], value, self.first)
+                    self.first = False
+                    _redraw()
+        elif event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
+            if self.first:          # only a click
+                choose(context, obj)
+            return self._let_go(context, {'FINISHED'})
+        return {'RUNNING_MODAL'}
+
+    def _let_go(self, context, how):
+        _grip['name'] = None
+        context.window.cursor_modal_restore()
+        _redraw()
+        return how
 
 
 # ---- styles
@@ -626,5 +792,6 @@ def stop():
         table.keymap_items.remove(item)
     _keys.clear()
     _places.clear()
+    _sides.clear()
     if bpy.app.timers.is_registered(_fade):
         bpy.app.timers.unregister(_fade)

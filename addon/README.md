@@ -1,4 +1,4 @@
-# SimBlend 0.39.0
+# SimBlend 0.40.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.39.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.40.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -542,9 +542,26 @@ coil. Its Out side, measured to ground, stays at 49 V all the time, and that is 
 its card and that part glows in the 3D view, with a note that explains the signal. Hold it over a part or cable in the 3D view and
 its trace glows. A click on a card selects the part.
 
+### Your own default look
+
+The pages Fluid Look, Electricity Look and Labels in Sim Config each have a panel **Default for New Files**. **Set as Default** keeps
+the look that you see now, with every changed slider, and new files and new scenes begin with it. Files that you already have keep
+theirs. **Use the Default Here** gives it to the open file too, and **Restore the Original Default** goes back to the look that SimBlend
+comes with. The background of the breadboard and the settings of its pin labels are the same in all files anyway.
+
 ### Labels in the 3D view
 
 Each part has a label with its values. Click one to select the part, here and in the nodes. Shift adds to the selection.
+
+Labels of parts that you operate have a switch or a knob, so you can use them right there, also while the simulation plays:
+
+- **Switch:** click it. Push buttons, switches, pumps, motors, generators, electric loads and motion sensors have one.
+- **Knob:** drag it to the right or up for more, to the left or down for less. Hold Shift for fine steps, and press Esc to go back.
+  Potentiometers, valves, PWM switches, motors (their load), solar panels (sunlight) and sensors that you set by hand have one.
+- With **Remember Presses** on and a run that is not endless, what you do during playback is recorded as keyframes.
+
+While you turn something during playback, the 3D animation of the flow waits, and the values, the oscilloscope and the calculation go on.
+The animation goes on about a third of a second after you let go. **Switches and Knobs** on the Labels page hides them.
 
 The look is in Sim Config, under **Look** and **Labels**. Pick a style: Cards, Hologram, Plain, Neon, Blueprint,
 Terminal, Paper, Glass, Dashboard, High Contrast or Names Only. Everything in it can be changed: the number of values, text size,
