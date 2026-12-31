@@ -875,8 +875,8 @@ _bars = {}      # {area: whether its sidebar and toolbar were open in the networ
 
 def own():
     """The sub tabs beside the network. An oscilloscope counts only where it was opened as a tab."""
-    from . import bench_view, chem_view, extend_view, loads_view, modules_view
-    return {loads_view.EDITOR, EDITOR, bench_view.EDITOR, modules_view.EDITOR, extend_view.EDITOR, chem_view.EDITOR}
+    from . import bench_view, chem_view, extend_view, loads_view, modules_view, schematic_view
+    return {schematic_view.EDITOR, loads_view.EDITOR, EDITOR, bench_view.EDITOR, modules_view.EDITOR, extend_view.EDITOR, chem_view.EDITOR}
 
 
 def tabbed(area):
@@ -1063,8 +1063,8 @@ def add(context, role):
 
 def electric():
     """(operator, icon, editor) of the views inside of the Electric tab."""
-    from . import bench_view
-    return (("flow_sim.bench", 'MESH_GRID', bench_view.EDITOR), ("flow_sim.scope_tab", 'FORCE_HARMONIC', SCOPE), ("flow_sim.guide", 'HELP', EDITOR))
+    from . import bench_view, schematic_view
+    return (("flow_sim.schematic", 'SNAP_GRID', schematic_view.EDITOR), ("flow_sim.bench", 'MESH_GRID', bench_view.EDITOR), ("flow_sim.scope_tab", 'FORCE_HARMONIC', SCOPE), ("flow_sim.guide", 'HELP', EDITOR))
 
 
 def tabs():
@@ -1077,13 +1077,13 @@ def tabs():
 
 def roomy(width, kind):
     """Whether the views of the Electric tab stand beside the tabs in a header of that many units. Otherwise they are in its menu."""
-    return width > 1240 and any(kind == row[2] for row in electric())
+    return width > 1360 and any(kind == row[2] for row in electric())
 
 
 def split(width, kind):
     """(the sub tabs that are buttons, those in the menu) for a header of that many units. The open one is always a button."""
     rows = tabs()
-    fits = min(max(int((width - (790 if roomy(width, kind) else 430)) / 118), 2), len(rows))
+    fits = min(max(int((width - (910 if roomy(width, kind) else 430)) / 118), 2), len(rows))
     first = list(rows[:fits])
     if not any(kind in row[2] for row in first):
         first[-1] = next(row for row in rows if kind in row[2])
@@ -1103,7 +1103,7 @@ class FLOW_MT_tabs(bpy.types.Menu):
 class FLOW_MT_electric(bpy.types.Menu):
     bl_idname = "FLOW_MT_electric"
     bl_label = "Electric"
-    bl_description = "Breadboard, Oscilloscope and Parts Guide"
+    bl_description = "Schematic, Breadboard, Oscilloscope and Parts Guide"
 
     def draw(self, _context):
         for name, icon, _editor in electric():
@@ -1113,7 +1113,7 @@ class FLOW_MT_electric(bpy.types.Menu):
 class FLOW_OT_electric(bpy.types.Operator):
     bl_idname = "flow_sim.electric"
     bl_label = "Electric"
-    bl_description = "Everything for circuits: Breadboard, Oscilloscope and Parts Guide. Opens the one that you used last"
+    bl_description = "Everything for circuits: Schematic, Breadboard, Oscilloscope and Parts Guide. Opens the one that you used last"
 
     def execute(self, context):
         views.enter(context.area)
@@ -1126,7 +1126,7 @@ class FLOW_OT_electric(bpy.types.Operator):
 
 def draw_tabs(self, context):
     """The sub tabs, at the left of the header."""
-    from . import added, bench_view, chem_view, extend_view, loads_view, modules_view, updater
+    from . import added, bench_view, chem_view, extend_view, loads_view, modules_view, schematic_view, updater
     kind = context.space_data.tree_type
     if kind not in own() | {nodes.TREE} and not (kind == SCOPE and tabbed(context.area)):
         return
@@ -1148,7 +1148,7 @@ def draw_tabs(self, context):
             for view, sign, editor in electric():
                 part.operator(view, icon=sign, depress=kind == editor)
         elif inside:
-            part.menu("FLOW_MT_electric", text={'flow_sim.bench': "Breadboard", 'flow_sim.scope_tab': "Oscilloscope", 'flow_sim.guide': "Parts Guide"}[inside[0][0]])
+            part.menu("FLOW_MT_electric", text={'flow_sim.schematic': "Schematic", 'flow_sim.bench': "Breadboard", 'flow_sim.scope_tab': "Oscilloscope", 'flow_sim.guide': "Parts Guide"}[inside[0][0]])
         else:
             part.menu("FLOW_MT_electric", text="", icon='DOWNARROW_HLT')
     if more:
@@ -1160,6 +1160,8 @@ def draw_tabs(self, context):
         self.layout.popover("FLOW_PT_scenery", text="", icon='COLOR')
     if kind == bench_view.EDITOR:
         bench_view.draw_header(self.layout, context)
+    if kind == schematic_view.EDITOR:
+        schematic_view.draw_header(self.layout, context)
     if kind == modules_view.EDITOR:
         modules_view.draw_header(self.layout, context)
     if kind == chem_view.EDITOR:

@@ -14,7 +14,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
 from mathutils import Matrix, Vector
 
 from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, defaults, display, examples, extend, extend_view, field, fix, geometry, grow, help_text, leads, live, loads, loads_view, look, matter, mend, \
-    model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, scope, scope_view, updater, hover, shine, slow, snap, stepdown, styles, sun, tags, undo, guide, start as start_page, \
+    model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, schematic_view, scope, scope_view, updater, hover, shine, slow, snap, stepdown, styles, sun, tags, undo, guide, start as start_page, \
     workspace
 from .pace import timed
 
@@ -135,6 +135,7 @@ class FlowLink(bpy.types.PropertyGroup):
     target: PointerProperty(name="Part", type=bpy.types.Object, update=_changed)
     end: EnumProperty(name="This End", items=ENDS, default='AUTO')
     target_end: EnumProperty(name="Other End", items=ENDS, default='AUTO')
+    passing: BoolProperty(description="These two only cross on the Schematic page. It goes away once they no longer touch")
 
 
 class FlowTie(bpy.types.PropertyGroup):
@@ -634,6 +635,10 @@ class FlowNet(bpy.types.PropertyGroup):
     show_ground: BoolProperty(name="Show Ground", default=True,
                               description="Draw a ground symbol where a terminal returns to the source, "
                                           "with the current that returns through it")
+    sheet_lock: BoolProperty(name="Lock to Grid", default=True, update=_redraw,
+                             description="On the Schematic page, parts and wires lie on the lines of the grid. When off, wires go where you push them")
+    sheet_grid: FloatProperty(name="Grid Size", default=0.1, min=0.0001, soft_min=0.005, soft_max=2.0, subtype='DISTANCE', unit='LENGTH', update=_redraw,
+                              description="The distance between two lines of the grid on the Schematic page")
     full_sun: FloatProperty(name="Full Sun", default=1.0, min=0.001, soft_max=1000.0,
                             description="Strength of a Sun lamp that counts as full sun for panels that use the world")
     charge_bar: BoolProperty(name="Charge Bar", default=True, update=_redraw,
@@ -1926,7 +1931,7 @@ class FlowPreferences(bpy.types.AddonPreferences):
         pin_label.draw_settings(self.layout.box())
 
 
-CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
+CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSES, *schematic_view.CLASSES, FlowLink, FlowTie, FlowContent, FlowSource, FlowReaction, FlowChemical, FlowPart, FlowLook,
            *scope.CLASSES, *scope_view.CLASSES, *hover.CLASSES, *tags.CLASSES, *defaults.CLASSES, *guide.CLASSES, *modules_view.CLASSES, *extend_view.CLASSES, *chem_view.CLASSES, *loads.CLASSES, *loads_view.CLASSES, *added.CLASSES, *start_page.CLASSES, FlowNet,
            FLOW_OT_run, FLOW_OT_restart, FLOW_OT_proof, FLOW_OT_proof_open,
            FLOW_OT_clear, FLOW_OT_set_role, FLOW_OT_link, FLOW_OT_list, FLOW_OT_starters,
@@ -1985,6 +1990,7 @@ def register():
     snap.start()
     loads_view.start()
     bench_view.start()
+    schematic_view.start()
     added.start()
     start_page.start()
     extend.start()
@@ -1999,6 +2005,7 @@ def unregister():
     extend.stop()
     start_page.stop()
     added.stop()
+    schematic_view.stop()
     bench_view.stop()
     loads_view.stop()
     snap.stop()

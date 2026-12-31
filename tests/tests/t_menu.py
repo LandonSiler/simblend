@@ -45,8 +45,8 @@ clear(); C.view_layer.update()
 try: V.click(C,'COPY',""); V.click(C,'DELETE',""); V.click(C,'USE',""); ok('nothing selected',True)
 except Exception as e: ok('nothing selected',False,e)
 # tabs
-ids=[t[0].split('.')[1] for t in G.tabs()]; ok('tabs',ids==['network','electric','chemistry','structure','modules','extensions'],ids); ok('three views',len(G.electric())==3)
-every=[k for t in G.tabs() for k in t[2]]; ok('each editor once',len(every)==len(set(every))==8,every)
+ids=[t[0].split('.')[1] for t in G.tabs()]; ok('tabs',ids==['network','electric','chemistry','structure','modules','extensions'],ids); ok('three views',len(G.electric())==4)
+every=[k for t in G.tabs() for k in t[2]]; ok('each editor once',len(every)==len(set(every))==9,every)
 for w in range(250,2400,10):
     for k in every:
         first,more=G.split(w,k)

@@ -220,7 +220,7 @@ def register():
     api.add_panel(KEY, 'STRUCTURE', 'SETUP', rows, click=click)
 ```
 
-- The tabs are `NETWORK`, `BREADBOARD`, `OSCILLOSCOPE`, `PARTS_GUIDE`, `CHEMISTRY`, `STRUCTURE` and `MODULES`.
+- The tabs are `NETWORK`, `SCHEMATIC`, `BREADBOARD`, `OSCILLOSCOPE`, `PARTS_GUIDE`, `CHEMISTRY`, `STRUCTURE` and `MODULES`.
 - Panels can stand in `STRUCTURE` at `EDIT` (the selected piece) or `SETUP` (its settings), and in `CHEMISTRY` at `PART` (the selected part).
 - `line` is the text below the title, and `buttons` are at the top right: `(text, icon, what, whether it is the main one)`. `line` can be a function too.
 - `add_page` returns the name of the page. `api.show_page(name)` opens it, `api.refresh()` draws all of them again, and `api.remove_pages(KEY)` takes them out.

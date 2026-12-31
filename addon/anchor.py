@@ -16,6 +16,7 @@ from .pace import timed
 
 REST = "flow_rest"          # places of the vertices when the ends were tied
 LINE = "flow_line"          # the centre line at that time
+ROUTE = "flow_route"        # the points that it was built from, see routes.py
 SHIFT = "flow_shift"        # how far both ends have moved since then
 _state = dict(busy=False, timer=False)
 _places = {}                # matrices of the tubes when they were last seen, by name
@@ -179,6 +180,8 @@ def _tie_shape(obj, path):
         line = path @ inverse[:3, :3].T + inverse[:3, 3]
     else:
         line = lines[1]
+    if ROUTE in mesh and np.any(mesh.get(SHIFT, (0,))):        # the points that it was built from come along
+        mesh[ROUTE] = _moved(np.array(mesh[ROUTE][:]).reshape(-1, 3), np.array(mesh[SHIFT][:]).reshape(2, 3)).ravel().tolist()
     mesh[LINE], mesh[SHIFT] = line.ravel().tolist(), [0.0] * 6
 
 
@@ -308,6 +311,8 @@ def thicken(obj, times):
     points = points @ inverse[:3, :3].T + inverse[:3, 3]
     obj.data.vertices.foreach_set("co", points.astype(np.float32).ravel())
     obj.data.update()
+    if "flow_route_wide" in obj.data:
+        obj.data["flow_route_wide"] *= times
     if obj.flow_part.diameter:
         obj.flow_part.diameter *= times
 

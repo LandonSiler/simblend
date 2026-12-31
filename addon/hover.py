@@ -65,7 +65,7 @@ def step(seconds):
 
 @timed("Glow timer")
 def _animate():
-    from . import bench_view, scope
+    from . import bench_view, schematic_view, scope
     at = time.perf_counter()
     busy = step(min(at - now['tick'], 0.1))
     now['tick'] = at
@@ -75,6 +75,7 @@ def _animate():
                 area.tag_redraw()
     scope.redraw()
     bench_view.redraw()
+    schematic_view.redraw()
     return 1 / 40 if busy else None
 
 
@@ -136,7 +137,7 @@ class FLOW_OT_hover(bpy.types.Operator):
     bl_options = {'INTERNAL'}
 
     def invoke(self, context, event):
-        from . import bench_view, nodes, scenery, scope, scope_view
+        from . import bench_view, nodes, scenery, schematic_view, scope, scope_view
         pace.touch()
         net, x, y = context.scene.flow_net, event.mouse_x, event.mouse_y
         area = next((a for a in context.window.screen.areas if a.x <= x < a.x + a.width and a.y <= y < a.y + a.height), None)
@@ -148,6 +149,11 @@ class FLOW_OT_hover(bpy.types.Operator):
                 bench_view.look(context, region, x - region.x, y - region.y)
             return {'PASS_THROUGH'}
         bench_view.away()
+        if region and area.type == 'NODE_EDITOR' and area.ui_type == schematic_view.EDITOR:
+            if not schematic_view.now['drag']:
+                schematic_view.look(context, region, x - region.x, y - region.y)
+            return {'PASS_THROUGH'}
+        schematic_view.away()
         if region and area.type == 'NODE_EDITOR' and area.ui_type == nodes.TREE:
             scenery.touch()
         old = now['pick'], now['mouse']
@@ -165,7 +171,7 @@ class FLOW_OT_hover(bpy.types.Operator):
             return {'PASS_THROUGH'}
         if old[1]:
             scope.redraw()
-        if region and area.type == 'VIEW_3D' and net.electric_field and context.mode == 'OBJECT' and (scope.places() or bench_view.places()):
+        if region and area.type == 'VIEW_3D' and context.mode == 'OBJECT' and (net.electric_field and (scope.places() or bench_view.places()) or schematic_view.places()):
             if time.perf_counter() - now['looked'] > PACE:
                 name = under(context, area, region, x - region.x, y - region.y)
                 now['looked'] = time.perf_counter()

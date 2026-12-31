@@ -1,4 +1,4 @@
-# SimBlend 0.42.1
+# SimBlend 0.43.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.42.1.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.43.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -59,7 +59,7 @@ Split an editor (drag from its corner, or right click its edge) and each half ke
   of the selected part, and the look. **All Settings** below each opens the rest in Sim Config.
 - **Bottom:** the node editor. Each node is one part and belongs to one mesh, and each wire is a
   connection. Its sidebar has the first two of these as well.
-- The tabs at the top left of the node editor are **Network**, **Electric**, **Chemistry**, **Structure**, **Modules** and **Sim Config**. Electric holds the **Breadboard**, the **Oscilloscope** and the **Parts Guide**: in a wide editor they stand beside it, else they are in the menu at its arrow. In a narrow editor
+- The tabs at the top left of the node editor are **Network**, **Electric**, **Chemistry**, **Structure**, **Modules** and **Sim Config**. Electric holds the **Schematic**, the **Breadboard**, the **Oscilloscope** and the **Parts Guide**: in a wide editor they stand beside it, else they are in the menu at its arrow. In a narrow editor
   those that don't fit are under **More**. You can split the editor to see two of them at once.
 - The Sim page of the sidebar is in the 3D view of every other tab too.
 
@@ -86,6 +86,30 @@ Hold the mouse on a slider and drag it, or type a number beside it. Undo (Ctrl+Z
 
 Selecting a node selects its mesh, and the other way around. Each node shows its values at the current
 frame, also during playback.
+
+## Schematic
+
+Click **Schematic** in the Electric menu of the node editor. It is a drawing of your scene, to scale and with the standard symbols:
+what you move there moves in 3D, and what you move in 3D moves there. It works for cables as well as for pipes, pumps and tanks.
+A wire that you shape there is the real cable of the scene, so its length and its resistance follow.
+
+| To do this | Do that |
+|---|---|
+| Add a part | Open a group on the left and drag a part out of it, or click it and click a place |
+| Move parts | Drag one, or several that are selected. Their wires follow, and the distance shows in the units of the scene |
+| Add a wire | Drag from a terminal to another terminal or onto a wire, or press W and drag from anywhere. A wire that ends on another one is joined to it |
+| Shape a wire | Drag it where you want it. With the grid on, whole stretches move along the lines |
+| Shape many wires, like sculpting | B turns on the brush, [ and ] change its size, and Shift smooths |
+| Tidy a wire up | Click it, then **Smooth**, **Straight** or **Square** |
+| Connect a wire elsewhere | Click it, and drag one of its ends |
+| Free or on the grid | The **Grid** button, or Shift+Tab. **Size** next to it sets the grid and the units of the scene |
+| See it from another side | **Top**, **Front** and **Side** |
+| Turn or delete | R, or X |
+| Read about a part | Right click |
+| Look around | Scroll to zoom, middle mouse to move, Home to see everything |
+
+Wires that only cross are not connected, even where the two tubes touch in 3D. A dot marks a real joint. Escape while you
+drag puts everything back.
 
 ## Breadboard and boards
 

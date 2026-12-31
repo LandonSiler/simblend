@@ -36,6 +36,8 @@ def shape_of(obj, depsgraph):
             _shapes.clear()
         found = _shapes[obj.name] = Shape(obj.name, *data)
         found.key, found.matrix = key, data[2]
+        from . import routes
+        found.route = routes.middle_of(obj)
     return found
 
 
@@ -64,6 +66,7 @@ class Shape:
     def __init__(self, name, co, tris, world):
         Shape.count += 1
         self.name, self.serial, self.known = name, Shape.count, {}
+        self.route = None       # the exact middle of a tube that SimBlend built
         self._basin = False
         self.verts = co.reshape(-1, 3).astype(float) @ world[:3, :3].T + world[:3, 3]
         # Join vertices in the same place, so separately made caps close the mesh.
@@ -320,7 +323,7 @@ def _bent(shape, dia):
 @_once
 def tube(shape):
     """Centre line and bore diameter of a pipe or cable, bent or straight."""
-    path = _straight(shape)
+    path = _straight(shape) if shape.route is None else shape.route
     if path is None:
         # Exact for a capped cylinder, close for other long thin shapes.
         dia = 4 * shape.volume / shape.area

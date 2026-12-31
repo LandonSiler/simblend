@@ -1827,6 +1827,12 @@ class Simulation:
             return volts, amps, lost, lost, 0.0, abs(q[part.coil])
         return volts, amps, lost, lost, 0.0, 0.0
 
+    @staticmethod
+    def _way(part, q):
+        """1 where the current or liquid goes along a tube as it was drawn, -1 against that, 0 where nothing moves."""
+        most = max((q[x[0]] for x in part.segments), key=abs, default=0.0)
+        return float(np.sign(most)) if abs(most) > (1e-7 if part.role == 'CABLE' else 1e-9) else 0.0
+
     def _row(self, domain, part, network, head, q, loss):
         """The values of a part, in the order of COLUMNS, and its level."""
         s, role = part.obj.flow_part, part.role
@@ -1849,6 +1855,8 @@ class Simulation:
             across = pot
             if part.off:
                 pass
+            elif role == 'CABLE':
+                state = self._way(part, q)
             elif role == 'MCU':
                 board = part.rails[part.board.rail]
                 pot = across = head[board]
@@ -1883,6 +1891,7 @@ class Simulation:
             if role == 'PIPE':
                 speed = through / part.hold
                 store, fill = part.hold * part.length, 1.0
+                state = self._way(part, q)
                 z = min((float(p['point'][2]) for p in part.spots),
                         default=float(part.shape.centre[2])) * self.unit
             elif role == 'PUMP':
@@ -1988,6 +1997,10 @@ class Simulation:
                     heat = now * net.friction(now)
                     rows = rows + share * np.array([self._row(domain, p, net, at, now, heat)[0] for p in parts])
                 self.phase = None
+                mean = sum(row[0] * row[3] for row in self.pulses)
+                for k, part in enumerate(parts):       # between the pulses only rounding is left, which has no direction
+                    if part.role in TUBES:
+                        rows[k, COLUMNS.index('state')] = self._way(part, mean)
                 if any(p.role == 'MCU' for p in parts):         # the flow that shows follows them too
                     head, q = (sum(row[0] * row[k] for row in self.pulses) for k in (2, 3))
             rec['pins'].append(self._pins(head, q, network))

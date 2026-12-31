@@ -1,5 +1,14 @@
 # What is new
 
+## 0.43.0 (2026-12-31)
+Build circuits and pipes as a schematic, and the 3D scene follows
+- The Electric tab has a new page Schematic: your scene as a drawing to scale, with the standard symbols and live values. Drag parts in, move and turn them, and they move in 3D at once.
+- Sizes and distances are in the units of your scene, metric or imperial.
+- Shape wires as you like: pull them, push many at once with a brush, smooth them, or lock everything to a grid. A wire on the page is the real cable of the scene.
+- It works for pipes, pumps and tanks too, and shows the scene from the top, the front or the side.
+- Wires that only cross are not connected. Drag the end of a wire onto another wire to join them.
+- Cables and pipes remember the line that they follow, so they keep a round shape when parts move.
+
 ## 0.42.1 (2026-12-31)
 Moving and resizing parts no longer stutters
 - While you move, turn or resize a part, the calculation waits. It takes over the new size a quarter of a second after you are done, from the moment that shows. Before, every small step on the way started a new simulation.

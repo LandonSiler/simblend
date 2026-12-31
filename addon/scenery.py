@@ -34,8 +34,9 @@ def _prefs():
 
 
 def redraw(_self=None, _context=None):
-    from . import bench_view
+    from . import bench_view, schematic_view
     bench_view.redraw()
+    schematic_view.redraw()
     for area in networks():
         area.tag_redraw()
 

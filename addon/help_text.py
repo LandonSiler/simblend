@@ -19,6 +19,9 @@ SETTINGS = {
     'follow': ('CYCLE', "When you move a part, the ends of its cables and pipes come along.", "Turn it off to place every end by hand."),
     'mend': ('TUNE', "When you delete a part, the cable that led to it goes on to the next part.", "Turn it off if you want a gap to stay a gap.", "Close Gaps by Itself"),
     'auto_mesh': ('BUILD', "A part that you add in the Network tab gets a simple 3D model at once.", "Turn it off if you want to use your own models.", "Make a 3D Model for New Parts"),
+    # the Schematic page
+    'sheet_lock': ('TABLE', "Parts and wires on the Schematic page lie on the lines of the grid, and wires turn only at right angles.", "Turn it off to shape wires freely."),
+    'sheet_grid': ('RULER', "The distance between two lines of the grid on the Schematic page, in the units of your scene.", "Make it smaller for small parts, larger for the pipes of a house."),
     # electricity
     'contact_ohms': ('LINKS', "Every place where two parts touch holds the current back a little, as a real plug or clamp does. The unit is ohm.",
                      "0.001 is a good, tight connection. Raise it to show a loose or rusty one.", "Resistance of Each Joint (ohm)"),

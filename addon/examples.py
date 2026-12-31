@@ -64,18 +64,8 @@ def _band(stretch, radius):
     return min(1.5 * radius, 0.2 * float(np.linalg.norm(stretch[1] - stretch[0])))
 
 
-def tube(context, name, role, points, radius, **settings):
-    """A capped tube along points, with rounded corners."""
-    points = [np.array(p, float) for p in points]
-    line = [points[0]]
-    for before, corner, after in zip(points, points[1:], points[2:]):
-        bend = min(3 * radius, 0.45 * np.linalg.norm(corner - before),
-                   0.45 * np.linalg.norm(after - corner))
-        a = corner + (before - corner) / np.linalg.norm(before - corner) * bend
-        b = corner + (after - corner) / np.linalg.norm(after - corner) * bend
-        for t in np.linspace(0, 1, 7):
-            line.append((1 - t) ** 2 * a + 2 * t * (1 - t) * corner + t ** 2 * b)
-    line = np.array(line + [points[-1]])
+def sweep(line, radius, role):
+    """(points, faces, the color of each face, the middle line) of a capped tube along a line."""
     # Colored ends. They do not change the shape.
     ends = [line[0] + (line[1] - line[0]) / np.linalg.norm(line[1] - line[0]) * _band(line[:2], radius),
             line[-1] + (line[-2] - line[-1]) / np.linalg.norm(line[-2] - line[-1])
@@ -96,10 +86,18 @@ def tube(context, name, role, points, radius, **settings):
               (r + 1) * count + k) for r in range(len(line) - 1) for k in range(count)]
     last = (len(line) - 1) * count
     faces += [tuple(reversed(range(count))), tuple(last + k for k in range(count))]
+    skin, tip = ('Cable', 'Copper') if role == 'CABLE' else ('Pipe', 'Steel')
+    return verts, faces, [tip] * count + [skin] * (len(line) - 3) * count + [tip] * (count + 2), line
+
+
+def tube(context, name, role, points, radius, **settings):
+    """A capped tube along points, with rounded corners."""
+    from . import routes
+    verts, faces, paint, _line = sweep(routes.rounded(points, radius), radius, role)
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(verts, [], faces)
-    skin, tip = ('Cable', 'Copper') if role == 'CABLE' else ('Pipe', 'Steel')
-    models.paint(mesh, [tip] * count + [skin] * (len(line) - 3) * count + [tip] * (count + 2))
+    models.paint(mesh, paint)
+    routes.note(mesh, points, radius)
     obj = add(context, name, mesh, role, settings)
     obj.location = context.scene.cursor.location
     return obj

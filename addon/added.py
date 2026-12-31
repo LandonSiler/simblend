@@ -16,7 +16,7 @@ from .forms import Form, scroll_bar
 from .guide import CYAN, INK, SOFT, WARM, _mix, _smooth
 from .pace import timed, touch
 
-TABS = {'NETWORK': "Network", 'BREADBOARD': "Breadboard", 'OSCILLOSCOPE': "Oscilloscope", 'PARTS_GUIDE': "Parts Guide", 'CHEMISTRY': "Chemistry",
+TABS = {'NETWORK': "Network", 'SCHEMATIC': "Schematic", 'BREADBOARD': "Breadboard", 'OSCILLOSCOPE': "Oscilloscope", 'PARTS_GUIDE': "Parts Guide", 'CHEMISTRY': "Chemistry",
         'STRUCTURE': "Structure", 'MODULES': "Modules"}
 PLACES = {('STRUCTURE', 'EDIT'), ('STRUCTURE', 'SETUP'), ('CHEMISTRY', 'PART')}
 MARK = "EXT:"                       # begins the key of settings that belong to an extension
@@ -87,8 +87,8 @@ def pages(tab):
 
 def editors():
     """{editor: tab}"""
-    from . import bench_view, chem_view, loads_view, modules_view
-    return {guide.nodes.TREE: 'NETWORK', bench_view.EDITOR: 'BREADBOARD', guide.SCOPE: 'OSCILLOSCOPE', guide.EDITOR: 'PARTS_GUIDE', chem_view.EDITOR: 'CHEMISTRY',
+    from . import bench_view, chem_view, loads_view, modules_view, schematic_view
+    return {schematic_view.EDITOR: 'SCHEMATIC', guide.nodes.TREE: 'NETWORK', bench_view.EDITOR: 'BREADBOARD', guide.SCOPE: 'OSCILLOSCOPE', guide.EDITOR: 'PARTS_GUIDE', chem_view.EDITOR: 'CHEMISTRY',
             loads_view.EDITOR: 'STRUCTURE', modules_view.EDITOR: 'MODULES'}
 
 
@@ -577,7 +577,7 @@ class FLOW_OT_added_watch(bpy.types.Operator):
     def poll(cls, context):
         space = context.space_data
         if not (now_open() and space and space.type == 'NODE_EDITOR' and context.region and context.region.type == 'WINDOW'
-                and editors().get(space.tree_type) in {'NETWORK', 'BREADBOARD', 'OSCILLOSCOPE'}):
+                and editors().get(space.tree_type) in {'NETWORK', 'SCHEMATIC', 'BREADBOARD', 'OSCILLOSCOPE'}):
             return False
         with views.at(context.area):
             return page(space.tree_type) is not None
