@@ -56,3 +56,4 @@ Oldest first, with UTC times. `tools/build_zip.py --ref` takes the names in the 
 | v0.39.0 | b29fd121b12e | 2026-12-31 03:15 | SimBlend 0.39.0: the Assistant sees the scene |
 | v0.40.0 | 5573905405a2 | 2026-12-31 03:48 | SimBlend 0.40.0: controls on the 3D labels |
 | v0.41.0 | bcce81b86de5 | 2026-12-31 04:25 | SimBlend 0.41.0: Joints |
+| v0.41.1 | 2dec1f96301f | 2026-12-31 05:05 | SimBlend 0.41.1: board program fixes |
