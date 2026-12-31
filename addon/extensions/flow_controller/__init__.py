@@ -14,7 +14,7 @@ import bpy
 from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
 
-from . import compiler, editor, lint, runner, sketch
+from . import compiler, editor, lint, pinjobs, runner, sketch
 
 KEY = "flow_controller"
 LANGUAGES = (('ARDUINO', "Arduino C++", "A sketch with setup() and loop(), compiled on this computer"),
@@ -52,7 +52,7 @@ while True:
     print("{analog} reads", knob.read_u16())
 '''}
 AVR = {'UNO', 'NANO', 'MEGA'}
-_trusted, _files, _lints, _state = set(), {}, {}, {'folder': "", 'command': None, 'looked': 0.0, 'scroll': {}, 'most': {}, 'said': {}, 'seen': None, 'tab': 'CODE', 'quiet': False}
+_trusted, _files, _lints, _state = set(), {}, {}, {'folder': "", 'command': None, 'looked': 0.0, 'scroll': {}, 'most': {}, 'said': {}, 'seen': None, 'tab': 'CODE', 'quiet': False, 'old': True, 'rules': {}}
 
 
 def api():
@@ -124,6 +124,7 @@ class FlowProgram(bpy.types.PropertyGroup):
     # What is on the board now. The texts are what is being written
     runs: EnumProperty(items=LANGUAGES, default='ARDUINO')
     code: StringProperty()
+    made: StringProperty()      # digest of the program that its pin rules made, so that an untouched one follows a change of the rules
 
 
 def text_of(obj, language=None, make=False):
@@ -143,8 +144,12 @@ def draft(obj):
 
 
 def starter(obj, language):
-    """A program to begin with, for the pins of this very board."""
+    """A program to begin with, for the pins of this very board: what its pin rules say, or else one that blinks."""
     core = api()
+    return pinjobs.write(core, obj, language, obj.flow_bench.board in AVR) or _blinks(core, obj, language)
+
+
+def _blinks(core, obj, language):
     board = core.boards.BOARDS[obj.flow_bench.board]
     led = core.boards.pin_of(obj.flow_bench.board, board.led) if board.led else None
     led = led or next(p for p in board.pins if p.gpio is not None and 'D' in p.caps and not set('SF') & set(p.caps))
@@ -155,6 +160,38 @@ def starter(obj, language):
                                      analog_py=f'"{analog.label}"' if avr or analog.label == "A0" else analog.gpio)
 
 
+def ours(obj):
+    """Whether the program on the board is the one that its pin rules make. We wrote it ourselves, so it may run, and the rules can stand in for it."""
+    p = obj.flow_program
+    return bool(p.code) and p.code == pinjobs.write(api(), obj, p.runs, obj.flow_bench.board in AVR)
+
+
+def may_run(obj):
+    return digest(obj.flow_program.runs, obj.flow_program.code) in _trusted or ours(obj)
+
+
+def follow(obj):
+    """Write the program again after a pin rule was changed, as long as nobody has edited it."""
+    p = obj.flow_program
+    if obj.flow_bench.brain != KEY or not p.made or ours(obj) or p.made != digest(p.runs, p.code) or p.language != p.runs or draft(obj) != p.code:
+        return
+    code = pinjobs.write(api(), obj, p.runs, obj.flow_bench.board in AVR)
+    if code:
+        text_of(obj).from_string(code)
+        upload(obj, False)
+
+
+class StandIn:
+    """Follows the pin rules while the program that says the same is compiled, or has no compiler."""
+
+    def __init__(self, obj, board):
+        self.rules, self.linked = api().brain.Rules(obj.flow_bench.pins, board.logic), None
+
+    def think(self, clock, read):
+        self.rules.linked = self.linked
+        return self.rules.think(clock, read)
+
+
 def upload(obj, trust=True):
     """Put the text on the board. trust: the user asked for it with a click of their own."""
     p, code = obj.flow_program, draft(obj)
@@ -162,6 +199,7 @@ def upload(obj, trust=True):
         allow(p.language, code)
     runner.forget(digest(p.language, code))
     p.runs, p.code = p.language, code
+    p.made = digest(p.runs, code) if ours(obj) else ""
     if obj.flow_bench.brain != KEY:
         obj.flow_bench.brain = KEY
     _state['scroll'].pop(('SAID', obj.name), None)
@@ -216,7 +254,7 @@ class Maker:
     def _built(self, obj):
         """The compiled sketch, which may not be ready yet, or None where nothing is to be compiled."""
         p, how = obj.flow_program, command()
-        if p.runs != 'ARDUINO' or how is None or digest(p.runs, p.code) not in _trusted or lint.quick('ARDUINO', p.code):
+        if p.runs != 'ARDUINO' or how is None or not may_run(obj) or lint.quick('ARDUINO', p.code):
             return None
         return sketch.build(p.code, obj.flow_bench.board, how, folder("built"))
 
@@ -224,7 +262,7 @@ class Maker:
         p = obj.flow_program
         mark = digest(p.runs, p.code)
         built = self._built(obj)
-        return mark, obj.flow_bench.board, mark in _trusted, built.ready if built else command() is None and p.runs == 'ARDUINO', \
+        return mark, obj.flow_bench.board, may_run(obj), built.ready if built else command() is None and p.runs == 'ARDUINO', \
             tuple(_typed(obj))
 
     def restart(self, obj):
@@ -248,7 +286,7 @@ class Maker:
         p, mark, place = obj.flow_program, digest(obj.flow_program.runs, obj.flow_program.code), obj.flow_bench.board
         if not p.code.strip():
             return runner.Waiting("has no program yet. Write one and press Run")
-        if mark not in _trusted:
+        if not may_run(obj):
             return runner.Waiting("has a program that waits for you. Look at it, then press Allow and Run")
         wrong = [row for row in lint.quick(p.runs, p.code) if row[1] == "error"] if p.runs == 'ARDUINO' else []
         if wrong:
@@ -257,6 +295,8 @@ class Maker:
         pins = {label: n for n, (_caps, labels) in facts.items() for label in labels}
         if p.runs == 'ARDUINO':
             built = self._built(obj)
+            if (built is None or not built.path) and ours(obj):
+                return StandIn(obj, board)
             if built is None:
                 return runner.Waiting("needs a C++ compiler for its sketch. Press Get a Compiler beside the program")
             if not built.ready:
@@ -279,6 +319,25 @@ class Maker:
         return runner.Program((mark, place), [python, "-s", "-E", "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "micropython", "_board.py"), told],
                               pins, notes)
 
+    # ---- ready-made circuits
+
+    def adopt(self, obj):
+        """Put the program on a board that does what its pin rules say, so what its code shows is what it runs."""
+        if obj.flow_bench.brain:
+            if obj.flow_bench.brain == KEY:
+                _heal(obj)
+                follow(obj)
+            return
+        if not pinjobs.has_jobs(api(), obj):
+            return
+        p = obj.flow_program
+        text_of(obj, make=True).from_string(starter(obj, p.language))
+        upload(obj, False)
+
+    def follows(self, obj):
+        """Whether the program is the one that the pin rules make, so that both can be shown and changed."""
+        return ours(obj)
+
     # ---- descriptions
 
     def problems(self, row, _board):
@@ -295,6 +354,7 @@ class Maker:
         p.language = self.languages[row['language']]
         text_of(obj, make=True).from_string(row['code'])
         p.runs, p.code = p.language, row['code']
+        p.made = digest(p.runs, p.code) if ours(obj) else ""
         p.typed.clear()
         for when, text in row.get('typed', ()):
             new = p.typed.add()
@@ -309,7 +369,7 @@ class Maker:
         return {**out, 'typed': typed} if typed else out
 
     def allowed(self, obj):
-        return digest(obj.flow_program.runs, obj.flow_program.code) in _trusted
+        return may_run(obj)
 
     def permit(self, obj):
         """The user allowed the program that is on the board, on a question of another add-on."""
@@ -338,7 +398,7 @@ class Maker:
         if obj.flow_bench.brain != KEY:
             obj.flow_bench.brain = KEY
             if fresh and not obj.flow_program.code:     # the starter is our own, so it may run
-                upload(obj)
+                upload(obj, pinjobs.write(api(), obj, obj.flow_program.language, obj.flow_bench.board in AVR) is None)
 
     def draw(self, layout, _context, obj):
         col = layout.column(align=True)
@@ -661,10 +721,23 @@ def _watch():
             editor.save(path, draft(obj))
 
 
+def _keep_up():
+    """Programs that pin rules made follow their rules."""
+    for obj in api().bench.items(bpy.context.scene):
+        if obj.flow_bench.kind == 'CONTROLLER' and obj.flow_program.made:
+            seen = tuple((r.name, r.mode, r.duty, r.seconds, r.source, r.when, r.volts, r.flipped) for r in obj.flow_bench.pins)
+            if _state['rules'].get(obj.name) != seen:
+                _state['rules'][obj.name] = seen
+                follow(obj)
+
+
 def _tick():
     try:
         if api() is not None and bpy.context.scene:
+            if _state['old']:
+                _renew()
             _watch()
+            _keep_up()
             _lint_step()
             mark = compiler.now['busy'], round(compiler.now['share'], 2), compiler.now['text'], bool(sketch.busy())
             if mark != _state['seen']:
@@ -678,7 +751,25 @@ def _tick():
 
 
 @persistent
+def _heal(obj):
+    p = obj.flow_program
+    if p.code == _blinks(api(), obj, p.runs) == draft(obj) and p.language == p.runs and pinjobs.has_jobs(api(), obj):
+        text_of(obj).from_string(starter(obj, p.language))
+        upload(obj, False)
+
+
+def _renew():
+    """Boards of ready-made circuits got a blinking light in place of their own program up to 0.41.0. Untouched ones get the right one."""
+    _state['old'] = False
+    _state['rules'].clear()
+    for obj in bpy.data.objects:
+        if obj.type != 'MESH' or obj.flow_bench.kind != 'CONTROLLER' or obj.flow_bench.brain != KEY:
+            continue
+        _heal(obj)
+
+
 def _on_load(*_):
+    _state['old'] = True
     _files.clear()
     _lints.clear()
     _state['scroll'].clear()

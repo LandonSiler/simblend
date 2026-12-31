@@ -37,6 +37,22 @@ def maker_of(obj):
     return makers().get(obj.flow_bench.brain) if obj.flow_bench.brain else None
 
 
+def by_rules(obj):
+    """Whether the pin rules say what a board does: no program runs it, or one that was made from them."""
+    maker = maker_of(obj)
+    return maker is None or hasattr(maker, 'follows') and maker.follows(obj)
+
+
+def adopt(objs):
+    """Give the boards of a ready-made circuit the program that does what their pin rules say, so that their code shows what they do."""
+    for maker in makers().values():
+        if hasattr(maker, 'adopt'):
+            for obj in objs:
+                if obj.flow_bench.kind == 'CONTROLLER':
+                    maker.adopt(obj)
+            return
+
+
 def key_of(obj):
     """Changes whenever the program of a board does, so that live mode takes the new one."""
     maker = maker_of(obj)
@@ -90,9 +106,16 @@ class Rules:
 
     def __init__(self, rows, logic):
         self.rows, self.logic = list(rows), logic
+        self.linked = None      # labels of the pins with something plugged in, when somebody knows them
 
     def think(self, clock, read):
         return {row.name: self._one(row, clock, read) for row in self.rows if row.name}
+
+    def _read(self, read, name):
+        """The volts at a pin. With nothing plugged in, its pull-up holds it high."""
+        if self.linked is not None and name not in self.linked and any(r.name == name and r.mode == 'PULLUP' for r in self.rows):
+            return self.logic
+        return read(name)
 
     def _one(self, row, clock, read):
         mode, share = row.mode, 0.0
@@ -109,9 +132,9 @@ class Rules:
         elif mode == 'FADE':
             share = row.duty / 100 * (0.5 - 0.5 * math.cos(2 * math.pi * clock / max(row.seconds, 1e-3)))
         elif mode == 'RULE':
-            volts = read(row.source)
+            volts = self._read(read, row.source)
             share = float(volts > row.volts if row.when == 'ABOVE' else volts < row.volts)
         elif mode == 'FOLLOW':
-            share = read(row.source) / self.logic
+            share = self._read(read, row.source) / self.logic
         share = min(max(share, 0.0), 1.0)
         return 'OUT', 1.0 - share if row.flipped else share

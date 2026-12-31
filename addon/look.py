@@ -20,7 +20,7 @@ from . import build, components, geometry, sun
 from .model import COLUMNS, TUBES
 
 TABLE, ROUTE, MOVER, CONTENT, BUBBLE, TANK, CUTTER, SOLID, TUBE, ARC, AURA, HEAT, GROUND, CHARGE, PHOTON = range(15)
-VERSION = 14        # of the nodes. Files with older ones get them made again
+VERSION = 15        # of the nodes. Files with older ones get them made again
 STEPS = 48          # samples along each route
 MOST = 3            # movers are stored for this many times the wanted number
 FULL = 1e9          # level of parts that are always full
@@ -379,7 +379,8 @@ def fill(sim, domain, points, routes, rows, mesh=None):
             _add_pipe(store, part, k, first, routes)
             continue
         if not fluid:
-            _add_aura(store, part, k)
+            if not part.obj.flow_bench.kind:            # boards and small parts would vanish in it, as in a fog
+                _add_aura(store, part, k)
             if part.role == 'RESISTOR':
                 _add_heat(store, part, k)
             elif part.role in CHARGED:
@@ -387,7 +388,7 @@ def fill(sim, domain, points, routes, rows, mesh=None):
             elif part.role == 'SOLAR':
                 panels = [p for p in parts if p.role == 'SOLAR']
                 _add_photons(store, part, k, first + len(routes.paths) + panels.index(part), fine, rng)
-        if k in machines:
+        if k in machines or part.obj.flow_bench.kind:       # a second body inside of a board shows through it as grain
             continue
         points, faces = _body(part.shape, part.role == 'TANK')
         if part.role not in STORES:
@@ -455,9 +456,15 @@ def _normals(verts, tris):
     return normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
 
 
+def _welded(part):
+    """(corners, triangles) of a part where corners that share a place are one, so a skin that moves away from it stays closed."""
+    _, first, same = np.unique(np.round(part.shape.verts, 6), axis=0, return_index=True, return_inverse=True)
+    return part.shape.verts[first], same.ravel()[part.shape.tris]
+
+
 def _add_aura(store, part, k):
     """A skin around a part, a little larger than its mesh."""
-    verts, tris = part.shape.verts, part.shape.tris
+    verts, tris = _welded(part)
     normals = _normals(verts, tris)
     size = float((part.shape.high - part.shape.low).min())
     # Straight up from a hard corner is not enough to clear the walls beside it.
@@ -466,10 +473,7 @@ def _add_aura(store, part, k):
 
 def _add_heat(store, part, k):
     """A glowing skin on a resistor, and shells that leave it one after the other."""
-    verts, tris = part.shape.verts, part.shape.tris
-    # Corners that share a place move together, so the shells stay closed.
-    _, first, same = np.unique(np.round(verts, 6), axis=0, return_index=True, return_inverse=True)
-    verts, tris = verts[first], same.ravel()[tris]
+    verts, tris = _welded(part)
     normals, size = _normals(verts, tris), float((part.shape.high - part.shape.low).min())
     for shell in range(SHELLS + 1):
         store.add(HEAT, verts, tris, row=k, side=normals, b=shell, c=size)
@@ -929,7 +933,7 @@ def _material(name, kind):
         # Bright where the skin turns away, so the part itself stays easy to see.
         mask = attribute("flow_mask").outputs["Fac"]
         glow = m('MULTIPLY', mask, value("aura", 0.0))
-        alpha = m('MINIMUM', m('MULTIPLY', m('ADD', m('POWER', facing, 3.0), 0.02), glow), 1.0)
+        alpha = m('MINIMUM', m('MULTIPLY', m('ADD', m('POWER', facing, 3.0), 0.02), glow), 0.5)          # never more, or a flat side seen from low down hides the part
         glow = m('ADD', 1.0, m('MULTIPLY', glow, 2.0))
         mat.surface_render_method = 'BLENDED'       # smooth, where dithering shows grain
         mat.use_transparency_overlap = False

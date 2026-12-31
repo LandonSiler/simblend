@@ -407,7 +407,8 @@ def _rules(look, wired):
                 look.add(False, f"pin {name} is input only, but its program uses it as an output" if what == 'OUT' else
                          f"pin {name} has no internal pull-up, but its program enables one. Add an external 10,000 ohm resistor to its "
                          "logic supply")
-            return
+            if not brain.by_rules(look.part.obj):
+                return
     for rule in look.part.obj.flow_bench.pins:
         pin = pins.get(rule.name)
         if pin is None or rule.mode == 'INPUT':

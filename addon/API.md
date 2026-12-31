@@ -271,6 +271,8 @@ A board uses it once `obj.flow_bench.brain` is `'MY_KEY'`.
 | `prepare(obj)` | Optional: wait until the program is ready, before a Calculate or `simulate` |
 | `ready(obj)`, `allowed(obj)`, `permit(obj)` | Optional: whether it is ready, whether the user allowed it, and the user allowing it now |
 | `restart(obj)` | Optional: everything begins again |
+| `adopt(obj)` | Optional: a ready-made circuit was placed, so give this board the program that does what its pin rules say |
+| `follows(obj)` | Optional: whether the program is the one that the pin rules make. Then the rules stay visible and can be changed |
 | `open(context, obj)`, `draw(layout, context, obj)` | What the Program button does, and the settings on the Selected Part page |
 | `panel(pen, box, ui, scene, obj, pick)`, `click(context, obj, what)`, `scroll(obj, move, spot, ui)` | Its panel in the Breadboard, drawn with the add-on's own pen |
 

@@ -14,7 +14,7 @@ OWN = {"Arduino.h", "Servo.h", "EEPROM.h", "avr/pgmspace.h", "avr/interrupt.h", 
 # Without optimizing, "while (1);" stays a loop and a wild pointer stays a crash, as they are on a board
 FLAGS = ["-std=gnu++17", "-w", "-O0", "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics", "-fpermissive"]
 HIDE = {'creationflags': 0x08000000} if sys.platform == "win32" else {}        # no black window on Windows
-VERSION = "2"       # part of the name of what was compiled, so that a new Arduino.h compiles all of it again
+VERSION = "3"       # part of the name of what was compiled, so that a new Arduino.h compiles all of it again
 
 
 # ---- finding a compiler
@@ -147,7 +147,8 @@ def _run(command, folder, seconds=240):
 
 
 def _marks(board):
-    return [f"-DFLOW_{board}", "-DARDUINO=10819"] + (["-D__AVR__"] if board in {"UNO", "NANO", "MEGA"} else [])
+    family = {"NODEMCU": "ESP8266", "D1MINI": "ESP8266", "C3MINI": "C3"}.get(board, board)      # as Arduino.h names its pins
+    return [f"-DFLOW_{family}", "-DARDUINO=10819"] + (["-D__AVR__"] if board in {"UNO", "NANO", "MEGA"} else [])
 
 
 def _compile(built, code, board, command, folder, target):

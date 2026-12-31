@@ -20,6 +20,9 @@ for keys,leave in (((3,6,8),0),((4,17,19),0),((21,24,26),0),((4,17,19),1),((3,6,
     for o in list(bpy.data.objects): bpy.data.objects.remove(o)
     live.drop()
     for n,i in enumerate(keys): mods.add(READY[i],C.scene,(9*n,0,0))
+    for o in bpy.data.objects:
+        m=M.brain.maker_of(o) if o.type=='MESH' and o.flow_bench.kind=='CONTROLLER' else None
+        if m: m.prepare(o)
     C.view_layer.update(); live.refresh(C.scene); run=live._run; run.compute(12-run.ready()); whole=rows(run); st=run.states[:12]; notes=run.warnings()
     live.drop(); live.refresh(C.scene); run=live._run; run.compute(1); turns=0
     while run.ready()<12:

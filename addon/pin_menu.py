@@ -194,7 +194,7 @@ def rules(table, pin, key):
     """Give the pins of a board that meet a new part a rule, where they have none and no program runs."""
     want = {'BUTTON': 'PULLUP', 'LED': 'HIGH'}.get(key)
     for obj, k in table.groups().get(table.group(pin), ()):
-        if want and obj.flow_bench.kind == 'CONTROLLER' and not brain.maker_of(obj):
+        if want and obj.flow_bench.kind == 'CONTROLLER' and brain.by_rules(obj):
             p = boards.BOARDS[obj.flow_bench.board].pins[k]
             if p.gpio is None or not boards.can(p, 'U' if want == 'PULLUP' else 'D'):
                 continue

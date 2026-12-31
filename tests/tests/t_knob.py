@@ -6,9 +6,13 @@ def ck(n,ok,more=''):
     global bad
     bad+=not ok; print('ok ' if ok else 'BAD',n,more if not ok else '')
 net=C.scene.flow_net; key=lambda w:[r[0] for r in mods.listed() if w in r[0]][0]
+def compiled():
+    for o in bpy.data.objects:
+        m=M.brain.maker_of(o) if o.type=='MESH' and o.flow_bench.kind=='CONTROLLER' else None
+        if m: m.prepare(o)
 def fresh(k):
     for o in list(bpy.data.objects): bpy.data.objects.remove(o)
-    L.drop(); L._state.update(turned=-math.inf,rough=False); mods.add(key(k),C.scene); C.view_layer.update(); L.set_live(C.scene.flow_net,True); C.scene.frame_set(1); L.refresh(C.scene); return L._run
+    L.drop(); L._state.update(turned=-math.inf,rough=False); mods.add(key(k),C.scene); C.view_layer.update(); compiled(); L.set_live(C.scene.flow_net,True); C.scene.frame_set(1); L.refresh(C.scene); return L._run
 def rec(r,a,b): return {d:{k:[np.array(x) for x in v[a-r.base:b-r.base]] for k,v in q.items() if k in('head','q','table','level','pins')} for d,q in r.records.items()}
 def far(a,b):
     w=0

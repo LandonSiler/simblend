@@ -75,7 +75,7 @@ def _signal(nets, net):
         if b.kind == 'CONTROLLER':
             board = boards.BOARDS[b.board]
             does = doing(obj).get(board.pins[k].label, "")
-            rule = None if brain.maker_of(obj) else bench_make.rule(obj, board.pins[k].label)
+            rule = None if not brain.by_rules(obj) else bench_make.rule(obj, board.pins[k].label)
             if does.startswith("PWM"):
                 return f"PWM, {does[4:]} duty cycle at {board.pwm:g} Hz"
             if rule and rule.mode in {'FADE', 'FOLLOW'}:

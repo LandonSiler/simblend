@@ -946,6 +946,8 @@ def change(name, scene=None, undo=True, **what):
     if 'usb' in what:
         b.usb = what['usb']
     _rules(obj, pins)
+    if pins and not program and b.brain:
+        brain.adopt([obj])
     if program:
         brain.makers()[program[0]].write(obj, program[1])
         b.brain = program[0]

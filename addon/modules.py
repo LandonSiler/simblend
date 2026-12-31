@@ -14,7 +14,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from . import api, bench, boards, model, wiring
+from . import api, bench, boards, brain, model, wiring
 
 FORMAT = "flow_module"
 SHIPPED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "modules")
@@ -282,7 +282,9 @@ def add(key, scene=None, at=None):
     """Put a module into the scene as normal parts. at: where its middle goes on the ground, or None for a free place.
     Returns {name in the module: object}."""
     scene = scene or bpy.context.scene
-    return place(get(key)['circuit'], scene, at)
+    made = place(get(key)['circuit'], scene, at)
+    brain.adopt(made.values())
+    return made
 
 
 def place(circuit, scene, at=None, undo=True):

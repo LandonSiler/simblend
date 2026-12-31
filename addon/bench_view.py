@@ -341,15 +341,19 @@ def _prints(pen, left, low, z):
                 pen.text(px - pen.wide(text, size * 0.8) / 2, py - size * 0.3, text, size * 0.8, (*SOFT, 0.9))
 
 
+def _ruled(b):
+    return {p.name: SHORT[p.mode] + (f" {p.duty:.0f}%" if p.mode == 'PWM' else "") for p in b.pins if p.mode != 'INPUT'}
+
+
 def doing(obj, rules=True):
     """{pin label: what it does in a word} of a board, by its rules or by its program."""
     b = obj.flow_bench
-    if not brain.maker_of(obj):
-        return {p.name: SHORT[p.mode] + (f" {p.duty:.0f}%" if p.mode == 'PWM' else "") for p in b.pins if p.mode != 'INPUT'} if rules else {}
     out = {}
+    if not brain.maker_of(obj):
+        return _ruled(b) if rules else out
     for label, (how, share) in live.board(bpy.context.scene, obj.name)[0].items():
         out[label] = "PULL UP" if how == 'UP' else "HIGH" if share >= 1 else "LOW" if share <= 0 else f"PWM {100 * share:.0f}%"
-    return out
+    return out or (_ruled(b) if rules and brain.by_rules(obj) else out)
 
 
 def _pins(eye, pen, over, tilted, obj, pins):
@@ -1823,7 +1827,7 @@ class FLOW_OT_bench_press(bpy.types.Operator):
 
 def open_rule(context, obj, k):
     """Show what a pin of a board does: its rule, or the program."""
-    if brain.maker_of(obj):
+    if not brain.by_rules(obj):
         _code(context, obj, True)
     else:
         bpy.ops.flow_sim.bench_pin('INVOKE_DEFAULT', name=obj.name, pin=boards.BOARDS[obj.flow_bench.board].pins[k].label)
@@ -2032,7 +2036,9 @@ def draw_settings(layout, context, obj):
             layout.prop(b, "runs")
         if maker:
             maker.draw(layout, context, obj)
-            return
+            if not brain.by_rules(obj):
+                return
+            layout.label(text="The program follows these pin rules until you edit it", icon='INFO')
         for rule in b.pins:
             if boards.pin_of(b.board, rule.name) is None:
                 continue

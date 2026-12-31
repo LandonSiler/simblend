@@ -5,13 +5,13 @@ simulation and drives the pins, so it can blink an LED, read a sensor or switch 
 
 ## Install
 
-1. It comes with SimBlend 0.41.0 and is on from the start. Its settings are in the **Sim Config** tab. If you have the older separate add-on, press **Move Over** there.
+1. It comes with SimBlend 0.41.1 and is on from the start. Its settings are in the **Sim Config** tab. If you have the older separate add-on, press **Move Over** there.
 2. For Arduino sketches you need a C++ compiler. If you have none, press **Get a Compiler** on its page in the Sim Config tab or beside the
    program. It downloads Zig, a free compiler of about 100 MB, from the Python package index. MicroPython works without it.
 
 ## Write a program
 
-1. In the Breadboard, click a board and press **Code** on its card. A small program that blinks the board's own LED is there already.
+1. In the Breadboard, click a board and press **Code** on its card. The program that does what the board's pin rules say is there already, and it is what runs. A board without rules gets a small one that blinks its own LED.
 2. Choose **Arduino C++** or **MicroPython**.
 3. **Edit Here** opens Blender's text editor. **Open in Editor** opens VS Code or another editor, and what you save there goes on the
    board at once.

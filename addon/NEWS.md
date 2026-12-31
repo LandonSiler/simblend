@@ -1,5 +1,13 @@
 # What is new
 
+## 0.41.1 (2026-12-31)
+The code of a preset is the code that runs
+- Every ready-made circuit with a board now shows and runs one program that does its job, such as the LED Dimmer. Before, opening Code put an unrelated blinking light on the board. Files that were saved with it are put right when you open them.
+- Pin rules and code go together: change a pin rule and the program is written again, until you edit it yourself. Without a C++ compiler, the board follows its pin rules, which do the same.
+- Boards no longer turn into fog when you choose another electricity look.
+- Pin names such as A0 and D1 now mean the right pins in C++ sketches for the NodeMCU, the D1 Mini and the ESP32-C3.
+- A pin rule that reads a pin with its pull-up on and nothing plugged in now reads high, as a real board does.
+
 ## 0.41.0 (2026-12-30)
 Nails, screws and bolts, and this version history
 - Structure has a page Joints: put nails, wood screws, lag screws or bolts where two pieces touch, or let SimBlend find the fewest that hold. Without fasteners, pieces that touch count as one, as before.

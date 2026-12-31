@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Ready-made circuits for the breadboard."""
-from . import bench, bench_make, boards
+from . import bench, bench_make, boards, brain
 
 
 class Plan:
@@ -183,4 +183,6 @@ PLANS = {
 def build(scene, key):
     """Add a ready-made circuit below everything that is on the bench. Returns its objects."""
     low = min((o.flow_bench.y for o in bench.items(scene)), default=None)
-    return PLANS[key][2](scene, 0, 0 if low is None else low - 30).made
+    made = PLANS[key][2](scene, 0, 0 if low is None else low - 30).made
+    brain.adopt(made)
+    return made

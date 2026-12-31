@@ -1,5 +1,5 @@
 import sys,bpy,importlib,time,numpy as np
-bpy.ops.extensions.package_install_files(filepath='/tmp/t/simblend-0.41.0.zip',repo='user_default',enable_on_install=True)
+bpy.ops.extensions.package_install_files(filepath='/tmp/t/simblend-0.41.1.zip',repo='user_default',enable_on_install=True)
 M=importlib.import_module('bl_ext.user_default.flow_sim'); L=M.live; C=bpy.context; S=C.scene; n=S.flow_net; bad=0
 def ok(name,c,*x):
     global bad; bad+=not c; print('ok ' if c else 'BAD',name,*x,flush=True)

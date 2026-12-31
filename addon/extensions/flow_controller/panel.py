@@ -4,7 +4,7 @@ import re
 
 import bpy
 
-from . import _state, api, command, compiler, digest, draft, maker, mistakes, sketch, _trusted
+from . import _state, api, command, compiler, draft, may_run, maker, mistakes, ours, sketch
 
 INK, SOFT, WHITE, ICE = (0.13, 0.2, 0.3), (0.42, 0.52, 0.62), (1.0, 1.0, 1.0), (0.86, 0.94, 0.985)
 CYAN, WARM, RED, GOLD, GREEN = (0.2, 0.67, 0.93), (0.98, 0.5, 0.2), (0.88, 0.2, 0.18), (0.95, 0.62, 0.05), (0.16, 0.7, 0.45)
@@ -54,14 +54,19 @@ def _button(pen, x, y, wide, text, what, ui, pick, color=CYAN, full=False):
 def state_of(obj, said):
     """(words, color) for what the board does with its program."""
     p = obj.flow_program
-    if p.code and digest(p.runs, p.code) not in _trusted:
+    if p.code and not may_run(obj):
         return "Waits for you. Look at the code, then press Allow and Run", WARM
+    same = draft(obj) == p.code and p.language == p.runs
+    if p.runs == 'ARDUINO' and command() is None and ours(obj) and same:
+        return "Runs its pin rules, which do the same as this code. To run your own changes, get a compiler", GREEN
     if p.runs == 'ARDUINO' and command() is None:
         return "Needs a C++ compiler", WARM
     built = maker._built(obj)
+    if built and not built.ready and ours(obj) and same:
+        return "Compiling. Until then its pin rules do the same as this code", CYAN
     if built and not built.ready:
         return "Compiling. The first time can take half a minute", CYAN
-    if draft(obj) != p.code or p.language != p.runs:
+    if not same:
         return "Changed. Press Run to put it on the board", WARM
     net = obj.users_scene[0].flow_net if obj.users_scene else None
     if net and not net.live:
@@ -97,7 +102,7 @@ def draw(pen, box, ui, scene, obj, pick):
         pen.text(a + (half - pen.wide(title, 11 * ui, 0, on)) / 2, y + 10 * ui, title, 11 * ui, (*INK, 1), on)
         pen.spot(a, y, a + half, y + 28 * ui, 'BRAIN', ('LANGUAGE', key))
     # Buttons
-    waits = bool(p.code) and digest(p.runs, p.code) not in _trusted
+    waits = bool(p.code) and not may_run(obj)
     y, gap = y - 38 * ui, 8 * ui
     each = (wide - 2 * gap) / 3
     _button(pen, x0, y, each, "Allow and Run" if waits else "Run", ('RUN', None), ui, pick, WARM if waits else CYAN, True)
