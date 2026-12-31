@@ -52,3 +52,4 @@ Oldest first, with UTC times. `tools/build_zip.py --ref` takes the names in the 
 | v0.36.0 | efe6a7b13ed9 | 2026-12-30 01:40 | SimBlend 0.36.0: start page and scrolling menus |
 | v0.37.0 | 32501fb5c69a | 2026-12-30 02:02 | SimBlend 0.37.0: Oscilloscope start page |
 | v0.38.0 | 08ef388e8ade | 2026-12-31 01:56 | SimBlend 0.38.0: Snap Builder and Buying List |
+| v0.38.1 | 8a3f6e6efb5c | 2026-12-31 02:41 | SimBlend 0.38.1: fixes for held pieces and posts |
