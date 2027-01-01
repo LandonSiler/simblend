@@ -137,12 +137,12 @@ class FLOW_OT_hover(bpy.types.Operator):
     bl_options = {'INTERNAL'}
 
     def invoke(self, context, event):
-        from . import bench_view, nodes, scenery, schematic_view, scope, scope_view
+        from . import bench_view, desk, nodes, scenery, schematic_view, scope, scope_view
         pace.touch()
         net, x, y = context.scene.flow_net, event.mouse_x, event.mouse_y
         area = next((a for a in context.window.screen.areas if a.x <= x < a.x + a.width and a.y <= y < a.y + a.height), None)
         region = area and next((r for r in area.regions if r.type == 'WINDOW' and _inside(r, x, y)), None)
-        if region and any(r.type != 'WINDOW' and _inside(r, x, y) for r in area.regions):
+        if region and (any(r.type != 'WINDOW' and _inside(r, x, y) for r in area.regions) or desk.covers(area, x - region.x, y - region.y)):
             region = None
         if region and area.type == 'NODE_EDITOR' and area.ui_type == bench_view.EDITOR:
             if not bench_view.now['drag']:

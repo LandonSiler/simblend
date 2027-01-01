@@ -19,6 +19,12 @@ SETTINGS = {
     'follow': ('CYCLE', "When you move a part, the ends of its cables and pipes come along.", "Turn it off to place every end by hand."),
     'mend': ('TUNE', "When you delete a part, the cable that led to it goes on to the next part.", "Turn it off if you want a gap to stay a gap.", "Close Gaps by Itself"),
     'auto_mesh': ('BUILD', "A part that you add in the Network tab gets a simple 3D model at once.", "Turn it off if you want to use your own models.", "Make a 3D Model for New Parts"),
+    # the theme and the windows
+    'inline': ('WINDOW', "Shows the views as tabs in Blender's own editors, as before, in place of windows of their own.", "Turn it on if you work on one small screen."),
+    'scenery': ('STATE', "The colors behind the Breadboard, the Schematic and the Network.", "Choose what is easy on your eyes."),
+    'scenery_moves': ('RIPPLE', "The colors behind the views drift slowly.", "Turn it off on a slow computer, or if it distracts you."),
+    'scenery_grid': ('TABLE', "How strong the lines of the grid are.", "Lower it for a calmer picture."),
+    'scenery_network': ('LINKS', "The nodes of the Network have this background too.", "Turn it off to have the grid of Blender there."),
     # the Schematic page
     'sheet_lock': ('TABLE', "Parts and wires on the Schematic page lie on the lines of the grid, and wires turn only at right angles.", "Turn it off to shape wires freely."),
     'sheet_snap': ('TARGET', "Which spot of a part goes onto the grid of the Schematic page when you move it.", "Choose Corners or Terminals for parts of odd sizes, such as solar panels."),

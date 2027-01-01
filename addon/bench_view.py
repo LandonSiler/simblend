@@ -12,7 +12,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, StringProperty
 
-from . import added, bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, holo, hover, leads, live, components, model, models, nodes, pin_label, pin_menu, pinout, scenery, signals, views
+from . import added, bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, holo, hover, leads, live, components, desk, model, models, nodes, pin_label, pin_menu, pinout, scenery, signals, views
 from .canvas import Canvas, clipped, margins, stencil
 from .canvas import step as step_of
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix
@@ -527,8 +527,7 @@ def _ride(scene, pins):
     """Move the dots and the motors on while the animation plays."""
     at = time.perf_counter()
     gone, _rode[0] = min(at - _rode[0], 0.1), at
-    screen = bpy.context.screen
-    if not (screen and screen.is_animation_playing):
+    if not desk.playing():
         return
     for (name, leg), (_volts, amps, _most) in pins.items():
         if leg == 0:
@@ -1000,7 +999,8 @@ def draw():
         fit(region, room, found, ui)
     eye, pins = Eye(region, ui), values(scene)
     _ride(scene, pins)
-    back, low, mid, top, over = (Canvas(ui) for _ in range(5))
+    back, over = Canvas(ui), Canvas(ui)
+    low, mid, top = (Canvas(ui, real=True) for _ in range(3))       # boards, wires and parts have the colors of real ones
     scenery.draw(region, eye.to(0, 0), eye.z * 2, ui, (room[0] + _covered(room, ui), room[2] - _side(room, ui, scene)))
     kinds = {}
     for obj in found:
@@ -1271,8 +1271,7 @@ def fit(region, room, found, ui):
 
 def show(context, area=None):
     """Turn a node editor to the breadboard."""
-    area = area or (context.area if context.area and context.area.type == 'NODE_EDITOR' else next(
-        (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in guide.own() | {nodes.TREE}), None))
+    area = area or desk.place(context, EDITOR)
     if area is None:
         return False
     views.enter(area)
@@ -1418,7 +1417,7 @@ def frame(context):
         return
     context.view_layer.update()
     corners = np.array([o.matrix_world @ Vector(c) for o in found for c in o.bound_box])
-    for area in context.screen.areas:
+    for area in (a for s in {context.screen, *(w.screen for w in context.window_manager.windows)} for a in s.areas):
         if area.type == 'VIEW_3D':
             view = area.spaces.active.region_3d
             area.spaces.active.overlay.show_relationship_lines = False      # else a line leads from every part to the bench
@@ -2185,7 +2184,7 @@ class FLOW_PT_scenery(bpy.types.Panel):
 def draw_header(layout, context):
     """The part of the header that belongs to the breadboard."""
     net = context.scene.flow_net
-    playing = context.screen.is_animation_playing
+    playing = desk.playing()
     layout.operator("screen.animation_play", text="Pause" if playing else "Play", icon='PAUSE' if playing else 'PLAY')
     layout.prop(net, "live", icon='RADIOBUT_ON' if net.live else 'RADIOBUT_OFF', toggle=True)
     if net.live:

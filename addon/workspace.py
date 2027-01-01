@@ -5,10 +5,12 @@ import os
 import bpy
 from bpy.app.handlers import persistent
 
+from . import desk
 from .pace import timed
 
 NAME = "Sim"
 READY = "flow_ready"
+MOVED = "flow_desk"     # its node editor was turned to Sim Config, which is done once
 DONE = "0.30"  # files from before had a Look page in the sidebar, so they are turned once more
 FILE = os.path.join(os.path.dirname(__file__), "sim_workspace.blend")
 
@@ -27,6 +29,11 @@ def add(window, show=True):
         window.workspace = bpy.data.workspaces[NAME]
 
 
+def _open(tab):
+    """Whether something has to be set up in the tab."""
+    return tab.get(READY) != DONE or not tab.get(MOVED) and not desk.inline()
+
+
 def _open_sidebars():
     """The first time that the tab is shown, turn its sidebars to the add-on's own pages.
 
@@ -34,7 +41,15 @@ def _open_sidebars():
     """
     for window in bpy.context.window_manager.windows:
         tab = window.workspace
-        if tab.name != NAME or tab.get(READY) == DONE:
+        if tab.name != NAME or not _open(tab):
+            continue
+        if not desk.inline() and not tab.get(MOVED) and not desk.framed(window):        # the views have windows of their own, so this is for the settings
+            from . import guide
+            for area in window.screen.areas:
+                if area.type == 'NODE_EDITOR' and area.spaces.active.tree_type in guide.own() | {guide.nodes.TREE}:
+                    guide.turn(area, desk.editor_of('CONFIG'))
+            tab[MOVED] = 1
+        if tab.get(READY) == DONE:
             continue
         done = True
         for area in window.screen.areas:
@@ -60,7 +75,7 @@ def _open_sidebars():
 @timed("Workspace")
 def _on_draw():
     tab = bpy.context.workspace
-    if tab and tab.name == NAME and tab.get(READY) != DONE \
+    if tab and tab.name == NAME and _open(tab) \
             and not bpy.app.timers.is_registered(_open_sidebars):
         bpy.app.timers.register(_open_sidebars, first_interval=0.2)
 

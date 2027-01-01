@@ -840,7 +840,7 @@ def _draw_grounds(context, tree):
     """A ground symbol wherever a leg leads back to the source, as in a circuit diagram."""
     import gpu
     from gpu_extras.batch import batch_for_shader
-    from . import scenery
+    from . import scenery, theme
     view, scale = context.region.view2d, context.preferences.system.ui_scale
     points = {'DC': [], 'AC': []}
     for node in tree.nodes:
@@ -865,7 +865,7 @@ def _draw_grounds(context, tree):
     for kind, spots in points.items():
         if spots:
             color = ALTERNATING if kind == 'AC' else COLORS['ELECTRIC']
-            shader.uniform_float("color", [0.5 * v for v in color[:3]] + [1.0] if scenery.wanted() else color)      # darker on white
+            shader.uniform_float("color", [0.5 * v for v in color[:3]] + [1.0] if scenery.wanted() and not theme.now['paint'].dark else color)      # darker on white
             batch_for_shader(shader, 'LINES', {"pos": [
                 (*view.view_to_region(*p, clip=False), 0.0) for p in spots]}).draw(shader)
     gpu.state.blend_set('NONE')

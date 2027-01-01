@@ -6,7 +6,7 @@ import time
 
 import bpy
 
-from . import added, bonds, chem_pages, chem_part, chem_web, chemistry, config_pages, elements, guide, holo, matter, reactor, views
+from . import added, bonds, chem_pages, chem_part, chem_web, chemistry, config_pages, desk, elements, guide, holo, matter, reactor, views
 from .canvas import Canvas, margins, stencil
 from .canvas import step as step_of
 from .forms import Form, scroll_bar
@@ -1605,8 +1605,7 @@ def click(context, action, what):
 
 
 def show(context, page=None, area=None):
-    area = area or (context.area if context.area and context.area.type == 'NODE_EDITOR' else next(
-        (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in guide.own() | {guide.nodes.TREE}), None))
+    area = area or desk.place(context, EDITOR)
     if area is None:
         return False
     views.enter(area)
@@ -1676,7 +1675,7 @@ class FLOW_OT_chemistry_watch(bpy.types.Operator):
         if area is None or area.type != 'NODE_EDITOR' or area.spaces.active.tree_type != EDITOR:
             return None
         x, y = event.mouse_x - self.region.x, event.mouse_y - self.region.y
-        if not (0 <= x < self.region.width and 0 <= y < self.region.height):
+        if not (0 <= x < self.region.width and 0 <= y < self.region.height) or desk.covers(area, x, y):
             return None
         for other in area.regions:
             if other.type != 'WINDOW' and other.width > 1 and other.height > 1 \

@@ -10,6 +10,8 @@ from itertools import chain, islice
 
 import numpy as np
 
+from . import theme
+
 ROUND = 5       # points in each rounded corner
 _widths = {}
 _stencils = {}          # {what: [what it put on each canvas]}, the ones used last at the end
@@ -65,6 +67,9 @@ def forget():
     _stencils.clear()
 
 
+menu = None             # how wide the menu of a sim window is over a view, see desk.py
+
+
 def margins(context):
     """(left, low, right, high) of the part of a region that no toolbar, sidebar or header covers."""
     region = context.region
@@ -83,12 +88,20 @@ def margins(context):
             left = max(left, x + other.width)
         elif other.alignment == 'RIGHT':
             right = min(right, x)
-    return left, low, right, high
+    return max(left, menu(context) if menu else 0), low, right, high
+
+
+def painted():
+    """What changes the colors of this editor to those of the theme, or None. The labels in the 3D view have colors of their own."""
+    import bpy
+    paint, space = theme.now['paint'], bpy.context.space_data
+    return None if paint.plain or space is None or space.type != 'NODE_EDITOR' else paint
 
 
 class Canvas:
-    def __init__(self, ui=1.0, fade=1.0):
-        self.ui, self.fade = ui, fade
+    def __init__(self, ui=1.0, fade=1.0, real=False):
+        """real: its colors are those of real things, so they stay the same in every theme."""
+        self.ui, self.fade, self.real = ui, fade, real
         self.clear()
 
     def clear(self):
@@ -264,17 +277,22 @@ class Canvas:
     def _draw(self, wide, shadow):
         import blf
         import gpu
+        paint = None if self.real else painted()
+
+        def ready(points, tones, laid):
+            spots, color = _merged(points, tones, laid)
+            return spots, paint.many(color) if paint else color
         gpu.state.blend_set('ALPHA')
         if self.tris or self.laid_tris:
             shader = gpu.shader.from_builtin('SMOOTH_COLOR')
             shader.bind()
-            _batch('TRIS', *_merged(self.tris, self.tones, self.laid_tris)).draw(shader)
+            _batch('TRIS', *ready(self.tris, self.tones, self.laid_tris)).draw(shader)
         if self.ends or self.laid_ends:
             shader = gpu.shader.from_builtin('POLYLINE_FLAT_COLOR')
             shader.bind()
             shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
             shader.uniform_float("lineWidth", wide * self.ui)
-            _batch('LINES', *_merged(self.ends, self.end_tones, self.laid_ends)).draw(shader)
+            _batch('LINES', *ready(self.ends, self.end_tones, self.laid_ends)).draw(shader)
         for font in {t[6] for t in self.texts}:
             if shadow:
                 blf.enable(font, blf.SHADOW)
@@ -283,7 +301,7 @@ class Canvas:
                 if own != font:
                     continue
                 blf.size(font, size)
-                blf.color(font, *color)
+                blf.color(font, *(paint.one(color) if paint else color))
                 for step in (0,) if not bold else (0, 0.05) if size < 14 * self.ui else (0, 0.03, 0.06):      # the built-in font has no bold kind
                     blf.position(font, x + step * size, y, 0)
                     blf.draw(font, text)
@@ -359,6 +377,11 @@ def _arc(cx, cy, r, start, stop, count=10):
 
 # Small pictures in a square from 0 to 1. LINE, LOOP and FILL say how the points are used.
 ICONS = {
+    'HOME': [('LINE', [(0.0, 0.48), (0.5, 0.95), (1.0, 0.48)]), ('LINE', [(0.16, 0.6), (0.16, 0.04), (0.84, 0.04), (0.84, 0.6)]), ('LINE', [(0.4, 0.04), (0.4, 0.36), (0.6, 0.36), (0.6, 0.04)])],
+    'WINDOW': [('LINE', [(0.5, 0.86), (0.06, 0.86), (0.06, 0.04), (0.88, 0.04), (0.88, 0.46)]), ('LINE', [(0.42, 0.5), (0.97, 0.97)]), ('LINE', [(0.66, 0.97), (0.97, 0.97), (0.97, 0.66)])],
+    'PALETTE': [('LOOP', _arc(0.5, 0.5, 0.46, 0, 337, 16)), *[('FILL', _arc(x, y, 0.1, 0, 315, 8)) for x, y in ((0.3, 0.38), (0.34, 0.66), (0.6, 0.74))], ('LINE', _arc(0.72, 0.34, 0.14, 60, 260, 7))],
+    'SHEET': [('LINE', [(0.0, 0.5), (0.18, 0.5), (0.25, 0.72), (0.38, 0.28), (0.5, 0.72), (0.62, 0.28), (0.75, 0.72), (0.82, 0.5), (1.0, 0.5)]), ('LINE', [(0.0, 0.5), (0.0, 0.05), (1.0, 0.05), (1.0, 0.5)])],
+    'BOARD': [('LOOP', [(0.02, 0.1), (0.98, 0.1), (0.98, 0.9), (0.02, 0.9)]), ('LINE', [(0.02, 0.5), (0.98, 0.5)]), *[('FILL', _arc(x, y, 0.055, 0, 300, 6)) for x in (0.2, 0.4, 0.6, 0.8) for y in (0.3, 0.7)]],
     'RULER': [('LOOP', [(0.02, 0.3), (0.98, 0.3), (0.98, 0.7), (0.02, 0.7)]), *[('LINE', [(x, 0.7), (x, y)]) for x, y in ((0.2, 0.5), (0.35, 0.56), (0.5, 0.45), (0.65, 0.56), (0.8, 0.5))]],
     'CLOCK': [('LOOP', _arc(0.5, 0.5, 0.46, 0, 340, 18)), ('LINE', [(0.5, 0.8), (0.5, 0.5), (0.72, 0.38)])],
     'WEIGHT': [('LOOP', [(0.24, 0.62), (0.76, 0.62), (0.94, 0.04), (0.06, 0.04)]), ('LOOP', _arc(0.5, 0.78, 0.16, 0, 330, 12)), ('LINE', [(0.5, 0.48), (0.5, 0.2)]), ('LINE', [(0.36, 0.32), (0.5, 0.18), (0.64, 0.32)])],

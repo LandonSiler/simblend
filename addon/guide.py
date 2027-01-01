@@ -857,8 +857,8 @@ def show(context, role=None, area=None, fresh=False):
                 now.update({'from': 'BENCH' if bench else None, 'back': False})
             turn_to(role)
             return True
-    area = asks or next((a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in own()), None) \
-        or next((a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type == nodes.TREE), None)
+    from . import desk
+    area = desk.place(context, EDITOR) if asks is None or asks == context.area else asks
     if area is None:
         return False
     views.enter(area)
@@ -875,13 +875,14 @@ _bars = {}      # {area: whether its sidebar and toolbar were open in the networ
 
 def own():
     """The sub tabs beside the network. An oscilloscope counts only where it was opened as a tab."""
-    from . import bench_view, chem_view, extend_view, loads_view, modules_view, schematic_view
-    return {schematic_view.EDITOR, loads_view.EDITOR, EDITOR, bench_view.EDITOR, modules_view.EDITOR, extend_view.EDITOR, chem_view.EDITOR}
+    from . import bench_view, chem_view, extend_view, home, loads_view, modules_view, schematic_view
+    return {home.EDITOR, schematic_view.EDITOR, loads_view.EDITOR, EDITOR, bench_view.EDITOR, modules_view.EDITOR, extend_view.EDITOR, chem_view.EDITOR}
 
 
 def tabbed(area):
     """Whether an oscilloscope is a sub tab, and not an editor of its own beside the 3D view or in a window."""
-    if area.as_pointer() in _bars:
+    from . import desk
+    if area.as_pointer() in _bars or desk.framed(desk.window_of(area)):
         return True
     # A file that was saved like that: it is the tab when the screen has no other editor with the tabs
     areas = next((w.screen.areas for w in bpy.context.window_manager.windows if area in w.screen.areas[:]), ())
@@ -893,8 +894,12 @@ def turn(area, editor):
     space, key, tabs = area.spaces.active, area.as_pointer(), own() | {SCOPE}
     if space.tree_type not in tabs:
         _bars[key] = space.show_region_ui, space.show_region_toolbar
-    space.tree_type = editor
-    want = (False, False) if editor in tabs else _bars.pop(key, (True, False))
+    from . import desk
+    if desk.framed(desk.window_of(area)):
+        area.ui_type = editor       # the same, and the title of the window follows
+    else:
+        space.tree_type = editor
+    want = (False, False) if editor in tabs or desk.framed(desk.window_of(area)) else _bars.pop(key, (True, False))
     for name, value in zip(("show_region_ui", "show_region_toolbar"), want):
         if getattr(space, name) != value:       # setting the same again can open a bar that is about to close
             setattr(space, name, value)
@@ -934,11 +939,15 @@ class FLOW_OT_network(bpy.types.Operator):
     bl_description = "The nodes and wires of your parts"
 
     def execute(self, context):
-        if context.space_data.tree_type != nodes.TREE:
-            leave(context.area)
+        from . import added, desk
+        area = desk.place(context, nodes.TREE)
+        if area is None:
+            return {'CANCELLED'}
+        if area.spaces.active.tree_type != nodes.TREE:
+            leave(area)
+            desk.fit(area)
         else:
-            from . import added
-            views.enter(context.area)
+            views.enter(area)
             added.close()
         return {'FINISHED'}
 
@@ -971,11 +980,12 @@ class FLOW_OT_guide_watch(bpy.types.Operator):
 
     def _over(self, context, event):
         """Where the mouse is in the guide, or None outside of it."""
+        from . import desk
         area = next((a for a in context.screen.areas if a == self.area), None)
         if area is None or area.type != 'NODE_EDITOR' or area.spaces.active.tree_type != EDITOR:
             return None
         x, y = event.mouse_x - self.region.x, event.mouse_y - self.region.y
-        if not (0 <= x < self.region.width and 0 <= y < self.region.height):
+        if not (0 <= x < self.region.width and 0 <= y < self.region.height) or desk.covers(area, x, y):
             return None
         for other in area.regions:
             if other.type != 'WINDOW' and other.width > 1 and other.height > 1 \
@@ -1069,8 +1079,8 @@ def electric():
 
 def tabs():
     """(operator, icon, editors) of every sub tab, the most important ones first."""
-    from . import chem_view, extend_view, loads_view, modules_view
-    return (("flow_sim.network", 'NODETREE', {nodes.TREE}), ("flow_sim.electric", 'FORCE_CHARGE', {row[2] for row in electric()}),
+    from . import chem_view, extend_view, home, loads_view, modules_view
+    return (("flow_sim.home", 'HOME', {home.EDITOR}), ("flow_sim.network", 'NODETREE', {nodes.TREE}), ("flow_sim.electric", 'FORCE_CHARGE', {row[2] for row in electric()}),
             ("flow_sim.chemistry", 'MOD_FLUIDSIM', {chem_view.EDITOR}), ("flow_sim.structure", 'MOD_BUILD', {loads_view.EDITOR}),
             ("flow_sim.modules", 'ASSET_MANAGER', {modules_view.EDITOR}), ("flow_sim.extensions", 'PREFERENCES', {extend_view.EDITOR}))
 
@@ -1116,7 +1126,8 @@ class FLOW_OT_electric(bpy.types.Operator):
     bl_description = "Everything for circuits: Schematic, Breadboard, Oscilloscope and Parts Guide. Opens the one that you used last"
 
     def execute(self, context):
-        views.enter(context.area)
+        if context.area:
+            views.enter(context.area)
         kind = context.space_data.tree_type if context.space_data and context.space_data.type == 'NODE_EDITOR' else None
         if any(kind == row[2] for row in electric()):
             return {'FINISHED'}
@@ -1126,11 +1137,21 @@ class FLOW_OT_electric(bpy.types.Operator):
 
 def draw_tabs(self, context):
     """The sub tabs, at the left of the header."""
-    from . import added, bench_view, chem_view, extend_view, loads_view, modules_view, schematic_view, updater
+    from . import desk, extend_view, updater
     kind = context.space_data.tree_type
     if kind not in own() | {nodes.TREE} and not (kind == SCOPE and tabbed(context.area)):
         return
     self.layout.separator(factor=0.6)
+    if desk.framed(context.window):         # its menu leads to the views
+        return options(self.layout, context)
+    if not desk.inline():
+        row = self.layout.row(align=True)
+        row.scale_x = 1.12
+        row.operator("flow_sim.extensions", icon='PREFERENCES', depress=kind == extend_view.EDITOR)
+        row.operator("flow_sim.open_view", icon='WINDOW')
+        updater.draw_notice(self.layout)
+        self.layout.separator(factor=1.2)
+        return options(self.layout, context)
     row = self.layout.row(align=False)
     row.scale_x = 1.12
     width = context.area.width / context.preferences.system.ui_scale
@@ -1153,28 +1174,35 @@ def draw_tabs(self, context):
             part.menu("FLOW_MT_electric", text="", icon='DOWNARROW_HLT')
     if more:
         self.layout.menu("FLOW_MT_tabs")
-    added.header(self.layout, context)
     updater.draw_notice(self.layout)
     self.layout.separator(factor=1.2)
+    options(self.layout, context)
+
+
+def options(layout, context):
+    """What the open view has to offer, for a header or a menu."""
+    from . import added, bench_view, chem_view, extend_view, loads_view, modules_view, schematic_view
+    kind = context.space_data.tree_type
+    added.header(layout, context)
     if kind == nodes.TREE:
-        self.layout.popover("FLOW_PT_scenery", text="", icon='COLOR')
+        layout.popover("FLOW_PT_scenery", text="", icon='COLOR')
     if kind == bench_view.EDITOR:
-        bench_view.draw_header(self.layout, context)
+        bench_view.draw_header(layout, context)
     if kind == schematic_view.EDITOR:
-        schematic_view.draw_header(self.layout, context)
+        schematic_view.draw_header(layout, context)
     if kind == modules_view.EDITOR:
-        modules_view.draw_header(self.layout, context)
+        modules_view.draw_header(layout, context)
     if kind == chem_view.EDITOR:
-        chem_view.draw_header(self.layout, context)
+        chem_view.draw_header(layout, context)
     if kind == loads_view.EDITOR:
-        loads_view.draw_header(self.layout, context)
+        loads_view.draw_header(layout, context)
     if kind == extend_view.EDITOR:
-        extend_view.draw_header(self.layout, context)
+        extend_view.draw_header(layout, context)
     if kind == EDITOR:
         window = context.window_manager
-        self.layout.prop(window, "flow_guide_search", text="", icon='VIEWZOOM')
-        self.layout.prop(window, "flow_guide_still", text="", icon='PAUSE')
-        full = self.layout.operator("screen.screen_full_area", text="Normal Size" if context.screen.show_fullscreen else
+        layout.prop(window, "flow_guide_search", text="", icon='VIEWZOOM')
+        layout.prop(window, "flow_guide_still", text="", icon='PAUSE')
+        full = layout.operator("screen.screen_full_area", text="Normal Size" if context.screen.show_fullscreen else
                                     "Fill Window", icon='FULLSCREEN_EXIT' if context.screen.show_fullscreen else 'FULLSCREEN_ENTER')
         full.use_hide_panels = False
 

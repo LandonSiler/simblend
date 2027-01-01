@@ -980,7 +980,7 @@ def _open(scene, run):
 
 def show_colors(screen):
     """Solid shading hides the colours."""
-    for area in screen.areas:
+    for area in (a for s in {screen, *(w.screen for w in bpy.context.window_manager.windows)} for a in s.areas):
         if area.type == 'VIEW_3D' and area.spaces.active.shading.type == 'SOLID':
             area.spaces.active.shading.type = 'MATERIAL'
 

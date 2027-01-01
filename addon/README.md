@@ -1,4 +1,4 @@
-# SimBlend 0.45.0
+# SimBlend 0.46.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.45.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.46.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -53,14 +53,40 @@ You can turn that off in the add-on's preferences. In other files, press Open Si
 
 Split an editor (drag from its corner, or right click its edge) and each half keeps its own tab, page, scroll position and zoom. So Results can stay open in one while you work in Add a Piece in the other. A new view begins where the last one you used is. What is simulated is the same everywhere: a setting, a part or a test result that you change in one view is changed in all. When a file is opened, the views begin at their first page again.
 
+## The sim views
+
+Press **Open Sim View** in the Sim tab, or on the Sim page of the sidebar (N) in any 3D view. It opens a window of its own that you can move to
+another screen. Its first page, **Home**, asks what you want to simulate, builds an example, and shows what is in your scene.
+
+- **The menu at the left** leads to **Home**, **Network**, the electric views (**Schematic**, **Breadboard**, **Oscilloscope**, **Parts Guide**), **Chemistry**,
+  **Structure**, **Modules** and **Sim Config**. Click its head to make it narrow or wide. In a small window it is narrow by itself.
+- **More windows:** right click a view in the menu, or Ctrl + click it, to open it in a new window. The **+** at the bottom opens one at Home. All windows show the same simulation.
+- **The buttons at the bottom:** play or pause, Live, the options of the view that is open, the theme, and one more window.
+- The windows belong to Blender, so they share its scene and memory, and they are saved with your file. They stay in front of Blender's main window. Blender
+  decides where they open. The bar of your system at their top stays.
+- **The Sim tab** keeps the 3D view at the top and **Sim Config** at the bottom, with all settings. The first time that you open a file from before 0.46.0, the editor below changes to Sim Config once.
+- Would you rather have the views as tabs in the Sim tab, as before? Turn on **Sim Config > Theme and Windows > Views in Blender's Editors**.
+
+### Themes
+
+The button with the palette changes the colors of all views: **Hologram** (white, the first one), **Night Hologram** (deep blue), **Studio** (dark grey with amber) and
+**Follow Blender**, which takes the colors of your Blender theme and changes along with it. **Load a File** takes a theme of SimBlend (`.json`) or one of Blender (`.xml`).
+
+To make your own, press **Save as a File**, change the colors in any text editor, and load it:
+
+```json
+{"name": "Mine", "paper": "#201030", "ink": "#ffffff", "accent": "#ff60c0"}
+```
+
+`paper` and `ink` are needed. `panel`, `soft`, `accent`, `warm`, `sky` (three colors of the background) and `grid` are made from the others when they are missing.
+Real things keep their colors in every theme: the breadboard, its wires, the parts in 3D, and the labels in the 3D view.
+
 ## The Sim tab
 
 - **Top:** the 3D view. Its sidebar has one page, **Sim**, with what you need most: run and check the simulation, the main settings
   of the selected part, and the look. **All Settings** below each opens the rest in Sim Config.
-- **Bottom:** the node editor. Each node is one part and belongs to one mesh, and each wire is a
-  connection. Its sidebar has the first two of these as well.
-- The tabs at the top left of the node editor are **Network**, **Electric**, **Chemistry**, **Structure**, **Modules** and **Sim Config**. Electric holds the **Schematic**, the **Breadboard**, the **Oscilloscope** and the **Parts Guide**: in a wide editor they stand beside it, else they are in the menu at its arrow. In a narrow editor
-  those that don't fit are under **More**. You can split the editor to see two of them at once.
+- **Bottom:** Sim Config.
+- **Network**, in a sim window: each node is one part and belongs to one mesh, and each wire is a connection.
 - The Sim page of the sidebar is in the 3D view of every other tab too.
 
 ### Where the settings are

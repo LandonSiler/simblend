@@ -13,8 +13,8 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, defaults, display, examples, extend, extend_view, field, fix, geometry, grow, help_text, leads, live, loads, loads_view, look, matter, mend, \
-    model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, schematic_view, scope, scope_view, updater, hover, shine, slow, snap, stepdown, styles, sun, tags, undo, guide, start as start_page, \
+from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, defaults, desk, display, examples, extend, extend_view, field, fix, geometry, grow, help_text, home, leads, live, loads, loads_view, look, matter, mend, \
+    model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, schematic_view, scope, scope_view, updater, hover, shine, slow, snap, stepdown, styles, sun, tags, theming, undo, guide, start as start_page, \
     workspace
 from .pace import timed
 
@@ -1452,6 +1452,10 @@ class FLOW_PT_network(FlowPanel, bpy.types.Panel):
             updater.draw_notice(layout)
             if context.workspace.name != workspace.NAME:
                 layout.operator("flow_sim.workspace", icon='NODETREE')
+        if not desk.inline():
+            row = layout.row()
+            row.scale_y = 1.4
+            row.operator("flow_sim.open_view", icon='WINDOW')
         row = layout.row(align=True)
         row.scale_y = 1.4
         row.prop(net, "live", icon='PLAY', toggle=True)
@@ -1921,12 +1925,17 @@ class FlowPreferences(bpy.types.AddonPreferences):
     pin_size: FloatProperty(name="Label Size", default=1.0, min=0.7, max=2.0, update=scenery.redraw, description="Size of the label")
     pin_digits: IntProperty(name="Voltage Digits", default=3, min=2, max=6, update=scenery.redraw, description="How many digits a voltage shows")
 
+    theme: StringProperty(name="Theme", default='HOLOGRAM', update=theming.apply, description="The colors of the sim views")
+    inline: BoolProperty(name="Views in Blender's Editors", default=False, update=scenery.redraw,
+                         description="Show the views as tabs in the node editors of Blender, as before, in place of windows of their own")
+
     def draw(self, _context):
         row = self.layout.row()
         row.operator("flow_sim.extensions", icon='PREFERENCES')
         row.operator("flow_sim.extensions", text="Updates", icon='IMPORT').page = updater.KEY
         updater.draw_notice(self.layout)
         self.layout.prop(self, "add_tab")
+        self.layout.prop(self, "inline")
         self.layout.prop(self, "auto_mesh")
         self.layout.row().prop(self, "parts_view", expand=True)
         self.layout.prop(self, "modules")
@@ -1946,7 +1955,7 @@ CLASSES = (*sun.CLASSES, *field.CLASSES, *bench_make.CLASSES, *bench_view.CLASSE
            FLOW_OT_example, FLOW_OT_export, FLOW_OT_save_plan, FLOW_OT_load_plan, FLOW_OT_measure, FLOW_OT_add_model, FLOW_OT_use_model,
            FLOW_OT_style, FLOW_OT_save_style, FLOW_OT_remove_style, FLOW_OT_next_style,
            FLOW_OT_surprise, FLOW_OT_reset_style,
-           FLOW_OT_select_part, FLOW_OT_check, stepdown.FLOW_OT_step_down, fix.FLOW_OT_fix, slow.FLOW_OT_slow,
+           FLOW_OT_select_part, FLOW_OT_check, stepdown.FLOW_OT_step_down, *theming.CLASSES, *desk.CLASSES, *home.CLASSES, fix.FLOW_OT_fix, slow.FLOW_OT_slow,
            FLOW_PT_network, FLOW_PT_part, FLOW_PT_look, FLOW_OT_part_settings,
            FLOW_MT_selected, FLOW_MT_examples, FLOW_MT_models, FLOW_MT_add_model,
            extend.FlowExtensionSettings, *updater.CLASSES, FlowPreferences, workspace.FLOW_OT_workspace)
@@ -2000,14 +2009,20 @@ def register():
     schematic_view.start()
     added.start()
     start_page.start()
+    home.begin()
     extend.start()
     updater.start()
+    theming.start()
+    desk.start()         # its menu lies over the views and gets the mouse first
     undo.start()        # last, so that it comes after all others before a step, and before them after it
 
 
 def unregister():
     global _handle
     undo.stop()
+    desk.stop()
+    theming.stop()
+    home.stop()
     updater.stop()
     extend.stop()
     start_page.stop()

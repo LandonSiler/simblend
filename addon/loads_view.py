@@ -6,7 +6,7 @@ import time
 import bpy
 import numpy as np
 
-from . import added, fasten, guide, holo, joints, joints_page, loads, masses, stock, theory, theory_page, views
+from . import added, desk, fasten, guide, holo, joints, joints_page, loads, masses, stock, theory, theory_page, views
 from .canvas import Canvas, margins, stencil
 from .forms import Form, choices
 from .guide import CYAN, INK, SOFT, WARM, WHITE, _mix, _smooth
@@ -1107,8 +1107,7 @@ def click(context, action, what):
 
 
 def show(context):
-    area = context.area if context.area and context.area.type == 'NODE_EDITOR' else next(
-        (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in guide.own() | {guide.nodes.TREE}), None)
+    area = desk.place(context, EDITOR)
     if area is None:
         return False
     views.enter(area)
@@ -1167,7 +1166,7 @@ class FLOW_OT_structure_watch(bpy.types.Operator):
         if area is None or area.type != 'NODE_EDITOR' or area.spaces.active.tree_type != EDITOR:
             return None
         x, y = event.mouse_x - self.region.x, event.mouse_y - self.region.y
-        if not (0 <= x < self.region.width and 0 <= y < self.region.height):
+        if not (0 <= x < self.region.width and 0 <= y < self.region.height) or desk.covers(area, x, y):
             return None
         for other in area.regions:
             if other.type != 'WINDOW' and other.width > 1 and other.height > 1 \

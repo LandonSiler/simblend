@@ -10,7 +10,7 @@ import traceback
 
 import bpy
 
-from . import extend, guide, views
+from . import desk, extend, guide, views
 from .canvas import ICONS, Canvas, margins
 from .forms import Form, scroll_bar
 from .guide import CYAN, INK, SOFT, WARM, _mix, _smooth
@@ -447,8 +447,7 @@ def show(context, name):
     """Open a page in its tab, in this editor or the first one that fits."""
     one = _pages.get(name)
     known = {editor: tab for editor, tab in editors().items()}
-    area = context.area if context.area and context.area.type == 'NODE_EDITOR' else next(
-        (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in known), None)
+    area = desk.place(context, next((editor for editor, tab in known.items() if one and tab == one.tab), None))
     if one is None or area is None:
         return False
     views.enter(area)
@@ -599,7 +598,7 @@ class FLOW_OT_added_watch(bpy.types.Operator):
         x, y = event.mouse_x - self.region.x, event.mouse_y - self.region.y
         inside = area is not None and area.type == 'NODE_EDITOR' and page(area.spaces.active.tree_type) is not None \
             and (now['hold'] or 0 <= x < self.region.width and 0 <= y < self.region.height and not any(
-                r.type != 'WINDOW' and r.width > 1 and r.height > 1 and 0 <= event.mouse_x - r.x < r.width and 0 <= event.mouse_y - r.y < r.height for r in area.regions))
+                r.type != 'WINDOW' and r.width > 1 and r.height > 1 and 0 <= event.mouse_x - r.x < r.width and 0 <= event.mouse_y - r.y < r.height for r in area.regions)) and not desk.covers(area, x, y)
         if not inside:
             self.cancel(context)
             return {'FINISHED', 'PASS_THROUGH'}

@@ -7,6 +7,7 @@ import time
 
 import bpy
 
+from . import theme
 from .pace import timed
 
 # name, text, three colors that drift over the white, grid
@@ -58,8 +59,8 @@ def _shader():
     import gpu
     if 'shader' not in _kept:
         info = gpu.types.GPUShaderCreateInfo()
-        for name in ("one", "two", "three", "lines", "place", "free"):
-            info.push_constant('VEC4', name)        # w of the colors: time, width, height, strength of the grid. free: left, right, whether what is written gets encoded
+        for name in ("one", "two", "three", "lines", "place", "free", "paper", "glow"):
+            info.push_constant('VEC4', name)        # w of the colors: time, width, height, strength of the grid. free: left, right, whether what is written gets encoded. paper: the ground, glow: the color of the light. With these it is full: 128 bytes are allowed
         info.vertex_in(0, 'VEC2', "pos")
         between = gpu.types.GPUStageInterfaceInfo("flow_scenery_between")
         between.smooth('VEC2', "spot")
@@ -82,14 +83,14 @@ def _shader():
             float a = blob(at, vec2(tall * (0.22 + 0.13 * sin(t * 0.21)), 0.20 + 0.18 * cos(t * 0.17)), 0.80);
             float b = blob(at, vec2(tall * (0.80 + 0.12 * cos(t * 0.15 + 1.0)), 0.78 + 0.18 * sin(t * 0.19)), 0.85);
             float c = blob(at, vec2(tall * (0.62 + 0.20 * sin(t * 0.11 + 2.0)), 0.08 + 0.20 * sin(t * 0.13)), 0.80);
-            vec3 color = vec3(1.0);
+            vec3 color = paper.rgb;
             color = mix(color, one.rgb, 0.85 * a);
             color = mix(color, two.rgb, 0.85 * b);
             color = mix(color, three.rgb, 0.80 * c);
             // broad shafts of light that lean
             float lean = (px.x - px.y * 0.6) / size.y;
             float shaft = pow(0.5 + 0.5 * sin(lean * 2.3 - t * 0.10), 6.0) + 0.6 * pow(0.5 + 0.5 * sin(lean * 5.1 + t * 0.07 + 1.3), 12.0);
-            color = mix(color, vec3(1.0), clamp(shaft * 0.42, 0.0, 0.6));
+            color = mix(color, glow.rgb, clamp(shaft * 0.42, 0.0, 0.6));
             // the grid: strongest in the middle, gone at the rim, with a slow wave of light running over it
             vec2 far = clamp(abs(open * 2.0 - 1.0), 0.0, 1.0);
             float inside = (1.0 - smoothstep(0.35, 1.0, far.x)) * (1.0 - smoothstep(0.35, 1.0, far.y));
@@ -122,7 +123,11 @@ def draw(region, origin, step, ui, free, linear=True):
     if moving:
         _kept['time'] = _kept.get('time', 20.0) + min(now - _seen['at'], 0.25)
     _seen['at'] = now
-    (one, two, three), lines = look[2], look[3]
+    (one, two, three), lines, paper, glow = look[2], look[3], (1, 1, 1), (1, 1, 1)
+    if not theme.now['paint'].plain:        # a theme brings its own colors
+        its = theme.now['paint'].theme
+        (one, two, three), lines, paper = its['sky'], its['grid'], its['panel' if theme.now['paint'].dark else 'paper']
+        glow = tuple(a + (b - a) * 0.2 for a, b in zip(paper, its['accent'])) if theme.now['paint'].dark else paper
     while step < 14 * ui:
         step *= 5
     shader, batch = _shader()
@@ -134,6 +139,8 @@ def draw(region, origin, step, ui, free, linear=True):
     shader.uniform_float("lines", (*lines, grid))
     shader.uniform_float("place", (origin[0] % (step * 5), origin[1] % (step * 5), step, ui))
     shader.uniform_float("free", (*free, float(linear), 0.0))
+    shader.uniform_float("paper", (*paper, 0.0))
+    shader.uniform_float("glow", (*glow, 0.0))
     batch.draw(shader)
     gpu.state.blend_set('ALPHA')
     if moving and now - _seen['mouse'] < REST and not bpy.app.timers.is_registered(_beat):

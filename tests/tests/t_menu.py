@@ -45,12 +45,12 @@ clear(); C.view_layer.update()
 try: V.click(C,'COPY',""); V.click(C,'DELETE',""); V.click(C,'USE',""); ok('nothing selected',True)
 except Exception as e: ok('nothing selected',False,e)
 # tabs
-ids=[t[0].split('.')[1] for t in G.tabs()]; ok('tabs',ids==['network','electric','chemistry','structure','modules','extensions'],ids); ok('three views',len(G.electric())==4)
-every=[k for t in G.tabs() for k in t[2]]; ok('each editor once',len(every)==len(set(every))==9,every)
+ids=[t[0].split('.')[1] for t in G.tabs()]; ok('tabs',ids==['home','network','electric','chemistry','structure','modules','extensions'],ids); ok('three views',len(G.electric())==4)
+every=[k for t in G.tabs() for k in t[2]]; ok('each editor once',len(every)==len(set(every))==10,every)
 for w in range(250,2400,10):
     for k in every:
         first,more=G.split(w,k)
-        if not any(k in t[2] for t in first) or len(first)+len(more)!=6: ok('split',False,w,k)
-ok('split wide',len(G.split(1900,every[0])[0])==6); ok('views in the bar',G.roomy(1900,G.electric()[0][2]) and not G.roomy(900,G.electric()[0][2]) and not G.roomy(1900,V.EDITOR))
+        if not any(k in t[2] for t in first) or len(first)+len(more)!=7: ok('split',False,w,k)
+ok('split wide',len(G.split(1900,every[0])[0])==7); ok('views in the bar',G.roomy(1900,G.electric()[0][2]) and not G.roomy(900,G.electric()[0][2]) and not G.roomy(1900,V.EDITOR))
 ok('label',bpy.ops.flow_sim.extensions.get_rna_type().name=='Sim Config',bpy.ops.flow_sim.extensions.get_rna_type().name)
 print('BAD',bad)

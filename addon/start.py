@@ -5,7 +5,7 @@ import time
 
 import bpy
 
-from . import guide, holo, scenery, views
+from . import desk, guide, holo, scenery, theme, views
 from .canvas import Canvas, margins
 from .guide import CYAN, INK, SOFT, WARM, _mix, _smooth
 from .pace import timed, touch
@@ -46,7 +46,7 @@ def lay(pen, room, ui):
     cx, top = (x0 + x1) / 2, min((y0 + y1) / 2 + whole / 2, y1 - 8 * s)
     if each < 90 * s:
         return
-    light = scenery.wanted()         # Blender's own dark grid may be behind it
+    light = scenery.wanted() or theme.now['paint'].dark         # Blender's own dark grid may be behind it
     title, line = "What do you want to simulate?", now['note'] or "Pick an example. It is built in the 3D view, and you can change every part of it"
     pen.text(cx - pen.wide(title, 20 * s, 0, True) / 2, top - 22 * s, title, 20 * s, (*(INK if light else (0.94, 0.97, 1.0)), 1), True)
     line = pen.fit(line, 11.5 * s, wide - 40 * s)
@@ -171,7 +171,7 @@ class FLOW_OT_start_watch(bpy.types.Operator):
         touch()
         with views.at(context.area):
             pen = _canvas.get(context.region.as_pointer())
-            found = pen.hit(event.mouse_region_x, event.mouse_region_y) if pen else None
+            found = pen.hit(event.mouse_region_x, event.mouse_region_y) if pen and not desk.covers(context.area, event.mouse_region_x, event.mouse_region_y) else None
             pick = found[4:6] if found else None
             if pick != now['pick']:
                 now['pick'] = pick

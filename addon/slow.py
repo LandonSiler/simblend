@@ -192,13 +192,14 @@ class FLOW_OT_slow(Operator):
 
     def execute(self, context):
         scene, net = context.scene, context.scene.flow_net
+        from . import desk
         from .scope_view import release      # that module needs this one
         release(scene)
         if net.slow:
             net.slow = False
             scene.frame_set(net.slow_frame)
-            if net.slow_played and context.screen and context.screen.is_animation_playing:
-                bpy.ops.screen.animation_cancel(restore_frame=False)
+            if net.slow_played and desk.playing() and not bpy.app.background:
+                desk.play()
             return {'FINISHED'}
         if not net.live:
             self.report({'ERROR'}, "Turn Live on first")
@@ -206,7 +207,7 @@ class FLOW_OT_slow(Operator):
         net.slow_frame = max(scene.frame_current, net.frame_start)
         net.slow = True
         net.scope.view = 'CLOSE'
-        net.slow_played = bool(context.screen and not context.screen.is_animation_playing)
+        net.slow_played = not desk.playing()
         if net.slow_played and not bpy.app.background:
-            bpy.ops.screen.animation_play()
+            desk.play()
         return {'FINISHED'}

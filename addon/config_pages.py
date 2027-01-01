@@ -11,7 +11,7 @@ from .guide import CYAN, WARM
 
 GREEN, VIOLET, BLUE, AMBER = (0.1, 0.65, 0.55), (0.5, 0.42, 0.95), (0.12, 0.58, 0.95), (0.95, 0.62, 0.1)
 SIM, PART, FLUID, POWER, LABELS = '@SIM', '@PART', '@FLUID', '@POWER', '@LABELS'
-LINKS, VOLTS, WATER, CHEM, LOADS, EXACT = '@LINKS', '@VOLTS', '@WATER', '@CHEM', '@LOADS', '@EXACT'
+LINKS, VOLTS, WATER, CHEM, LOADS, EXACT, THEME = '@LINKS', '@VOLTS', '@WATER', '@CHEM', '@LOADS', '@EXACT', '@THEME'
 STONE = (0.42, 0.5, 0.62)
 PAGES = {           # key: (name, one line, icon, color, the list of the menu that it lies in)
     SIM: ("Simulation", "Start here: run it, choose how fast time passes, and see what is in your scene", 'PLAY', CYAN, ""),
@@ -24,7 +24,8 @@ PAGES = {           # key: (name, one line, icon, color, the list of the menu th
     PART: ("Selected Part", "Everything about the part that is selected in the scene", 'PUZZLE', GREEN, ""),
     FLUID: ("Fluid Look", "How fluid looks in tanks and pipes. The numbers stay the same", 'FLOW', BLUE, 'look'),
     POWER: ("Electricity Look", "How power looks in batteries, cables and machines. The numbers stay the same", 'VOLTS', AMBER, 'look'),
-    LABELS: ("Labels", "The values beside the parts in the 3D view, and what else is shown there", 'CHAT', VIOLET, 'look')}
+    LABELS: ("Labels", "The values beside the parts in the 3D view, and what else is shown there", 'CHAT', VIOLET, 'look'),
+    THEME: ("Theme and Windows", "The colors of the sim views, and where they open", 'PALETTE', CYAN, 'look')}
 FIELDS = {          # the pages about one field: which types of parts belong to it, and the tab where they are worked on
     VOLTS: (model.ELECTRIC, "Open the Breadboard", 'flow_sim.bench', {}), WATER: (model.FLUID, None, None, None),
     CHEM: ({'TANK', 'SUPPLY', 'CELL'}, "Open the Chemistry Tab", 'flow_sim.chemistry', {}), LOADS: ((), "Open the Structure Tab", 'flow_sim.structure', {})}
@@ -100,7 +101,7 @@ def _sets(key, *names):
 
 def plans(key):
     """The panels of a page: [(title, small title, icon, color, lines)]."""
-    return {SIM: _simulation, LINKS: _links, VOLTS: _electricity, WATER: _fluids, CHEM: _chemistry, LOADS: _structure, EXACT: _accuracy, PART: _part, FLUID: lambda: _style('FLUID'), POWER: lambda: _style('ELECTRIC'), LABELS: _labels}[key]()
+    return {SIM: _simulation, LINKS: _links, VOLTS: _electricity, WATER: _fluids, CHEM: _chemistry, LOADS: _structure, EXACT: _accuracy, PART: _part, FLUID: lambda: _style('FLUID'), POWER: lambda: _style('ELECTRIC'), LABELS: _labels, THEME: _theme}[key]()
 
 
 def explained(key):
@@ -486,6 +487,20 @@ def _labels():
             ("Text", "文字", 'BOOK', VIOLET, slide("title_size", "shadow") + _sets(LABELS, "bold", "capitals", "mono")),
             ("Card", "枠", 'COPY', VIOLET, slide("opacity", "corners", "edge", "glow", "padding", "gap") + _sets(LABELS, "marks", "bar")),
             ("Colors", "配色", 'STATE', VIOLET, _sets(LABELS, "title_color", "text_color", "back", "back_low", "edge_color", "chosen_color", "volts", "amps", "watts", "heat", "store", "fluid", "other"))]
+
+
+def _theme():
+    """The page for the colors of the views and for their windows."""
+    from . import desk, theming
+    rows, chosen = theming.every(), theming.chosen()
+    pick = [('CHIPS', "Theme", [(one['name'], key == chosen, 'PICK', ('PREFS', "theme", key)) for key, one in rows.items()]), ('TEXT', rows.get(chosen, {}).get('about') or "Your own theme"),
+            _do("Load a File", 'flow_sim.theme_load'), _do("Save as a File", 'flow_sim.theme_save'), *([_do("Remove It", 'flow_sim.theme_remove')] if chosen.startswith('FILE:') else []),
+            ('TEXT', "A file is a theme of SimBlend (.json) or a theme of Blender (.xml). To make your own, save one, change its colors in a text editor and load it.")]
+    return [("Colors", "配色", 'PALETTE', CYAN, pick),
+            ("Background", "背景", 'STATE', VIOLET, [*(_sets('PREFS', "scenery") if chosen == 'HOLOGRAM' else [('TEXT', "The theme has a background of its own. Hologram offers several.")]),
+                                                   ('TEXT', "Behind the Breadboard, the Schematic and the Network."), *_sets('PREFS', "scenery_moves", "scenery_grid", "scenery_network")]),
+            ("Windows", "窓", 'WINDOW', GREEN, [('TEXT', "The views have windows of their own. Each one can go to another screen, and is saved with your file."), *([_do("Open Sim View", 'flow_sim.open_view')] if not desk.inline() else []),
+                                               *_sets('PREFS', "inline")])]
 
 
 def reactions():

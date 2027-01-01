@@ -11,7 +11,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, StringProperty
 
-from . import added, bench, check, diagram, display, fix, guide, guide_text, holo, hover, model, models, nodes, routes, scenery, schematic_keys, signals, tags, views
+from . import added, bench, check, desk, diagram, display, fix, guide, guide_text, holo, hover, model, models, nodes, routes, scenery, schematic_keys, signals, tags, views
 from . import schematic as sheet
 from .bench_view import _halo, _ribbon, pace as pace_of, wake
 from .canvas import Canvas, margins
@@ -277,8 +277,7 @@ def _ride(tubes, rows, eye):
     """Move the dots in the wires on while the animation plays."""
     at = time.perf_counter()
     gone, _rode[0] = min(at - _rode[0], 0.1), at
-    screen = bpy.context.screen
-    if not (screen and screen.is_animation_playing):
+    if not desk.playing():
         return
     for obj in tubes:
         if obj.name in rows:
@@ -962,8 +961,7 @@ PANEL = {'NOTHING', 'GROUP', 'KIND', 'PARTS', 'TOOL', 'LOCK', 'SNAP', 'SET', 'KE
 
 def show(context, area=None):
     """Turn a node editor to the Schematic."""
-    area = area or (context.area if context.area and context.area.type == 'NODE_EDITOR' else next(
-        (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in guide.own() | {nodes.TREE}), None))
+    area = area or desk.place(context, EDITOR)
     if area is None:
         return False
     views.enter(area)
@@ -1629,7 +1627,7 @@ class FLOW_PT_schematic_part(bpy.types.Panel):
 
 def draw_header(layout, context):
     """The part of the header that belongs to the Schematic."""
-    net, playing = context.scene.flow_net, context.screen.is_animation_playing
+    net, playing = context.scene.flow_net, desk.playing()
     layout.operator("screen.animation_play", text="Pause" if playing else "Play", icon='PAUSE' if playing else 'PLAY')
     layout.prop(net, "live", icon='RADIOBUT_ON' if net.live else 'RADIOBUT_OFF', toggle=True)
     if net.live:

@@ -1,5 +1,14 @@
 # What is new
 
+## 0.46.0 (2027-01-01)
+The sim views in windows of their own, with a home page and themes
+- Open Sim View opens the views in a window of their own. Move it to another screen, and open as many as you like: right click a view in the menu to open it in a new one.
+- A menu at the left leads to every view, with play, Live, options and themes at its bottom. It gets narrow in a small window.
+- Home asks what you want to simulate, builds an example, and shows what is in your scene.
+- Themes: Hologram, Night Hologram, Studio, or the colors of your Blender theme. Load one from a file, or make your own.
+- The Sim tab in Blender keeps the 3D view and Sim Config. To have the views as tabs there again, turn on Views in Blender's Editors in Sim Config, Theme and Windows.
+- Modules can be dragged from a sim window into the 3D view of the main window.
+
 ## 0.45.0 (2026-12-31)
 A key for everything on the Schematic page
 - Shift + A opens a menu with all parts at the mouse. Type a few letters to find one, then click where it goes.

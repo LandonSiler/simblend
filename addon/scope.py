@@ -465,18 +465,18 @@ def _region(area):
     return next(r for r in area.regions if r.type == 'WINDOW')
 
 
-def show_beside():
+def show_beside(auto=True):
     """Open the oscilloscope beside the 3D view of the Sim tab, unless one is open already.
 
     There it takes no room from the nodes.
     """
-    if bpy.app.background or places():
+    from . import desk, guide
+    if bpy.app.background or places() or auto and not desk.inline():        # its view has a window of its own
         return
-    from . import guide
     context = bpy.context
     for window in context.window_manager.windows:
         areas = list(window.screen.areas)
-        sim = next((a for a in areas if a.type == 'NODE_EDITOR' and a.ui_type in guide.own() | {'FlowNodeTree'}), None)
+        sim = None if desk.framed(window) else next((a for a in areas if a.type == 'NODE_EDITOR' and a.ui_type in guide.own() | {'FlowNodeTree'}), None)
         if sim is None:
             continue
         area = max((a for a in areas if a.type == 'VIEW_3D'), key=lambda a: a.width * a.height, default=sim)
@@ -510,8 +510,10 @@ class FLOW_OT_scope(bpy.types.Operator):
             if props.detach else cls.bl_description
 
     def execute(self, context):
-        from . import guide
+        from . import desk, guide
         found = []
+        if self.detach and any(guide.tabbed(a) and desk.framed(w) for w, a in places()):
+            return {'FINISHED'} if desk.open_window(EDITOR) else {'CANCELLED'}
         for window, area in places():
             if guide.tabbed(area):      # the sub tab goes back to the network, its area stays
                 guide.leave(area)
@@ -521,12 +523,10 @@ class FLOW_OT_scope(bpy.types.Operator):
             for window, area in found:
                 if len(window.screen.areas) == 1:       # it has one already
                     return {'CANCELLED'}
-            before = {w.as_pointer() for w in context.window_manager.windows}
-            bpy.ops.wm.window_new()
-            new = next(w for w in context.window_manager.windows if w.as_pointer() not in before)
-            new.screen.areas[0].ui_type = EDITOR
+            if not desk.open_window(EDITOR):
+                return {'CANCELLED'}
         elif not found:
-            show_beside()
+            show_beside(False)
         for window, area in found:
             with context.temp_override(window=window, area=area, region=_region(area)):
                 if len(window.screen.areas) == 1:
@@ -542,11 +542,12 @@ class FLOW_OT_scope_tab(bpy.types.Operator):
     bl_description = "The signals of your parts as curves. It can also stay open beside the 3D view or in a window of its own"
 
     def execute(self, context):
-        from . import guide
-        area = context.area
-        if area is None or area.type != 'NODE_EDITOR':
+        from . import desk, guide, views
+        area = desk.place(context, EDITOR)
+        if area is None:
             self.report({'WARNING'}, "Open a node editor first, for example in the Sim tab")
             return {'CANCELLED'}
+        views.enter(area)
         if area.spaces.active.tree_type != EDITOR:
             guide.turn(area, EDITOR)
         return {'FINISHED'}

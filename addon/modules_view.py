@@ -7,7 +7,7 @@ import time
 import bpy
 import numpy as np
 
-from . import added, api, bench, field, guide, guide_text, holo, modules, views
+from . import added, api, bench, desk, field, guide, guide_text, holo, modules, views
 from .canvas import Canvas, margins, stencil
 from .canvas import step as step_of
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix, _smooth
@@ -112,7 +112,7 @@ def _have(key):
 def _make_missing():
     """Make one picture that is missing. Returns whether there was something to do."""
     key = next((k for k, why in _failed.items() if why is None), None)
-    if key is None or bpy.context.mode != 'OBJECT' or bpy.context.screen and bpy.context.screen.is_animation_playing:
+    if key is None or bpy.context.mode != 'OBJECT' or desk.playing():
         return False
     try:
         modules.make_shape(key)
@@ -777,8 +777,7 @@ def click(context, action, what):
 
 
 def show(context, area=None):
-    area = area or (context.area if context.area and context.area.type == 'NODE_EDITOR' else next(
-        (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in guide.own() | {guide.nodes.TREE}), None))
+    area = area or desk.place(context, EDITOR)
     if area is None:
         return False
     views.enter(area)
@@ -875,17 +874,23 @@ class FLOW_OT_module_drag(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def _under(self, context, event):
-        """(area, region) below the mouse."""
-        for area in context.screen.areas:
-            if area.x <= event.mouse_x < area.x + area.width and area.y <= event.mouse_y < area.y + area.height:
-                return area, next((r for r in area.regions if r.type == 'WINDOW'), None)
-        return None, None
+        """(area, region, x, y in it) below the mouse. Outside of this window it can be in another one."""
+        own, x, y = context.window, event.mouse_x, event.mouse_y
+        rest = [] if 0 <= x < own.width and 0 <= y < own.height else \
+            sorted((w for w in context.window_manager.windows if w != own), key=lambda w: w.parent is None)      # the main window lies below the others
+        for window in (own, *rest):
+            a, b = (x, y) if window == own else (x + own.x - window.x, y + own.y - window.y)
+            for area in window.screen.areas:
+                if area.x <= a < area.x + area.width and area.y <= b < area.y + area.height:
+                    region = next((r for r in area.regions if r.type == 'WINDOW'), None)
+                    return area, region, a - region.x, b - region.y
+        return None, None, 0, 0
 
     def _end(self, context):
         now['drag'] = None
         FLOW_OT_modules_watch.seen = time.perf_counter()
         context.window.cursor_modal_restore()
-        for area in context.screen.areas:
+        for area in (a for w in context.window_manager.windows for a in w.screen.areas):
             area.tag_redraw()
 
     def modal(self, context, event):
@@ -894,14 +899,14 @@ class FLOW_OT_module_drag(bpy.types.Operator):
         if drag is None or event.type in {'ESC', 'RIGHTMOUSE'}:
             self._end(context)
             return {'CANCELLED'}
-        area, region = self._under(context, event)
+        area, region, x, y = self._under(context, event)
         if event.type == 'MOUSEMOVE':
             far = max(abs(event.mouse_x - self.start[0]), abs(event.mouse_y - self.start[1]))
             if not drag['moving'] and far > DRAG * context.preferences.system.ui_scale:
                 drag['moving'] = True
                 context.window.cursor_modal_set('SCROLL_XY')
             before = drag['region']
-            drag.update(region=region, text=self._told(area), at=(event.mouse_x - region.x, event.mouse_y - region.y) if region else (0, 0))
+            drag.update(region=region, text=self._told(area), at=(x, y))
             for r in {before, region} - {None}:
                 r.tag_redraw()
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
@@ -909,7 +914,7 @@ class FLOW_OT_module_drag(bpy.types.Operator):
             if not drag['moving']:
                 go(page=self.key)
             elif area and self._told(area) != "Drop it in the 3D view":
-                self._drop(context, area, region, event)
+                self._drop(context, area, region, (x, y))
             return {'FINISHED'}
         return {'RUNNING_MODAL'}
 
@@ -918,12 +923,12 @@ class FLOW_OT_module_drag(bpy.types.Operator):
         kind = area.spaces.active.tree_type if area and area.type == 'NODE_EDITOR' else None
         return "Release to add it" if area and area.type == 'VIEW_3D' or kind in {bench_view.EDITOR, guide.nodes.TREE} else "Drop it in the 3D view"
 
-    def _drop(self, context, area, region, event):
+    def _drop(self, context, area, region, spot):
         at = None
         if area.type == 'VIEW_3D':
             from bpy_extras import view3d_utils
             from mathutils.geometry import intersect_line_plane
-            view, spot = area.spaces.active.region_3d, (event.mouse_x - region.x, event.mouse_y - region.y)
+            view = area.spaces.active.region_3d
             eye, way = view3d_utils.region_2d_to_origin_3d(region, view, spot), view3d_utils.region_2d_to_vector_3d(region, view, spot)
             at = intersect_line_plane(eye, eye + way, (0, 0, 0), (0, 0, 1))
             if at is None or (at - eye).dot(way) < 0 or (at - eye).length > 1000:
@@ -962,7 +967,7 @@ class FLOW_OT_modules_watch(bpy.types.Operator):
         if area is None or area.type != 'NODE_EDITOR' or area.spaces.active.tree_type != EDITOR:
             return None
         x, y = event.mouse_x - self.region.x, event.mouse_y - self.region.y
-        if not (0 <= x < self.region.width and 0 <= y < self.region.height):
+        if not (0 <= x < self.region.width and 0 <= y < self.region.height) or desk.covers(area, x, y):
             return None
         for other in area.regions:
             if other.type != 'WINDOW' and other.width > 1 and other.height > 1 \

@@ -6,7 +6,7 @@ import time
 
 import bpy
 
-from . import added, config_pages, extend, guide, guide_text, help_text, holo, updater, views
+from . import added, config_pages, desk, extend, guide, guide_text, help_text, holo, updater, views
 from .canvas import ICONS, Canvas, margins, stencil
 from .forms import GREEN, GREY, Form, scroll_bar
 from .guide import CYAN, ICE, INK, SOFT, WARM, _mix, _smooth
@@ -303,7 +303,7 @@ def _buttons(row, state):
     key, color = row['id'], color_of(row)
     if key in config_pages.PAGES:
         if key == config_pages.SIM:
-            return [("Live Is On" if bpy.context.scene.flow_net.live else "Turn On Live", 'POWER', 'LIVE', "", GREEN)]
+            return ([] if desk.inline() or desk.framed(bpy.context.window) else [("Open Sim View", 'WINDOW', 'VIEW', "", CYAN)]) + [("Live Is On" if bpy.context.scene.flow_net.live else "Turn On Live", 'POWER', 'LIVE', "", GREEN)]
         return []
     out = [("All Extensions", 'BACK', 'PAGE', None, color)]
     if key == updater.KEY:
@@ -570,6 +570,8 @@ def click(context, action, what):
                 go(config_pages.PART)
             else:
                 say(f"{what} can't be selected now. It is hidden, or Blender is not in Object Mode", True)
+        elif action == 'VIEW':
+            desk.open_window()
         elif action == 'LIVE':
             net = context.scene.flow_net
             net.live = not net.live
@@ -617,8 +619,7 @@ def click(context, action, what):
 
 
 def show(context, page=None, area=None):
-    area = area or (context.area if context.area and context.area.type == 'NODE_EDITOR' else next(
-        (a for a in context.screen.areas if a.type == 'NODE_EDITOR' and a.spaces.active.tree_type in guide.own() | {guide.nodes.TREE}), None))
+    area = area or desk.place(context, EDITOR)
     if area is None:
         return False
     views.enter(area)
@@ -649,18 +650,7 @@ class FLOW_OT_extensions(bpy.types.Operator):
     def execute(self, context):
         if show(context, self.page or None):
             return {'FINISHED'}
-        # From Blender's preferences, or a workspace without a node editor: in a window of its own
-        if bpy.app.background:
-            return {'CANCELLED'}
-        before = {w.as_pointer() for w in context.window_manager.windows}
-        bpy.ops.wm.window_new()
-        window = next((w for w in context.window_manager.windows if w.as_pointer() not in before), None)
-        if window is None:
-            return {'CANCELLED'}
-        area = window.screen.areas[0]
-        area.type = 'NODE_EDITOR'
-        show(context, self.page or None, area)
-        return {'FINISHED'}
+        return {'CANCELLED'}
 
 
 class FLOW_OT_extension_install(bpy.types.Operator):
@@ -753,7 +743,7 @@ class FLOW_OT_extensions_watch(bpy.types.Operator):
         if area is None or area.type != 'NODE_EDITOR' or area.spaces.active.tree_type != EDITOR:
             return None
         x, y = event.mouse_x - self.region.x, event.mouse_y - self.region.y
-        if not (0 <= x < self.region.width and 0 <= y < self.region.height):
+        if not (0 <= x < self.region.width and 0 <= y < self.region.height) or desk.covers(area, x, y):
             return None
         for other in area.regions:
             if other.type != 'WINDOW' and other.width > 1 and other.height > 1 \
