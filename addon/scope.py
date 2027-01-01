@@ -15,9 +15,11 @@ import bpy
 import numpy as np
 
 from . import bench, display, model, slow
+from .solver import together
 
 STEPS = 320         # in each wave
 SETTLE = 4          # waves that pass before the picture begins
+CALM = 1e-4         # of the largest value: a circuit that changes less than this until the end is left as it is
 EDITOR = 'FlowScopeTree'
 STEPPING = {'RESISTOR', 'INDUCTOR', 'DIODE', 'TRANSISTOR'}      # the volts before and after these say more than the difference
 UNITS = {'VOLTS': "V", 'AMPS': "A", 'WATTS': "W", 'INPUT': "V", 'OUTPUT': "V", 'RIPPLE': "V"}
@@ -78,13 +80,13 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE, watch=None):
     slow = net.time_scale / (sim.scene.render.fps / sim.scene.render.fps_base) / net.substeps
     sim.clock, sim.starved, sim.step_seconds = 0.0, {}, slow * net.substeps
     parts = list(sim.parts['ELECTRIC'].values())
-    head, q, network = sim._settle_links(None, slow)
+    head, q, network = yield from _quiet(sim._apart(sim._settling_links, None, slow))
     fresh = [p for p in parts if p.role == 'MCU' and not p.now]
     if fresh:       # at the very start a board has not told its pins what to do yet
         for part in fresh:
             bench.remember(part, head)
             bench.decide(part, 0.0)
-        head, q, network = sim._settle_links(None, slow)
+        head, q, network = yield from _quiet(sim._apart(sim._settling_links, None, slow))
     hertz = max((p.hertz for p in parts), default=0.0)
     chops = [beat for beat in map(bench.beat, parts) if beat]
     pulses = bool(chops) and not (hertz and net.scope.follow == 'WAVES')
@@ -93,7 +95,7 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE, watch=None):
         for turn in range(6):
             for part in parts if turn else ():
                 sim._hold(part, head, q, slow / 6)
-            head, q, network = sim._settle_links(q, slow / 6)
+            head, q, network = yield from _quiet(sim._apart(sim._settling_links, q, slow / 6))
             yield None
     for part in parts:
         s = part.obj.flow_part
@@ -120,61 +122,220 @@ def tracing(sim, waves, window, fine=STEPS, settle=SETTLE, watch=None):
         dt, count, skip = 1 / hertz / fine, int(waves * fine) + 1, settle * fine
     else:
         dt, count, skip = window / 800, 801, 0
-    out, q = np.zeros((count, len(parts), 4)), None
-    bridges = [p for p in parts if p.splits and not p.off]
-    for step in range(skip + count):
+    out = np.zeros((count, len(parts), 4))
+    sim.instant = 0.0
+    loops = _loops(sim, parts, dt, lambda p: p.hertz, hertz, fine)
+    for step in _steps(loops, skip, count, fine, watch):
         sim.instant = step * dt
-        for _ in range(3):
-            network = sim._build('ELECTRIC', dt)
-            network.q = q
-            head, q = network.solve()
-            wrong = [p for p in bridges if head[p.nodes[0]] * p.sign < -1e-9]
-            for part in wrong:
-                part.sign = -part.sign
-            if not wrong:
-                break
-        if step >= skip:
-            out[step - skip] = [_probe(p, head, q) for p in parts]
-            if watch:
-                watch(network, head, q, dt)
-        sim._advance('ELECTRIC', network, head, q, dt)
+        for loop in loops:
+            with loop:
+                if not loop.rests:
+                    loop.take(*_bridged(sim, loop, dt))
+        _note(loops, step, out[step - skip] if step >= skip else None, watch, dt)
+        for loop in loops:
+            with loop:
+                if not loop.rests:
+                    sim._advance('ELECTRIC', *loop.found, dt)
         yield None
     sim.instant = None
+    _done(sim)
     yield out, dt, hertz
+
+
+def _quiet(work):
+    """The pauses of a part of the simulation, as those of tracing()."""
+    while True:
+        try:
+            next(work)
+        except StopIteration as end:
+            return end.value
+        yield None
+
+
+class _Loop:
+    """One circuit that is followed in tiny steps. Use it in a with statement, so that the simulation works on it alone.
+
+    beats: how often what swings or pulses in it does so in a second. A circuit without any is left alone as soon as all that it
+    would still do until the end is too little to see. One whose waves have become the same repeats the last of them."""
+
+    def __init__(self, sim, circuit, parts, beats, hertz, fine):
+        self.sim, self.circuit, self.moves = sim, circuit, bool(beats)
+        self.whole = bool(hertz and beats) and all(abs(b / hertz - round(b / hertz)) < 1e-9 for b in beats)
+        own = {id(p) for p in circuit.parts} if circuit else None
+        self.fine = fine                # steps in a wave
+        self.parts = [(k, p) for k, p in enumerate(parts) if own is None or id(p) in own]
+        self.places = [k for k, _p in self.parts]
+        self.bridges = [p for _k, p in self.parts if p.splits and not p.off]
+        self.found = self.q = None      # (network, potentials, flows) of the newest step, and the flows that the next one starts from
+        self.same, self.still = 0, False
+        self.left = 0                   # steps until the end
+        self.rows, self.wave, self.again = [], None, False      # of this wave, all of the last one, whether the next ones are like it
+        self.repeats = False            # whether that wave is used instead of working out more
+        self.plain = None               # what it shows while it is still
+
+    def __enter__(self):
+        self.sim.only = self.circuit
+
+    def __exit__(self, *_error):
+        self.sim.only = None
+
+    @property
+    def rests(self):
+        return self.still or self.repeats
+
+    def take(self, network, head, q):
+        if not self.moves and self.q is not None:
+            calm = _alike(head, self.found[1], self.left, 1e-7) and _alike(q, self.q, self.left, 1e-9)
+            self.same = self.same + 1 if calm else 0
+            self.still = self.same > 2
+        self.found, self.q = (network, head, q), q
+
+    def row(self, at):
+        """What its parts show now. at: the step within the wave."""
+        if self.repeats:
+            return self.wave[at]
+        if self.still and self.plain is not None:
+            return self.plain
+        _network, head, q = self.found
+        self.plain = np.array([_probe(part, head, q) for _k, part in self.parts], float)
+        return self.plain
+
+    def turn(self, waves):
+        """A wave is over. Compare it with the one before. waves: how many are still to come."""
+        if self.repeats or not self.whole:
+            return
+        wave, self.rows = np.array(self.rows), []
+        if self.wave is not None and len(wave) == len(self.wave):
+            size = np.abs(wave).max(axis=0)
+            size = np.maximum(size, 1e-5 * size.max(axis=0))
+            self.again = bool((np.abs(wave - self.wave) * max(waves, 1) <= CALM * size + 1e-12).all())
+        self.wave = wave
+
+
+def _alike(now, old, times, least):
+    """Whether values that go on changing as they just did would still look the same in the end."""
+    size = np.abs(now)
+    return bool((np.abs(now - old) * times <= CALM * np.maximum(size, 1e-5 * size.max(initial=0.0)) + least).all())
+
+
+def _loops(sim, parts, dt, beat, hertz, fine):
+    """A loop for each circuit. Tells them first where their numbers are, which is not the same at one moment as for averages."""
+    def own(some):
+        return [b for b in map(beat, some) if b]
+    if len(sim.circuits) < 2:
+        return [_Loop(sim, None, parts, own(parts), hertz, fine)]
+    sim._build('ELECTRIC', dt)
+    return [_Loop(sim, c, parts, own(c.parts), hertz, fine) for c in sim.circuits]
+
+
+def _steps(loops, skip, count, fine, watch):
+    """The steps to work out. Once all is settled, the rest of the waves before the picture is left out."""
+    step = 0
+    while step < skip + count:
+        for loop in loops:
+            loop.left = skip + count - step
+        yield step
+        step += 1
+        if step % fine == 0:
+            for loop in loops:
+                loop.turn((skip + count - step) / fine)
+                loop.repeats = loop.again and not watch
+            if step < skip and all(loop.still or loop.again for loop in loops):
+                step = skip
+
+
+def _done(sim):
+    for circuit in sim.circuits:
+        circuit.within = None
+
+
+def _note(loops, step, row, watch, dt):
+    """Write down what every part shows at this moment. row is None before the picture begins."""
+    for loop in loops:
+        if row is None and (loop.rests or not loop.whole):
+            continue
+        now = loop.row(step % loop.fine)
+        if loop.whole and not loop.rests:
+            loop.rows.append(now)
+        if row is not None:
+            row[loop.places] = now
+    if watch and row is not None:
+        watch(*(loops[0].found if len(loops) == 1 else together([loop.found for loop in loops])), dt)
+
+
+def _bridged(sim, loop, dt):
+    """One short step, with each rectifier bridge turned the way that the wave has now."""
+    q = loop.q
+    for _ in range(3):
+        network = sim._build('ELECTRIC', dt)
+        network.q = q
+        head, q = network.solve()
+        wrong = [p for p in loop.bridges if head[p.nodes[0]] * p.sign < -1e-9]
+        for part in wrong:
+            part.sign = -part.sign
+        if not wrong:
+            break
+    return network, head, q
+
+
+def _edges(beats, seconds):
+    """When the switches of these (pulses a second, shares of the time) turn on or off."""
+    edges = set()
+    for own, shares in beats:
+        for turn in range(int(seconds * own + 1e-6) + 2):
+            edges |= {edge / own for share in shares for edge in (turn + share / 2, turn + 1 - share / 2)}
+    return sorted(edges)
 
 
 def _follow_pulses(sim, parts, chops, hertz, waves, fine, settle, watch=None):
     """The same for PWM. Steps end just where a switch turns on or off, so no pulse gets too long."""
     dt, count, skip = 1 / hertz / fine, int(waves * fine) + 1, settle * fine
-    out, q, edges = np.zeros((count, len(parts), 4)), None, set()
-    for own, shares in chops:
-        for turn in range(int((settle + waves) * own / hertz) + 2):
-            edges |= {edge / own for share in shares for edge in (turn + share / 2, turn + 1 - share / 2)}
-    edges, at = sorted(edges), 0
-    yield from _balance(sim, parts, hertz, fine, edges, chops)
-    for step in range(skip + count):
+    out = np.zeros((count, len(parts), 4))
+    sim.phase = 0.0
+    loops = _loops(sim, parts, dt, lambda p: (bench.beat(p) or (0.0,))[0], hertz, fine)
+    for loop in loops:
+        loop.at, loop.cuts = 0, ()
+        beats = [beat for beat in (bench.beat(p) for _k, p in loop.parts) if beat]
+        loop.edges = _edges(beats, (settle + waves) / hertz)
+        if beats:
+            own = min(beat[0] for beat in beats)
+            with loop:
+                yield from _balance(sim, [p for _k, p in loop.parts], own, fine, _edges(beats, 1 / own), beats)
+    for step in _steps(loops, skip, count, fine, watch):
         start, stop = step * dt, (step + 1) * dt
-        cuts = [start]
-        while at < len(edges) and edges[at] < stop:
-            if edges[at] > start + 1e-6 * dt:
-                cuts.append(edges[at])
-            at += 1
-        for one, two in zip(cuts, cuts[1:] + [stop]):
+        for loop in loops:
+            if loop.rests:
+                continue
+            loop.cuts, edges = [start], loop.edges
+            while loop.at < len(edges) and edges[loop.at] < stop:
+                if edges[loop.at] > start + 1e-6 * dt:
+                    loop.cuts.append(edges[loop.at])
+                loop.at += 1
+            loop.cuts.append(stop)
+            one, two = loop.cuts[:2]
             sim.phase = (one + two) / 2
-            network, head, q = _solve(sim, two - one, q)
-            if one == start and step >= skip:
-                out[step - skip] = [_probe(p, head, q) for p in parts]
-                if watch:
-                    watch(network, head, q, two - one)
-            sim._advance('ELECTRIC', network, head, q, two - one)
+            with loop:
+                loop.take(*_solve(sim, two - one, loop.q))
+        sim.phase = (start + min((loop.cuts[1] for loop in loops if not loop.rests), default=stop)) / 2
+        _note(loops, step, out[step - skip] if step >= skip else None, watch, dt)
+        for loop in loops:
+            if loop.rests:
+                continue
+            with loop:
+                for k, (one, two) in enumerate(zip(loop.cuts, loop.cuts[1:])):
+                    sim.phase = (one + two) / 2
+                    if k:
+                        loop.take(*_solve(sim, two - one, loop.q))
+                    sim._advance('ELECTRIC', *loop.found, two - one)
         yield None
     sim.phase = None
+    _done(sim)
     yield out, dt, hertz
 
 
 def _solve(sim, dt, q):
     """One short step. A transistor that a board steers switches within it."""
-    steered = [p for p in sim.parts['ELECTRIC'].values() if p.role == 'TRANSISTOR' and (p.bench or sim.pulsed) and not p.off]
+    steered = [p for p in sim._electric() if p.role == 'TRANSISTOR' and (p.bench or sim.pulsed) and not p.off]
     for _turn in range(20 if steered else 1):
         network = sim._build('ELECTRIC', dt)
         network.q = q

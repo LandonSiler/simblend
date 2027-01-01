@@ -70,7 +70,7 @@ class Part:
         self.carried = False    # a motor behind a PWM switch
         self.nodes = []
         self.segments = []      # tubes: (branch, node a, node b, start, end)
-        self.laid = None        # cables: what they add to a network, and what that depends on
+        self.laid = None        # what a cable or another plain part adds to a network, and what that depends on
         self.through, self.splits, self.search = False, False, None
         self.supply, self.sign, self.smooth = 0.0, 1.0, 0.0
         self.coil, self.share, self.held = None, 0.0, None      # of a PWM switch, and in its pulses
@@ -798,7 +798,7 @@ class Simulation:
         for part in parts:
             if domain == 'ELECTRIC':
                 self._ground(network, last)
-                last = part, network.count()
+                last = None
             role = part.role
             if role == 'CABLE':         # most of what there is, and always the same as long as what comes before it is
                 key, laid = (network.size(), network.count(), part.ohms, part.stops), part.laid
@@ -814,6 +814,19 @@ class Simulation:
                 network.flat += flat
                 network.fixed += free
                 continue
+            if domain == 'ELECTRIC':
+                # Many others stay the same too, all through a frame
+                key = None
+                if role in PLAIN or part.off or role == 'MCU':
+                    key = self.lit, network.size(), network.count(), self.instant is None, self.phase is None, \
+                        bench.stand(part, self.phase) if role == 'MCU' else part.blown
+                    if part.laid and part.laid[0] == key:
+                        network.flat += part.laid[1]
+                        network.fixed += part.laid[2]
+                        if part.laid[3]:
+                            self.grounds.add(part.obj.name)
+                        continue
+                last = part, network.count(), len(network.fixed), key
             s = part.obj.flow_part
             part.segments, part.main = [], None
             if role in TUBES:
@@ -897,8 +910,14 @@ class Simulation:
 
     def _ground(self, network, last):
         """Note whether the part that was just built has a branch to ground."""
-        if last and last[0].role not in TUBES and network.leads_to(0, last[1]):
-            self.grounds.add(last[0].obj.name)
+        if last is None:
+            return
+        part, first, nodes, key = last
+        leads = network.leads_to(0, first)
+        if leads:
+            self.grounds.add(part.obj.name)
+        if key:
+            part.laid = key, network.since(first), network.fixed[nodes:], leads
 
     # ---- electric components
 
@@ -1282,9 +1301,6 @@ class Simulation:
         return [p for p in self._electric() if not p.off and
                 (p.role in {'CONVERTER', 'INVERTER', 'SENSOR', 'MCU'} or p.role == 'TRANSISTOR' and p.chop is None or p.splits or p.role == 'PWM' and p.coil is not None
                  and p.obj.flow_part.running and 0 < p.obj.flow_part.duty < 100)]
-
-    def _settle_links(self, q, dt):
-        return _whole(self._settling_links(q, dt))
 
     def _settling_links(self, q, dt):
         """Solve the electric network until every converting part takes what it gives. Pauses between the solutions."""
@@ -1796,7 +1812,7 @@ class Simulation:
 
     def _advance(self, domain, network, head, q, dt):
         if domain == 'ELECTRIC':
-            for part in self.parts[domain].values():
+            for part in self._electric():
                 s = part.obj.flow_part
                 if part.role == 'BATTERY':
                     out, wasted = self._battery_flow(part, q[part.main] if self.mean is None else self.mean[0][part.main])
@@ -1826,8 +1842,11 @@ class Simulation:
         reacts = self.reacts
         if not reacts:
             return
-        reacts.watts = {}
+        if self.only is None or self.only is self.circuits[0]:
+            reacts.watts = {}
         for part, tank in self.heaters:
+            if self.only is not None and part not in self.only.parts:
+                continue
             watts = 0.0
             if not part.off and part.main is not None:
                 across = head[part.nodes[0]] - (head[part.nodes[1]] if part.through else head[part.back])
@@ -1838,6 +1857,8 @@ class Simulation:
             reacts.watts[tank.obj.name] = reacts.watts.get(tank.obj.name, 0.0) + max(watts, 0.0)
         for cell in self.electrodes:
             part = cell.part
+            if self.only is not None and part not in self.only.parts:
+                continue
             on = not part.off and part.main is not None and cell.tanks[0] is not None
             cell.amps = float(q[part.main] - q[part.second]) if on else 0.0
             cell.volts = float(head[part.nodes[0]] - (head[part.nodes[1]] if part.through else head[part.back])) if on else 0.0
@@ -2209,6 +2230,7 @@ DIODE_OHMS = 0.01       # on top of the fixed drop
 PWM_OHMS = 5e-3         # of the transistor in a PWM switch while it is on
 WIRES = {'CABLE', 'SWITCH', 'FUSE', 'RELAY'}
 PASSING = WIRES | {'RESISTOR'}
+PLAIN = {'RESISTOR', 'LOAD', 'LED', 'SWITCH', 'FUSE', 'POTENTIOMETER', 'BUZZER', 'SOLAR'}      # their place in a network depends on nothing that is worked out, but for a blown fuse
 LASTING = {'CAPACITOR', 'INDUCTOR', 'MOTOR', 'RELAY', 'BATTERY'}      # what has a memory needs true averages
 COMPONENTS = {
     'RESISTOR': Simulation._resistor, 'CAPACITOR': Simulation._capacitor,

@@ -167,6 +167,10 @@ class Network:
         """The number that the next branch gets."""
         return len(self.flat) // WIDE + self.skipped
 
+    def since(self, branch):
+        """The numbers of the branches from that one on."""
+        return self.flat[(branch - self.skipped) * WIDE:]
+
     def change(self, branch, **values):
         """Set some of the numbers of a branch anew."""
         for key, value in values.items():

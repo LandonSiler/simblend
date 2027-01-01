@@ -386,6 +386,21 @@ def pulses(part):
     return {label: share for label, (how, share) in part.now.items() if how == 'OUT' and 0 < share < 1}
 
 
+def _level(part, label, share, phase):
+    """Where a pulsing pin is now, from 0 to 1."""
+    if part.high is not None:
+        return float(part.high[label])
+    if phase is not None:
+        return float((phase * part.board.pwm + share / 2) % 1.0 < share)
+    return part.aim.get(label, share)
+
+
+def stand(part, phase=None):
+    """All that build() depends on, apart from settings."""
+    return part.supply, part.want, *((label, how, _level(part, label, share, phase) if how == 'OUT' and 0 < share < 1 else share)
+                                     for label, (how, share) in part.now.items())
+
+
 def build(network, part, phase=None):
     """The power and the pins of a board as branches. V5, V3 and GND are its rails."""
     board, s = part.board, part.obj.flow_bench
@@ -419,12 +434,7 @@ def build(network, part, phase=None):
             up = network.branch(logic, node, a=PULL_OHMS)
         elif how == 'OUT':
             if 0 < share < 1:
-                if part.high is not None:
-                    share = float(part.high[pin.label])
-                elif phase is not None:
-                    share = float((phase * board.pwm + share / 2) % 1.0 < share)
-                else:
-                    share = part.aim.get(pin.label, share)
+                share = _level(part, pin.label, share, phase)
             level = share
             # Between its two states it is a voltage that carries the same current on average as the pulses do
             if level >= 1:

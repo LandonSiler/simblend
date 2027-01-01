@@ -1,5 +1,12 @@
 # What is new
 
+## 0.49.0 (2027-01-01)
+The oscilloscope works out its waves faster
+- Waves and slow motion work out each separate circuit by itself. A circuit that stays steady takes only a few steps.
+- Once the waves of a circuit repeat, they are worked out only once. The picture stays the same.
+- Each pulsing circuit now shows the same waves beside others as it does alone. Before, scenes with many capacitors kept a small swing that was not real.
+- Live has less to prepare for every step, above all with boards.
+
 ## 0.48.0 (2027-01-01)
 Scenes with many circuits run much faster
 - Circuits that don't touch each other are now worked out one by one, each with time steps of its own. Before, one busy circuit, such as a motor driver that pulses, made all the others go through its small steps too.
