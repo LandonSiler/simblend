@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import bpy
 from bpy.props import StringProperty
 
-from . import canvas, guide, holo, theme, theming, views
+from . import canvas, clock, guide, holo, theme, theming, views
 from .canvas import Canvas
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix
 from .pace import timed, touch
@@ -121,7 +121,12 @@ def region_of(area):
 
 
 def play():
-    """Start or stop playback, in the window that plays."""
+    """Start or stop what runs."""
+    bpy.ops.flow_sim.play()
+
+
+def roll():
+    """Start or stop the timeline, in the window that plays."""
     windows = bpy.context.window_manager.windows
     window = next((w for w in windows if w.screen.is_animation_playing), None) or main_of(bpy.context.window)
     with bpy.context.temp_override(window=window, screen=window.screen):
@@ -129,7 +134,7 @@ def play():
 
 
 def playing():
-    return any(w.screen.is_animation_playing for w in bpy.context.window_manager.windows)
+    return clock.playing()
 
 
 # ---- where the menu is

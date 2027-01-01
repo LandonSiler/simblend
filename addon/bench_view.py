@@ -12,7 +12,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 from bpy.props import EnumProperty, StringProperty
 
-from . import added, bench, bench_make, bench_plans, boards, brain, check, display, fix, guide, guide_text, holo, hover, leads, live, components, desk, model, models, nodes, pin_label, pin_menu, pinout, scenery, signals, views
+from . import added, bench, bench_make, bench_plans, boards, brain, check, clock, display, fix, guide, guide_text, holo, hover, leads, live, components, desk, model, models, nodes, pin_label, pin_menu, pinout, scenery, signals, views
 from .canvas import Canvas, clipped, margins, stencil
 from .canvas import step as step_of
 from .guide import CYAN, ICE, INK, SOFT, WARM, WHITE, _mix
@@ -219,12 +219,12 @@ def pick(scene, x, y):
 def values(scene):
     """{(part name, leg): (volts, amps in, most amps in a pulse)} at the playhead."""
     field = scene.flow_net.electric_field
-    return display.pins_of(field, scene.frame_current) if field else {}
+    return display.pins_of(field, clock.frame(scene)) if field else {}
 
 
 def row_of(scene, name):
     field = scene.flow_net.electric_field
-    return display.row_of(field, name, scene.frame_current) if field else None
+    return display.row_of(field, name, clock.frame(scene)) if field else None
 
 
 def net_volts(found, net, pins):
@@ -446,7 +446,7 @@ def _live_marks(eye, pen, obj, pins, scene):
             _halo(pen, x, y, eye.z * (2 + 4 * k), (1.0, 0.75, 0.3), k)
     elif b.kind == 'BUZZER' and amps > 0.3 * s.watts / s.volts:
         for k in range(3):
-            r = eye.z * (2.0 + ((scene.frame_current * 0.3 + k) % 3) * 0.9)
+            r = eye.z * (2.0 + ((clock.frame(scene) * 0.3 + k) % 3) * 0.9)
             pen.line([(x + r * math.cos(a / 12 * math.pi), y + r * math.sin(a / 12 * math.pi)) for a in range(25)], (*CYAN, 0.55 - 0.15 * k))
     elif b.kind == 'MOTOR':
         row = row_of(scene, obj.name)
@@ -849,7 +849,7 @@ def _info(pen, scene, obj, x0, x1, y0, y1, ui, pins):
     right, pad = x1 - edge, 16 * ui
     x0, first = right - wide, x0
     title = obj.name if obj else "Circuit Check"
-    lines = display.lines_for(net.electric_field, obj.name, scene.frame_current) if obj and net.electric_field else []
+    lines = display.lines_for(net.electric_field, obj.name, clock.frame(scene)) if obj and net.electric_field else []
     about = bench.KINDS[obj.flow_bench.kind].text if obj else ""
     if obj and obj.flow_bench.kind == 'CONTROLLER':
         about = boards.BOARDS[obj.flow_bench.board].text
@@ -1186,7 +1186,7 @@ def _hover_tip(pen, scene, found, layout, pins, room, ui):
         obj, what = at if at else (Room(found).sockets.get(spot, (None, None)) if kind == 'HOLE' else (obj, what))
         pin_label.draw(pen, x, y, pin_label.describe(scene, found, layout, spot, obj, what), room, ui, "Click to add parts. Drag to add a wire" if kind in {'PIN', 'HOLE'} else "Click to add parts")
     elif kind == 'PART' and obj:
-        lines = display.lines_for(scene.flow_net.electric_field, name, scene.frame_current) if scene.flow_net.electric_field else []
+        lines = display.lines_for(scene.flow_net.electric_field, name, clock.frame(scene)) if scene.flow_net.electric_field else []
         flip = bench.TOGGLES.get(obj.flow_bench.kind)
         _tip(pen, x, y, [name, *lines[:3], "Click to press it" if obj.flow_bench.kind == 'BUTTON' else "Click to turn it on or off" if flip else ""], room, ui)
 
@@ -2185,7 +2185,7 @@ def draw_header(layout, context):
     """The part of the header that belongs to the breadboard."""
     net = context.scene.flow_net
     playing = desk.playing()
-    layout.operator("screen.animation_play", text="Pause" if playing else "Play", icon='PAUSE' if playing else 'PLAY')
+    layout.operator("flow_sim.play", text="Pause" if playing else "Play", icon='PAUSE' if playing else 'PLAY')
     layout.prop(net, "live", icon='RADIOBUT_ON' if net.live else 'RADIOBUT_OFF', toggle=True)
     if net.live:
         layout.operator("flow_sim.restart", text="", icon='FILE_REFRESH')
@@ -2254,6 +2254,7 @@ def start():
     _handle = bpy.types.SpaceNodeEditor.draw_handler_add(draw, (), 'WINDOW', 'POST_PIXEL')
     scenery.start()
     bpy.app.handlers.frame_change_post.append(_on_frame)
+    clock.listeners.append(_on_frame)
     bpy.app.handlers.depsgraph_update_post.append(_on_change)
     keys = bpy.context.window_manager.keyconfigs.addon
     if not keys:
@@ -2282,7 +2283,7 @@ def stop():
     for timer in (_freshen,):
         if bpy.app.timers.is_registered(timer):
             bpy.app.timers.unregister(timer)
-    for rows, own in ((bpy.app.handlers.load_post, _on_load), (bpy.app.handlers.frame_change_post, _on_frame),
+    for rows, own in ((bpy.app.handlers.load_post, _on_load), (clock.listeners, _on_frame), (bpy.app.handlers.frame_change_post, _on_frame),
                       (bpy.app.handlers.depsgraph_update_post, _on_change)):
         if own in rows:
             rows.remove(own)

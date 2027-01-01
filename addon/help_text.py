@@ -4,10 +4,13 @@
 # setting, or (type of part, setting): (symbol, what it does, when to change it, a plainer name or nothing)
 SETTINGS = {
     # the simulation
-    'live': ('PLAY', "On, everything is worked out by itself while the timeline plays.", "Turn it off for very large scenes, and press Calculate instead."),
+    'live': ('PLAY', "On, everything is worked out by itself, and Play lets it run.", "Turn it off for very large scenes, and press Calculate instead."),
     'time_scale': ('CLOCK', "How much time passes in the simulation during one second of playback. 1 is real time.",
                    "Raise it for slow things: a tank that fills for an hour, a battery that lasts a day.", "Speed of Time"),
-    'run_length': ('CYCLE', "What happens when playback reaches the end of the timeline.", "Choose Timeline when every round has to look the same, for example for a render."),
+    'run_length': ('CYCLE', "Whether Live goes on and on, or follows the timeline of Blender.", "Choose Timeline when every round has to look the same, for example for a render."),
+    'live_direct': ('CYCLE', "Endless Live has a clock of its own and draws the flow straight into the 3D view. The timeline stands still, and moving parts stays smooth.",
+                    "Turn it off when something that is animated has to move while Live plays.", "Live Keeps Its Own Time"),
+    'look_back': ('CLOCK', "Goes back to what Live showed some seconds ago.", "Press Play to go on from there.", "Look Back (seconds)"),
     'fit_most': ('CLOCK', "The longest that the timeline may become.", "Raise it when a board's program is cut off before it is done.", "Longest Timeline"),
     'record_inputs': ('TARGET', "Buttons that you press during playback are saved as keyframes, so the next round presses them too.", "Turn it off to only try things out."),
     'suggest': ('TUNE', "Tries out repairs for each problem it finds, and offers those that work.", "Turn it off if the check takes too long in a large scene."),
@@ -237,7 +240,7 @@ OWN_KIND = {'DIODE': {'diode_type'}}       # settings that say what such a part 
 # How each field works, as a chain: (symbol, name, what it does there)
 CHAINS = {
     '@SIM': (('BUILD', "1  Make parts", "Any mesh can become a battery, a pipe, a tank or a beam", '@PART'), ('LINKS', "2  Connect them", "Let them touch, or link them by hand", '@LINKS'),
-             ('PLAY', "3  Press Play", "Everything is worked out while the timeline plays", None), ('TABLE', "4  Read the values", "Labels in the 3D view show what flows where", '@LABELS')),
+             ('PLAY', "3  Press Play", "Everything is worked out while it runs", None), ('TABLE', "4  Read the values", "Labels in the 3D view show what flows where", '@LABELS')),
     '@VOLTS': (('ENERGY', "Source", "A battery or generator pushes. The push is measured in volts (V)"), ('NEXT', "Cable", "Carries the current, measured in amps (A). Thin wires get hot"),
                ('WATTS', "Load", "A lamp or motor turns it into light or motion, measured in watts (W)"), ('CYCLE', "Back to the source", "Electricity only flows in a closed loop")),
     '@WATER': (('PRESSURE', "Supply or pump", "Pushes the fluid. The push is measured in psi"), ('NEXT', "Pipe", "Carries it, measured in gallons a minute (gpm). Narrow pipes slow it down"),

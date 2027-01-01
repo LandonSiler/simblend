@@ -5,7 +5,7 @@ import math
 import bpy
 from bpy.props import EnumProperty
 
-from . import bench, bench_make, boards, brain, display
+from . import bench, bench_make, boards, brain, clock, display
 
 # key, name, text, icon of the menu, icon of the label, color
 FIELDS = (
@@ -108,7 +108,7 @@ def describe(scene, found, layout, spot, obj=None, k=None):
     """(title, line below it, [(key, name, value, share of a limit or None)]) of a place. obj, k: the lead that is meant."""
     prefs = _prefs()
     show, digits = (prefs.pin_shows, prefs.pin_digits) if prefs else (PRESETS[1][3], 3)
-    net, field, now = layout.net(*spot), scene.flow_net.electric_field, scene.frame_current
+    net, field, now = layout.net(*spot), scene.flow_net.electric_field, clock.frame(scene)
     nets = bench.nets(found)
     here, name = nets.get(net, []), rail_name(layout.name(*spot))
     pins = display.pins_of(field, now) if field else {}

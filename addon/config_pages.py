@@ -6,7 +6,7 @@ import re
 
 import bpy
 
-from . import check, chemistry, core, defaults, help_text, live, look, matter, model, models, pace, packs, proof, styles, sun, tags
+from . import check, chemistry, clock, core, defaults, help_text, live, look, matter, model, models, pace, packs, proof, styles, sun, tags
 from .guide import CYAN, WARM
 
 GREEN, VIOLET, BLUE, AMBER = (0.1, 0.65, 0.55), (0.5, 0.42, 0.95), (0.12, 0.58, 0.95), (0.95, 0.62, 0.1)
@@ -187,8 +187,10 @@ def _span(seconds):
 def _simulation():
     scene = bpy.context.scene
     net, size = scene.flow_net, live.baked_size(scene)
-    playing = any(w.screen.is_animation_playing for w in bpy.context.window_manager.windows)
-    run = [_do("Pause" if playing else "Play", 'screen.animation_play'), ('SET', 'live', SIM)]
+    playing = clock.playing()
+    run = [_do("Pause" if playing else "Play", 'flow_sim.play'), ('SET', 'live', SIM)]
+    if clock.own(scene) and not playing:
+        run += _sets(SIM, "look_back")
     if net.live:
         run.append(_do("Restart from Zero", 'flow_sim.restart', "Started again"))
     if net.summary:
@@ -199,7 +201,7 @@ def _simulation():
                               CHEM: "pH, heat, gas and new chemicals in tanks", LOADS: "Whether beams and columns hold"}
     fields = [_go(PAGES[key][2], PAGES[key][0], f"{notes[key]}. " + (f"{many[key]} part{'s' * (many[key] != 1)} here" if many[key] else "None here yet"), key) for key in (VOLTS, WATER, CHEM, LOADS)]
     time = [('CHIPS', "Each second of playback is", [(text, abs(net.time_scale - pace_) < 1e-6 * pace_, 'PICK', (SIM, "time_scale", pace_)) for pace_, text in PACES]), *_sets(SIM, "time_scale"),
-            ('TEXT', f"Now: 1 second of playback is {_span(net.time_scale)} in the simulation."), *_sets(SIM, "run_length"), *(_sets(SIM, "fit_most") if net.run_length == 'FIT' else []),
+            ('TEXT', f"Now: 1 second of playback is {_span(net.time_scale)} in the simulation."), *_sets(SIM, "run_length"), *(_sets(SIM, "live_direct") if net.run_length == 'ENDLESS' else []), *(_sets(SIM, "fit_most") if net.run_length == 'FIT' else []),
             *(_sets(SIM, "record_inputs") if net.run_length != 'ENDLESS' else [])]
     rows = check.rows(net)
     found = [('WARN', f"{name}: {text}" if name else text) for _serious, name, text in rows[:5]]
@@ -375,7 +377,7 @@ def _part():
 
 def _light(obj):
     scene = bpy.context.scene
-    found, odd = sun.light(scene, obj, scene.frame_current), sun.needs_reading(scene)
+    found, odd = sun.light(scene, obj, clock.frame(scene)), sun.needs_reading(scene)
     out = [('FACT', "Now", f"{found.share * 100:.{0 if found.share > 0.1 else 1}f}% of full sun")] + [('FACT', name, f"{share * 100:.1f}%") for name, share in found.sources[:4]]
     out += _sets('NET', "full_sun")
     if odd:

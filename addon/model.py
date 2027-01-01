@@ -1508,7 +1508,7 @@ class Simulation:
         self.record = {d: dict(head=[], q=[], table=[], level=[], conc=[], life=[], state=[],
                                energy=[], pins=[]) for d in self.parts}
         self.starved, self.kept = {}, None
-        self.lit = self.next = net.frame_start      # the frame whose sunlight counts
+        self.lit = self.next = self.number = net.frame_start      # the frame whose sunlight counts, and the one that is worked out
         self.first = net.frame_start        # the frame that the records begin with
         self.unsettled, self.clock = 0, 0.0
         self.pace, self.reached, self.mean = {}, None, None
@@ -1517,6 +1517,7 @@ class Simulation:
             part.speed = 0.0
 
     minds = reached = mean = None
+    stands = None       # the frame that the scene stands still at, while only the simulation goes on
 
     def step(self, f):
         """Work out frame f, counted from 0, and move on to the state that the next one starts with."""
@@ -1524,8 +1525,9 @@ class Simulation:
 
     def stepping(self, f):
         """The same with pauses, so that a window can be drawn in between. Until it has come to its end, what the parts hold is between two frames."""
-        self.lit = self.net.frame_start + f
-        self.next = self.lit + 1
+        self.lit = self.net.frame_start + f if self.stands is None else self.stands
+        self.number = self.net.frame_start + f
+        self.next = self.lit + (self.stands is None)
         self.minds = self.minds or {}
         for step in range(self.steps):
             self.clock = ((self.past + f) * self.steps + step) * self.dt
@@ -1590,8 +1592,8 @@ class Simulation:
         for name, (when, steps) in self.starved.items():
             if steps < 0.1 * self.steps * self.net.frames:
                 continue        # a passing dip, such as when everything starts up
-            notes.append(f"{name} gets too little power from its In side from frame "
-                         f"{self._frame(when)}, so its output sags")
+            notes.append(f"{name} gets too little power from its In side {self.since(self._frame(when))}, "
+                         "so its output sags")
         return notes + self._check_ratings()
 
     # ---- the state between two frames
@@ -1900,7 +1902,7 @@ class Simulation:
                 -dt / components.FUSES[s.fuse_speed][1])
             if part.heat >= components.MELT:
                 part.blown = True
-                self.notes.append(f"{check.SERIOUS}{part.obj.name} blew at frame {self._frame()}, "
+                self.notes.append(f"{check.SERIOUS}{part.obj.name} blew {self._moment()}, "
                                   f"with {batteries.short(abs(amps))} A through it")
         elif role == 'MCU':
             bench.remember(part, head)
@@ -1925,6 +1927,17 @@ class Simulation:
             return part.obj.flow_part.resistance * float(q[part.main]) ** 2
         there = part.nodes[1] if part.through else part.back
         return float((head[part.nodes[0]] - head[there]) * q[part.main]) * self._hum(part)
+
+    def _moment(self, clock=None):
+        """'at frame 40', or the time where the timeline stands still."""
+        clock = self.clock if clock is None else clock
+        return f"at frame {self._frame(clock)}" if self.stands is None else f"{clock:.3g} s into the run"
+
+    def since(self, frame):
+        """'from frame 40', or from when on where the timeline stands still."""
+        if self.stands is None:
+            return f"from frame {frame}"
+        return f"from {(frame - self.net.frame_start) * self.step_seconds:.3g} s on"
 
     def _frame(self, clock=None):
         clock = self.clock if clock is None else clock
@@ -2122,8 +2135,8 @@ class Simulation:
                 continue
             if part.off or q[part.main] > -1e-6 * part.limits.amps_out:
                 part.push = 0.0
-            elif not part.push or self.lit % PUSH_EVERY == 0 and part.pushed != self.lit:
-                part.pushed = self.lit
+            elif not part.push or self.number % PUSH_EVERY == 0 and part.pushed != self.number:
+                part.pushed = self.number
                 keep = [(p, p.charge, p.amps, p.share) for p in parts]
                 if len(self.circuits) > 1:
                     self.only, grounds = next(c for c in self.circuits if part in c.parts), self.grounds

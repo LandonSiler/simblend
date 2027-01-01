@@ -1,5 +1,14 @@
 # What is new
 
+## 0.51.0 (2027-01-01)
+Live runs without the timeline
+- Live has a clock of its own now, and the flow is drawn straight into the 3D view. Blender no longer updates the scene for every picture, so it runs smoothly and parts can be moved while it plays. All looks work.
+- It goes on for as long as you like, and the timeline stands still. Play, Space and the buttons work as before.
+- Look Back, under Simulation in Sim Config, shows the last two minutes again while it is paused.
+- Objects and settings that are animated stand still while Live runs. They move after Calculate, or with Live Keeps Its Own Time switched off.
+- A render needs Calculate first. SimBlend offers it after a render without the flow.
+- The freeze after moving a part is gone for the most part, also in large scenes.
+
 ## 0.50.0 (2027-01-01)
 Moving parts is smooth
 - While you move a part, only the cables that hang on it are worked out again. Before, every cable in the scene was checked at each step.

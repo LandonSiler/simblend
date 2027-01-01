@@ -235,6 +235,11 @@ def signature(scene):
     return key
 
 
+def standing(scene):
+    """The frame of the timeline, where something that gives or takes the light of a panel is animated."""
+    return scene.frame_current if panels(scene) and view(scene).moves else None
+
+
 def changed(updates):
     """Take note of what the user did."""
     for u in updates:

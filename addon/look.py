@@ -17,7 +17,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-from . import build, components, core, geometry, sun
+from . import build, clock, components, core, geometry, sun
 from .model import COLUMNS, TUBES
 
 TABLE, ROUTE, MOVER, CONTENT, BUBBLE, TANK, CUTTER, SOLID, TUBE, ARC, AURA, HEAT, GROUND, CHARGE, PHOTON = range(15)
@@ -429,12 +429,18 @@ def clear(used=()):
 
 def fill(sim, domain, points, routes, rows, mesh=None, used=None):
     """Everything that a look can need, in a new mesh or in a given one. used: a set that gets the keys of the pieces that are in it."""
+    return gather(sim, domain, points, routes, rows, used).mesh(f"{'Fluid' if domain == 'FLUID' else 'Electric'} Look", mesh)
+
+
+def gather(sim, domain, points, routes, rows=None, used=None):
+    """The same as a store. Without rows it has no table."""
     for _pause in making(sim, domain, points, routes):
         pass
     store, rng = _Store(), np.random.default_rng(0)
     parts, contents, fluid, fine = points.parts, points.contents, domain == 'FLUID', FINE[sim.net.detail]
     first = len(parts)
-    store.add(TABLE, np.zeros((rows['a'].size, 3)), **{k: x.ravel() for k, x in rows.items()})
+    if rows:
+        store.add(TABLE, np.zeros((rows['a'].size, 3)), **{k: x.ravel() for k, x in rows.items()})
     pieces = list(_pieces(sim, domain, points, routes))
     start = store.count
     for key, _make, own, _base in pieces:
@@ -469,7 +475,7 @@ def fill(sim, domain, points, routes, rows, mesh=None, used=None):
             _add_ground(store, path, size)
     if used is not None:
         used.update(key for key, *_ in pieces)
-    return store.mesh(f"{'Fluid' if fluid else 'Electric'} Look", mesh)
+    return store
 
 
 def _add_route(store, path):
@@ -486,7 +492,7 @@ def _add_body(store, part, fluid, fine, rng):
         return
     low, high = points.min(0), points.max(0)
     size = float((high - low).max())
-    store.add(TANK, points, faces)
+    store.add(TANK, points, faces, b=low[2], c=size, d=high[2])
     box, quads, top = _cutter(low, high, round(26 * math.sqrt(fine)))
     store.add(CUTTER, box, quads, a=top, b=low[2], c=size, d=high[2])
     if fluid:
@@ -1145,6 +1151,9 @@ def show(net):
         return
     for result, now in ((net.fluid_carriers, net.look), (net.electric_carriers, net.power_look)):
         apply(result, now, net.show_field, net.show_particles)
+    from . import live
+    if clock.own(net.id_data):
+        live.repaint(net.id_data)
 
 
 def differs(look, settings):

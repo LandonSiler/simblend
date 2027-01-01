@@ -5,7 +5,7 @@ import math
 import bpy
 import numpy as np
 
-from . import added, chemistry, config_pages, display, elements, guide, holo, matter, model, packs, reactor
+from . import added, chemistry, clock, config_pages, display, elements, guide, holo, matter, model, packs, reactor
 from .forms import scroll_bar
 from .guide import CYAN, INK, SOFT, WARM, WHITE, _mix, _smooth
 
@@ -68,7 +68,7 @@ def _keep(key, value):
 def read(obj):
     """What is in a part at the frame that shows: grams (of each family, solid or chemical in a liter), ph, celsius, ran (whether that is a result), and more."""
     scene = bpy.context.scene
-    net, frame = scene.flow_net, scene.frame_current
+    net, frame = scene.flow_net, clock.frame(scene)
     out = {'grams': {}, 'ph': None, 'celsius': None, 'ran': False, 'life': {}, 'color': None, 'fill': None, 'gallons': None, 'known': net.chem_library}
     field = net.fluid_field
     if field and obj.name in list(field.get('flow_part_names', ())):

@@ -83,7 +83,7 @@ def state_of(obj, said):
 
 
 def _playing():
-    return any(w.screen.is_animation_playing for w in bpy.context.window_manager.windows)
+    return api().clock.playing()
 
 
 def draw(pen, box, ui, scene, obj, pick):

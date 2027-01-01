@@ -14,7 +14,7 @@ import math
 import bpy
 import numpy as np
 
-from . import bench, display, model, slow
+from . import bench, clock, display, model, slow
 from .solver import together
 
 STEPS = 320         # in each wave
@@ -503,8 +503,15 @@ def run_of(context, field):
     return display.table_of(field)[0], display.span(field)[0]
 
 
+def moment(scene, frame):
+    """'at frame 40', or the time where the timeline stands still."""
+    if not clock.own(scene):
+        return f"at frame {frame:.0f}"
+    return f"{seconds_text((frame - scene.flow_net.frame_start) * scene.flow_net.time_scale / slow.fps(scene))} into the run"
+
+
 def frame_of(scene):
-    return scene.flow_net.slow_frame if scene.flow_net.slow else scene.frame_current
+    return scene.flow_net.slow_frame if scene.flow_net.slow else clock.frame(scene)
 
 
 def extent(scene, field, first, count):
@@ -520,7 +527,7 @@ def phase(scene):
     if scene.flow_net.slow:
         return sum(slow.place(scene))
     from . import live
-    return (live.past(scene) + scene.frame_current_final - scene.flow_net.frame_start) / slow.fps(scene) * scene.flow_net.scope.rate
+    return (live.past(scene) + clock.exact(scene) - scene.flow_net.frame_start) / slow.fps(scene) * scene.flow_net.scope.rate
 
 
 def field_of(context):
@@ -548,7 +555,7 @@ def lines(context):
         if data.shape[1] != len(names):
             return "Working it out"
         kind = "steady" if not hertz else f"{hertz:g} Hz" if hertz < 1000 else f"{hertz / 1000:g} kHz"
-        return f"Waves at frame {at:.0f}, {kind}", (steps - 1) * dt, \
+        return f"Waves {moment(context.scene, at)}, {kind}", (steps - 1) * dt, \
             [(name, what, picked(data, names.index(name), what)) for name, what in wanted], None
     table, first = run_of(context, field)
     if not len(table):
@@ -773,7 +780,7 @@ class FLOW_OT_capture(bpy.types.Operator):
 
     def execute(self, context):
         try:
-            capture(context, context.scene.frame_current)
+            capture(context, clock.frame(context.scene))
         except ValueError as err:
             self.report({'ERROR'}, str(err))
             return {'CANCELLED'}

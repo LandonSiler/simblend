@@ -18,7 +18,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 from mathutils import Vector
 
-from . import bench, display, pace
+from . import bench, clock, display, pace
 
 WHITE = 179.0           # lumens in a watt of white light
 WEIGHT = (0.2126, 0.7152, 0.0722)      # how bright red, green and blue look
@@ -279,7 +279,7 @@ def show(scene, frame=None):
         if obj is None:
             continue
         if now is None:
-            now = display.rows_at(field, scene.frame_current if frame is None else frame)
+            now = display.rows_at(field, clock.frame(scene) if frame is None else frame)
         row = now.get(obj.name)
         flux = lumens(obj, row) if row else 0.0
         tone = color(obj, row) if row else (1, 1, 1)

@@ -13,7 +13,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, core, defaults, desk, display, examples, extend, extend_view, field, fix, geometry, grow, help_text, home, leads, live, loads, loads_view, look, matter, mend, \
+from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, clock, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, core, defaults, desk, display, examples, extend, extend_view, field, fix, flow_view, geometry, grow, help_text, home, leads, live, loads, loads_view, look, matter, mend, \
     model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, schematic_view, scope, scope_view, updater, hover, shine, slow, snap, stepdown, styles, sun, tags, theming, undo, guide, start as start_page, \
     workspace
 from .pace import timed
@@ -523,6 +523,10 @@ def _live(self, context):
         clear(context)
 
 
+def _direct(self, _context):
+    live.touch()
+
+
 def _length(net):
     render = net.id_data.render
     return net.frames * render.fps_base / render.fps
@@ -535,14 +539,14 @@ def _set_length(net, seconds):
 
 class FlowNet(bpy.types.PropertyGroup):
     live: BoolProperty(name="Live", default=True, update=_live,
-                       description="Run by itself while the timeline plays. Changes take effect at the "
-                                   "current frame. When off, press Calculate instead")
+                       description="Worked out by itself, and Play or Space lets it run. Changes take effect "
+                                   "right away. When off, press Calculate instead")
     live_accuracy: EnumProperty(name="Live Accuracy", default='BALANCED', items=(
         ('FAST', "Fast", "One step per frame, for large networks"),
         ('BALANCED', "Balanced", "Two steps per frame"),
         ('PRECISE', "Precise", "Eight steps per frame, for fast changes")))
     run_length: EnumProperty(name="Run Length", default='ENDLESS', items=(
-        ('ENDLESS', "Endless", "The simulation goes on for as long as it plays. When playback loops, it carries on from where it is"),
+        ('ENDLESS', "Endless", "The simulation goes on for as long as it plays, and never starts over by itself"),
         ('TIMELINE', "Timeline", "Starts over whenever playback loops, so each round is the same"),
         ('FIT', "Fit Program", "Runs the programs of the boards ahead, and sets the end of the timeline to where they end")))
     fit_most: FloatProperty(name="At Most", default=30.0, min=1.0, soft_max=600.0, subtype='TIME_ABSOLUTE', unit='TIME_ABSOLUTE',
@@ -550,6 +554,11 @@ class FlowNet(bpy.types.PropertyGroup):
     memory: IntProperty(name="Memory (MB)", default=500, min=20, soft_max=8000,
                         description="How much the frames of Live may take. When it is full the oldest are dropped, "
                                     "and worked out again if you go back to them. None of it is saved in the file")
+    live_direct: BoolProperty(name="Own Clock", default=True, update=_direct,
+                              description="An endless Live run keeps its own time and draws itself into the 3D view, so that the timeline stands still "
+                                          "and parts move smoothly. When off, it runs along with the timeline, and a render shows it too")
+    look_back: FloatProperty(name="Look Back", min=0.0, soft_max=30.0, max=live.KEPT, subtype='TIME_ABSOLUTE', unit='TIME_ABSOLUTE', get=clock.back, set=clock.set_back,
+                             description="Seconds before the moment that Live has reached. Play goes on from there", options={'SKIP_SAVE'})
     record_inputs: BoolProperty(name="Remember Presses", default=True,
                                 description="Unless the run is endless, a press of a button during playback becomes a keyframe, so that the "
                                             "next round and a render do the same. Move or delete them in the Timeline like all keyframes")
@@ -779,7 +788,7 @@ def run(context):
     if net.scope.view == 'CLOSE':
         net.scope.view = 'ROLL'
     if any((p.hertz or p.role == 'PWM') and not p.off for p in sim.parts['ELECTRIC'].values()) and net.electric_field:
-        scope.capture(context, context.scene.frame_current)
+        scope.capture(context, clock.frame(context.scene))
         net.scope.view = 'CLOSE'
     return sim
 
@@ -1433,7 +1442,7 @@ def readout(context, obj):
     out = []
     for field in (net.electric_field, net.fluid_field):
         if field:
-            out += display.lines_for(field, obj.name, context.scene.frame_current)
+            out += display.lines_for(field, obj.name, clock.frame(context.scene))
     return out
 
 
@@ -1995,6 +2004,8 @@ def register():
     mend.start()
     fix.start()
     live.start()
+    clock.register()
+    flow_view.start()
     shine.start()
     pace.start()
     scope.start()
@@ -2050,6 +2061,8 @@ def unregister():
     scope_view.stop()
     scope.stop()
     shine.stop()
+    flow_view.stop()
+    clock.unregister()
     live.stop()
     fix.stop()
     mend.stop()

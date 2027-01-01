@@ -63,7 +63,7 @@ class Look:
         if when is not None:
             first = int(np.argmax(when))
             if first:
-                text = f"from frame {self.sim.first + first} {text}"
+                text = f"{self.sim.since(self.sim.first + first)} {text}"
         self.out.append((SERIOUS if serious else "") + f"{self.name} {text}")
 
     def peaks(self):

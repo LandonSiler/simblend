@@ -12,7 +12,7 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from mathutils import Matrix, Vector
 
-from . import building, joints, masses, pace, statics, stock, theory
+from . import building, clock, joints, masses, pace, statics, stock, theory
 from .masses import FOOT, INCH, LB, PSF
 
 G = 9.80665
@@ -342,7 +342,7 @@ def tank_mass(scene, obj, capacity):
     net = scene.flow_net
     density = net.density if net.liquid == 'CUSTOM' else model.LIQUIDS[net.liquid][0]
     field = getattr(net, 'fluid_field', None)
-    row = display.row_of(field, obj.name, scene.frame_current) if field else None
+    row = display.row_of(field, obj.name, clock.frame(scene)) if field else None
     return density * (row['store'] if row else capacity * obj.flow_part.fill / 100)
 
 

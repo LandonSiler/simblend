@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from bpy.types import Operator
 
-from . import bench, display, look, model, scope
+from . import bench, clock, display, look, model, scope
 
 STEPS = 240         # in the cycle
 SETTLE = 3          # cycles that pass before it
@@ -28,7 +28,7 @@ def spot(scene):
 
 def place(scene):
     """(whole cycles so far, share of the current one) at the playhead."""
-    turns = (scene.frame_current_final - scene.flow_net.slow_frame) / fps(scene) / scene.flow_net.slow_seconds
+    turns = (clock.exact(scene) - scene.flow_net.slow_frame) / fps(scene) / scene.flow_net.slow_seconds
     return math.floor(turns), turns - math.floor(turns)
 
 
@@ -124,7 +124,7 @@ class Slow:
     # ---- what others read
 
     def span(self):
-        return self.scene.frame_current, 1
+        return clock.frame(self.scene), 1
 
     def tables(self, _domain):
         return self.rec['table'][[self.step()]], None, None
@@ -197,14 +197,14 @@ class FLOW_OT_slow(Operator):
         release(scene)
         if net.slow:
             net.slow = False
-            scene.frame_set(net.slow_frame)
+            clock.go(scene, net.slow_frame)
             if net.slow_played and desk.playing() and not bpy.app.background:
                 desk.play()
             return {'FINISHED'}
         if not net.live:
             self.report({'ERROR'}, "Turn Live on first")
             return {'CANCELLED'}
-        net.slow_frame = max(scene.frame_current, net.frame_start)
+        net.slow_frame = max(clock.frame(scene), net.frame_start)
         net.slow = True
         net.scope.view = 'CLOSE'
         net.slow_played = not desk.playing()

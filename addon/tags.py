@@ -11,7 +11,7 @@ import numpy as np
 from bpy.props import (BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, StringProperty)
 from mathutils import Vector
 
-from . import check, core, display, live, look, model, nodes, styles
+from . import check, clock, core, display, live, look, model, nodes, styles
 from .canvas import Canvas, margins, stencil
 from .canvas import step as step_of
 from .pace import timed
@@ -315,7 +315,7 @@ def _curve(net, obj):
                 _runs.clear()
             k = list(field['flow_part_names']).index(obj.name)
             _runs[key] = stamp, table[:, k, column]
-        at = (bpy.context.scene.frame_current - start) / (count - 1)
+        at = (clock.frame(bpy.context.scene) - start) / (count - 1)
         return _curve_of(_runs[key][1], min(max(at, 0.0), 1.0))
     return None
 
@@ -456,7 +456,7 @@ BAR = 24            # room for the charge bar next to a label
 def _charge(net, obj):
     if not net.charge_bar or obj.flow_part.role not in look.CHARGED or not net.electric_field:
         return None
-    return display.charge_of(net.electric_field, obj.name, net.id_data.frame_current)
+    return display.charge_of(net.electric_field, obj.name, clock.frame(net.id_data))
 
 
 def _battery(pen, x, y, tall, charge, tell, ui):
@@ -524,7 +524,7 @@ _said = {}          # {part: (when, what its label says)}
 
 def _moment(scene):
     """What the values in all labels hang on: the same again means the same values, as far as Blender tells."""
-    net, out = scene.flow_net, [scene.frame_current]
+    net, out = scene.flow_net, [clock.frame(scene)]
     for field in (net.electric_field, net.fluid_field):
         now = field and display.live.get(field.name)
         out.append((getattr(now, 'version', None), getattr(now, 'turned', None), id(getattr(now, 'sim', None))) if now

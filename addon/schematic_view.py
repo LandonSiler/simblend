@@ -11,7 +11,7 @@ import numpy as np
 from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, StringProperty
 
-from . import added, bench, check, desk, diagram, display, fix, guide, guide_text, holo, hover, model, models, nodes, routes, scenery, schematic_keys, signals, tags, views
+from . import added, bench, check, clock, desk, diagram, display, fix, guide, guide_text, holo, hover, model, models, nodes, routes, scenery, schematic_keys, signals, tags, views
 from . import schematic as sheet
 from .bench_view import _halo, _ribbon, pace as pace_of, wake
 from .canvas import Canvas, margins
@@ -266,7 +266,7 @@ def _rows(scene):
     out = {}
     for field in (scene.flow_net.electric_field, scene.flow_net.fluid_field):
         if field:
-            out.update({name: (field, row) for name, row in display.rows_at(field, scene.frame_current).items()})
+            out.update({name: (field, row) for name, row in display.rows_at(field, clock.frame(scene)).items()})
     return out
 
 
@@ -414,7 +414,7 @@ def _part(eye, back, pen, obj, rows, wired, lit, chosen, scene, tell, names):
         y, lines = y0 - 14 * ui, []
         above = flat() and (role in model.COILED or role in {'PUMP', 'TANK'}) and diagram.spot(obj)[2] % 4 != 2      # its lower side has a terminal
         if obj.name in rows:
-            lines = [t for t in display.lines_for(rows[obj.name][0], obj.name, scene.frame_current) if len(t) < 26][:2]
+            lines = [t for t in display.lines_for(rows[obj.name][0], obj.name, clock.frame(scene)) if len(t) < 26][:2]
         if above:
             y = y1 + (18 if lines else 5) * ui
         for lines in (lines, []) if lines else (lines,):        # without its values, or not at all, where another label is
@@ -440,7 +440,7 @@ def _beside(back, pen, eye, obj, rows, scene, names, always):
     if most < 34 * ui and not always:
         return
     most = max(most, 60 * ui)
-    lines = [t for t in display.lines_for(rows[obj.name][0], obj.name, scene.frame_current) if len(t) < 26][:2] if obj.name in rows else []
+    lines = [t for t in display.lines_for(rows[obj.name][0], obj.name, clock.frame(scene)) if len(t) < 26][:2] if obj.name in rows else []
     text, x, y = pen.fit(obj.name, 10.5 * ui, most, 0, True), x1 + 5 * ui, (y0 + y1) / 2 + 6 * ui
     for lines in ([pen.fit(t, 9.5 * ui, most) for t in lines], []):      # without its values, or not at all, where another label is
         wide = max([pen.wide(text, 10.5 * ui, 0, True)] + [pen.wide(t, 9.5 * ui) for t in lines])
@@ -947,7 +947,7 @@ def _tip(pen, scene, rows, room, ui):
     obj = scene.objects.get(name) if isinstance(name, str) and kind in SEEN else None
     if obj is None:
         return None
-    lines = display.lines_for(rows[name][0], name, scene.frame_current)[:3] if name in rows else []
+    lines = display.lines_for(rows[name][0], name, clock.frame(scene))[:3] if name in rows else []
     if kind in {'WIRE', 'END', 'POINT'}:
         lines = [f"{say(scene, sheet.length(obj))} long", *lines]
     if kind == 'TERMINAL':
@@ -1631,7 +1631,7 @@ class FLOW_PT_schematic_part(bpy.types.Panel):
 def draw_header(layout, context):
     """The part of the header that belongs to the Schematic."""
     net, playing = context.scene.flow_net, desk.playing()
-    layout.operator("screen.animation_play", text="Pause" if playing else "Play", icon='PAUSE' if playing else 'PLAY')
+    layout.operator("flow_sim.play", text="Pause" if playing else "Play", icon='PAUSE' if playing else 'PLAY')
     layout.prop(net, "live", icon='RADIOBUT_ON' if net.live else 'RADIOBUT_OFF', toggle=True)
     if net.live:
         layout.operator("flow_sim.restart", text="", icon='FILE_REFRESH')
@@ -1679,6 +1679,7 @@ def start():
         return
     _handle = bpy.types.SpaceNodeEditor.draw_handler_add(draw, (), 'WINDOW', 'POST_PIXEL')
     bpy.app.handlers.frame_change_post.append(_on_frame)
+    clock.listeners.append(_on_frame)
     bpy.app.handlers.depsgraph_update_post.append(_on_change)
     keys = bpy.context.window_manager.keyconfigs.addon
     if not keys:
@@ -1703,7 +1704,7 @@ def stop():
     for table, item in _keys:
         table.keymap_items.remove(item)
     _keys.clear()
-    for rows, own in ((bpy.app.handlers.load_post, _on_load), (bpy.app.handlers.frame_change_post, _on_frame), (bpy.app.handlers.depsgraph_update_post, _on_change)):
+    for rows, own in ((bpy.app.handlers.load_post, _on_load), (clock.listeners, _on_frame), (bpy.app.handlers.frame_change_post, _on_frame), (bpy.app.handlers.depsgraph_update_post, _on_change)):
         if own in rows:
             rows.remove(own)
     if _handle:

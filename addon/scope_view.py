@@ -6,7 +6,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from . import added, display, guide, holo, hover, model, scope, signals, slow
+from . import added, clock, display, guide, holo, hover, model, scope, signals, slow
 from .canvas import Canvas, margins
 from .guide import CYAN, ICE, INK, SOFT, WHITE, _mix, _panel
 from .pace import timed
@@ -160,7 +160,7 @@ def _waves(scene, field, rows, count):
     speed = net.scope.rate if not net.slow else 1 / net.slow_seconds
     kind = f"{hertz:g} HZ" if hertz < 1000 else f"{hertz / 1000:g} KHZ"
     return Picture(f"WAVES  {kind}", f"{slow._round(hertz / speed):,} times slower than real", PEN, ticks, traces,
-                   f"One column is {scope.seconds_text(1 / hertz)}, at frame {looks[-1][2][3]:.0f}")
+                   f"One column is {scope.seconds_text(1 / hertz)}, {scope.moment(scene, looks[-1][2][3])}")
 
 
 def _short_look(scene, close, rows):
@@ -177,7 +177,7 @@ def _short_look(scene, close, rows):
     whole = (steps - 1) * dt
     step = scope._round(whole / 5)
     ticks = [(t * step / whole, scope.seconds_text(t * step) if t else "0") for t in range(int(whole / step + 1e-6) + 1)]
-    return Picture("CLOSE LOOK", "no waves here", pen, ticks, traces, f"The first {scope.seconds_text(whole)} after frame {at:.0f}")
+    return Picture("CLOSE LOOK", "no waves here", pen, ticks, traces, f"The first {scope.seconds_text(whole)} from here, {scope.moment(scene, at)}")
 
 
 def shown(context):
@@ -189,7 +189,7 @@ def shown(context):
 # ---- run and stop
 
 def playing():
-    return any(w.screen.is_animation_playing for w in bpy.context.window_manager.windows if w.screen)
+    return clock.playing()
 
 
 def resting(context):
@@ -219,7 +219,7 @@ class FLOW_OT_scope_run(bpy.types.Operator):
             scope.redraw()
             return {'FINISHED'}
         if not playing() and not bpy.app.background:
-            bpy.ops.screen.animation_play()
+            bpy.ops.flow_sim.play()
         scope.redraw()
         return {'FINISHED'}
 
@@ -708,6 +708,7 @@ def start():
         return
     _handle = bpy.types.SpaceNodeEditor.draw_handler_add(draw, (), 'WINDOW', 'POST_PIXEL')
     bpy.app.handlers.frame_change_post.append(_on_frame)
+    clock.listeners.append(_on_frame)
     bpy.app.handlers.load_post.append(_on_load)
     keys = bpy.context.window_manager.keyconfigs.addon
     if keys:
@@ -725,7 +726,7 @@ def stop():
     for table, item in _keys:
         table.keymap_items.remove(item)
     _keys.clear()
-    for handlers, func in ((bpy.app.handlers.frame_change_post, _on_frame), (bpy.app.handlers.load_post, _on_load)):
+    for handlers, func in ((clock.listeners, _on_frame), (bpy.app.handlers.frame_change_post, _on_frame), (bpy.app.handlers.load_post, _on_load)):
         if func in handlers:
             handlers.remove(func)
     if _handle:

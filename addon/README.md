@@ -1,4 +1,4 @@
-# SimBlend 0.50.0
+# SimBlend 0.51.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.50.0.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.51.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -296,27 +296,30 @@ Type a wire diameter for cables, because a thick-looking cable mesh has almost n
 
 ### Live, or Calculate
 
-**Live** is on in new scenes. There is no button to press:
+**Live** is on in new scenes. Press Play or Space to let it run:
 
-- Change a setting, a wire or a mesh and it takes effect at the current frame, also during playback. What
-  happened before that frame stays as it was.
-- Back at the start frame, everything starts over with the settings as they are now. **Go On When Looping**
-  keeps it running instead when playback reaches the end.
+- An endless run has a clock of its own, and the flow is drawn straight into the 3D view. Blender's timeline stands still meanwhile, nothing
+  in the scene has to be worked out again for each picture, and moving parts stays smooth.
+- Change a setting, a wire or a mesh and it takes effect right away, also while it runs. What happened before stays as it was.
+- **Restart** in the bar starts it over from zero.
 - A change to how a part starts, such as the fill of a tank or the charge of a battery, sets that part again at once.
-- While Blender has nothing else to do, the add-on works out the frames ahead up to the end of the timeline.
-  Simulation in Sim Config shows how far it is. You can play before it is done.
-- Animated settings work. With drivers on settings, frames are only worked out as they are played.
+- While it is paused, **Look Back** under Simulation in Sim Config goes back up to two minutes.
+- Settings and objects that are animated keep the value that they have at the frame of the timeline.
+- A render doesn't show the flow of an endless run. Press **Calculate** before you render.
 
-**Run Length**, under Simulation in Sim Config, sets what the end of the timeline means:
+**Run Length**, under Simulation in Sim Config:
 
 | Choice | What it does |
 |---|---|
-| Endless | The usual one. The simulation goes on for as long as it plays, also past frame 250. **Restart** in the bar starts it over |
-| Timeline | Starts over whenever playback loops, so each round is the same |
+| Endless | The usual one. The simulation goes on for as long as it plays |
+| Timeline | Runs along with the timeline of Blender and starts over whenever playback loops, so each round is the same |
 | Fit Program | Runs the programs of the boards ahead, and sets the end of the timeline to where they end, or to **At Most** for those that never do |
 
-When you press a button or type to a program, everything after that frame is worked out again from there, and playback goes straight on.
-Outside of Endless, a press becomes a keyframe, so the next round and a render do the same.
+With Timeline and Fit Program, and when **Live Keeps Its Own Time** is off, the flow is made of objects in the scene, as in a result of
+Calculate. Animated settings work, and a render shows it, but each picture takes Blender longer.
+
+When you press a button or type to a program, everything after that moment is worked out again. Outside of Endless, a press becomes a
+keyframe, so the next round and a render do the same.
 
 **Memory** limits how much the frames of Live may take, 500 MB at first. When it is full the oldest frames go, and are worked out again if you go
 back to them. None of it is saved in the .blend file. Only the result of Calculate is.
@@ -647,7 +650,7 @@ Labels of parts that you operate have a switch or a knob, so you can use them ri
   Potentiometers, valves, PWM switches, motors (their load), solar panels (sunlight) and sensors that you set by hand have one.
 - With **Remember Presses** on and a run that is not endless, what you do during playback is recorded as keyframes.
 
-While you turn something during playback, the 3D animation of the flow waits, and the values, the oscilloscope and the calculation go on.
+While you turn something in a run along the timeline, the 3D animation of the flow waits, and the values, the oscilloscope and the calculation go on.
 The animation goes on about a third of a second after you let go. **Switches and Knobs** on the Labels page hides them.
 
 The look is in Sim Config, under **Look** and **Labels**. Pick a style: Cards, Hologram, Plain, Neon, Blueprint,

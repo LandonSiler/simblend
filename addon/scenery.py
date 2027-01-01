@@ -7,7 +7,7 @@ import time
 
 import bpy
 
-from . import theme
+from . import clock, theme
 from .pace import timed
 
 # name, text, three colors that drift over the white, grid
@@ -189,7 +189,7 @@ def _beat():
     at = time.monotonic()
     if own is None or not own.scenery_moves or at - _seen['at'] > 1.0 or at - _seen['mouse'] > REST:
         return None
-    if not any(w.screen.is_animation_playing for w in bpy.context.window_manager.windows):
+    if not clock.playing():
         redraw()
     return 1 / RATE
 

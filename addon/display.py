@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Turn simulation records into baked points, particles and readouts."""
+import copy
 import json
 import math
 
@@ -270,6 +271,27 @@ class Points:
 
     def values(self, rec):
         return Values(self, rec)
+
+    def few(self):
+        """Some of the points of every part, enough for the colors of a picture."""
+        out, pick = copy.copy(self), []
+        starts = np.searchsorted(self.owner, np.arange(len(self.parts) + 1))
+        for k, part in enumerate(self.parts):
+            a, n = starts[k], starts[k + 1] - starts[k]
+            if n:
+                some = 8 * max(len(part.segments), 1) if part.role in TUBES else 24 if part.role == 'TANK' else 12
+                z = self.place[a:a + n, 2]
+                pick.append(a + np.unique(np.r_[np.linspace(0, n - 1, min(some, n)).astype(int), z.argmin(), z.argmax()]))
+        pick = np.concatenate(pick) if pick else np.zeros(0, int)
+        for key in ('place', 'owner', 'radius', 'share', 'flow', 'cell', 'signals'):
+            rows = getattr(self, key)
+            setattr(out, key, None if rows is None else rows[pick])
+        out.nodes = tuple(x[pick] for x in self.nodes)
+        gaps = np.zeros(len(self.owner))
+        gaps[self.stored] = self.gap
+        out.stored = np.nonzero(gaps[pick])[0]
+        out.gap = gaps[pick][out.stored]
+        return out
 
 
 class Values:
