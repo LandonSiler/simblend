@@ -1,5 +1,5 @@
 import sys,bpy,importlib,numpy as np,random,glob
-for z in ('simblend-0.46.0.zip',): bpy.ops.extensions.package_install_files(filepath='/tmp/t/'+z,repo='user_default',enable_on_install=True)
+for z in ('simblend-0.46.1.zip',): bpy.ops.extensions.package_install_files(filepath='/tmp/t/'+z,repo='user_default',enable_on_install=True)
 M=importlib.import_module('bl_ext.user_default.flow_sim'); C=bpy.context; bad=0
 def ck(n,ok,x=''):
     global bad; bad+=not ok; print('  ok ' if ok else '  FAIL',n,x)

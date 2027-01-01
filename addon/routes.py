@@ -331,6 +331,63 @@ def rounded(points, radius, soft=False):
     return np.array([*line, points[-1]])
 
 
+def nearest(line, spot, axes=(0, 1, 2)):
+    """(the place on a line that is closest to a spot, how far along it that is, the gap). axes: the directions that count"""
+    a, d, axes = line[:-1], np.diff(line, axis=0), list(axes)
+    flat = d[:, axes]
+    u = np.clip(((np.asarray(spot, float) - a[:, axes]) * flat).sum(1) / np.maximum((flat * flat).sum(1), 1e-30), 0, 1)
+    gap = np.linalg.norm(a[:, axes] + u[:, None] * flat - spot, axis=1)
+    k = int(gap.argmin())
+    return a[k] + u[k] * d[k], float(lengths(line)[k] + u[k] * np.linalg.norm(d[k])), float(gap[k])
+
+
+def _crossings(a, b, grid, axes):
+    """Where a stretch meets the grid: the lines across it if it runs along the grid, else only crossings that it goes through."""
+    fa, fb = a[axes], b[axes]
+    way = _lies(fa, fb)
+    k = way if way is not None else int(abs(fb[1] - fa[1]) > abs(fb[0] - fa[0]))
+    if abs(fb[k] - fa[k]) < 1e-9:
+        return np.zeros((0, 3))
+    lo, hi = sorted((fa[k] / grid, fb[k] / grid))
+    at = np.arange(np.ceil(lo - 1e-6), np.floor(hi + 1e-6) + 1) * grid
+    out = a + np.clip((at - fa[k]) / (fb[k] - fa[k]), 0, 1)[:, None] * (b - a)
+    if way is None:
+        other = out[:, axes[1 - k]]
+        out = out[np.abs(other - snap(other, grid)) < 0.02 * grid]
+    return out
+
+
+def notch(points, line, spot, axes, grid, soft=False, loose=(False, False)):
+    """Where the end of another wire goes on a wire: where it meets the grid, or else at steps of that size along it from its nearer end.
+
+    points: its corners. line: the line it is drawn with. spot: a place of the drawing. loose: which of its ends lead nowhere,
+    so that they can be taken too.
+    """
+    here, along, _gap = nearest(line, spot, axes)
+    if not grid:
+        return here
+    total = float(lengths(line)[-1])
+    ends = [line[-k] for k in (0, 1) if loose[k]]
+    far = lambda p: float(np.linalg.norm(p[axes] - here[axes]))
+    frame = line if soft else points
+    near = [p for a, b in zip(frame, frame[1:]) if nearest(np.array((a, b)), here[axes], axes)[2] < 1.5 * grid for p in _crossings(a, b, grid, axes)]
+    spots = []
+    for p in near:          # a crossing at a round corner lies a little beside the line
+        q, t, gap = nearest(line, p)
+        if gap < 0.5 * grid and min(t, total - t) > 1e-6:
+            spots.append(q)
+    best = min(spots + ends, key=far, default=None)
+    if best is not None and far(best) < 0.75 * grid:
+        return best
+    back = along > total / 2
+    t = float(snap(total - along if back else along, grid))
+    if t <= 0 or t >= total:        # right at the end, where something else is
+        t = grid if grid < total else total / 2
+    t = total - t if back else t
+    far_along = lengths(line)
+    return np.array([np.interp(t, far_along, line[:, n]) for n in range(3)])
+
+
 def note(mesh, points, wide, soft=False):
     """Remember what a mesh was built from."""
     if soft:

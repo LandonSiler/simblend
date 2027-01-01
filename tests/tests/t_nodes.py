@@ -1,5 +1,5 @@
 import sys,bpy,importlib,json
-bpy.ops.extensions.package_install_files(filepath='/tmp/t/simblend-0.46.0.zip',repo='user_default',enable_on_install=True)
+bpy.ops.extensions.package_install_files(filepath='/tmp/t/simblend-0.46.1.zip',repo='user_default',enable_on_install=True)
 M=importlib.import_module('bl_ext.user_default.flow_sim'); N=M.nodes; X=M.examples; C=bpy.context; S=C.scene; net=S.flow_net; bad=0
 def ck(n,ok,x=''):
     global bad; bad+=not ok; print('  ok ' if ok else '  FAIL',n,x)

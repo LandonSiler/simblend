@@ -504,6 +504,12 @@ def onto(places, step, grid):
     return goals[k] - places[k], goals[k]
 
 
+def notch(obj, at, plane, grid):
+    """The place on a cable or pipe where the end of another one goes, for a place of the drawing."""
+    points, line, _wide = route(obj)
+    return routes.notch(points, line, at, axes_of(plane), grid, routes.is_soft(obj), [h is None for h in hosts(obj)])
+
+
 def spots(obj, side, plane, radius=0.0):
     """[(point, way out)] where a wire can start on a side of a part, just inside of its wall so that they touch."""
     return [(spot - way * 0.3 * radius, way) for s, spot, way in terminals(obj, plane) if s == side]

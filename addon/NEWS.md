@@ -1,5 +1,10 @@
 # What is new
 
+## 0.46.1 (2027-01-01)
+Wires join other wires on the grid
+- On the Schematic page, a wire that starts or ends on another wire goes where that wire meets the grid.
+- On a slanted or curved stretch that misses the grid, it goes to steps of the grid size along the wire, counted from its nearer end.
+
 ## 0.46.0 (2027-01-01)
 The sim views in windows of their own, with a home page and themes
 - Open Sim View opens the views in a window of their own. Move it to another screen, and open as many as you like: right click a view in the menu to open it in a new one.

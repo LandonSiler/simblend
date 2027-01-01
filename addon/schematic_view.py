@@ -180,7 +180,7 @@ def _spread(eye, obj):
 
 
 def landing(scene, eye, x, y, kind, but=()):
-    """Where the end of a wire goes: (part or None, its side, [(point, way out)], place to show). Snaps to terminals, then to wires."""
+    """Where the end of a wire goes: (part or None, its side, [(point, way out)], place to show). Snaps to terminals, then to wires, and there to the grid."""
     plane, best = now['plane'], None
     for obj in sheet.parts(scene):
         if obj in but or sheet.is_tube(obj):
@@ -212,6 +212,9 @@ def landing(scene, eye, x, y, kind, but=()):
             spot = a + u * (b - a)
             best = gap, obj, spot, eye.to(*sheet.flat(spot, plane))
     if best:
+        if grid_of(scene) and not flat():
+            spot = sheet.notch(best[1], eye.back(x, y), plane, grid_of(scene))
+            return best[1], 'AUTO', [(spot, None)], eye.to(*sheet.flat(spot, plane))
         return best[1], 'AUTO', [(best[2], None)], best[3]
     grid, axes = grid_of(scene), sheet.axes_of(plane)
     spot = np.array(scene.cursor.location)
