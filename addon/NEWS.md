@@ -1,5 +1,12 @@
 # What is new
 
+## 0.51.1 (2027-01-01)
+The oscilloscope follows your hand again
+- While you turn a potentiometer, a valve, a motor or another knob, the values, the lights and the oscilloscope follow at once. Since 0.51.0 they waited until you let go.
+- Dragging a value in the settings, such as a resistance, shows in the oscilloscope while you drag.
+- In Waves, the pulses on the screen get wider and narrower while you turn.
+- A signal of zero is a flat line at zero, no longer a magnified rounding error.
+
 ## 0.51.0 (2027-01-01)
 Live runs without the timeline
 - Live has a clock of its own now, and the flow is drawn straight into the 3D view. Blender no longer updates the scene for every picture, so it runs smoothly and parts can be moved while it plays. All looks work.

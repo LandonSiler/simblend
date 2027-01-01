@@ -1,5 +1,5 @@
 import sys,bpy,importlib,numpy as np,time
-bpy.ops.extensions.package_install_files(filepath='/tmp/t/simblend-0.51.0.zip',repo='user_default',enable_on_install=True)
+bpy.ops.extensions.package_install_files(filepath='/tmp/t/simblend-0.51.1.zip',repo='user_default',enable_on_install=True)
 M=importlib.import_module('bl_ext.user_default.flow_sim'); C=bpy.context; S=C.scene; bad=0; net=S.flow_net; net.live=False
 B,K,V,PL=M.bench,M.bench_make,M.bench_view,M.bench_plans
 def ck(n,ok,x=''):

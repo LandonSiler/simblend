@@ -25,6 +25,7 @@ CHANGE = 0.03, 0.014      # the same for taking over a change of a setting, whic
 IDLE, HAND, LATE = 0.012, 0.004, 0.04      # seconds of work at a time: while paused, while the mouse is moving, and while a frame is late
 BAKED_POINT, BAKED_ROUTE = 40, 60      # bytes per frame in the file
 LIGHTS = 0.1                # seconds between two changes of the real lights in an endless run
+BEHIND = 0.02               # the same while the clock waits for the next frame
 CHECK = 48                  # frames between two states that are kept
 SHARE = 0.25                # of the time that work ahead may take during playback
 AHEAD = 60                  # frames that an endless run is ahead of the one that shows
@@ -42,6 +43,7 @@ HOLDING = ("TRANSFORM_OT_", "NODE_OT_", "FLOW_SIM_OT_", "VIEW3D_OT_")
 _run = None                 # the Run of the scene in use
 _state = dict(lit=0.0, moved=True, lazy=not bpy.app.background, touched=True, checked=0.0, programs=None,       # lazy: read the settings only after something has changed
               busy=False, quiet=False, calm=0.0, at=0.0,
+              taken=-math.inf,          # when a change of the scene was taken over last
               shaped=-math.inf,         # when a part was moved or resized last
               posing=False, rest=REST, turned=-math.inf, rough=False,     # when something was turned last, and whether a full look at the scene is still to come
               loop=False, least=48)        # least: frames of the shortest timeline that is fitted; loop: treat every jump back as playback that loops, for tests
@@ -320,7 +322,9 @@ class Run:
         self.half = state, iter(()), (None, None)
         self.legs()
         self.start = scene.flow_net.frame_start
-        self.probe = self.shown = None
+        self.shown = None
+        if self.probe and self.probe['names'] != [*sim.parts['ELECTRIC']]:
+            self.probe = None       # else it gets done, so that the oscilloscope goes on while a value is dragged
         self.points, self.routes, self.tints = {}, {}, {}
         self.compute(1)
         self._lay_out(scene, create, laid)
@@ -330,14 +334,16 @@ class Run:
         frame = min(max(frame, self.base), self.ready())
         if frame < self.ready():
             state = self.states[frame - self.base]
+            tops = self.tops
             self.cut(frame)
+            self.tops = tops        # the frames that stay may still show before the next one is done
             self.sim.past = self.past
             self.sim.adopt(state)
-        else:
+        elif not _playing():        # else a hand that never rests would throw the next frame away again and again
             self.leave()
         self.setup, self.said, self.lasting = setup, [], False
         self.edited = self.edited or frame > 0
-        self.probe, self.turned = None, self.turned + 1
+        self.turned += 1            # a close look that is under way still gets done, or there would be none until the hand rests
         if not self.states:
             self.compute(1)
 
@@ -802,9 +808,11 @@ class Run:
             sim = model.Simulation(bpy.context)
             sim.begin()
             sim.adopt(self.states[i])
+            for part in sim.parts['ELECTRIC'].values():
+                part.obj = _Still(part.obj)
             fine, settle = ACCURACY[net.live_accuracy][2:]
             work = scope.tracing(sim, net.scope.waves, net.scope.window / 1000, fine, settle)
-            self.probe = dict(want=want, done=False, work=work, frame=self.start + self.base + i)
+            self.probe = dict(want=want, done=False, work=work, names=[*self.sim.parts['ELECTRIC']], frame=self.start + self.base + i)
         end = time.perf_counter() + seconds
         old = self.setup.pose(self.probe['frame']) if self.setup.keyed else ()
         try:
@@ -814,7 +822,13 @@ class Run:
                     self.close_up = data, (len(data), dt, hertz, self.probe['frame'])
                     # What has already run through the screen stays as it was.
                     since = math.ceil(scope.phase(scene)) if _playing() and self.waves else -math.inf
-                    self.waves = [w for w in self.waves if w[0] < since and w[1].shape[1] == data.shape[1]][-40:]
+                    same = [w for w in self.waves if w[1].shape[1] == data.shape[1]]
+                    if turning() or time.perf_counter() - _state['taken'] < 1:
+                        # Under a hand all of the screen follows at once. A pulse turned down to nothing stays a flat line beside the scale of the last one
+                        since = -math.inf
+                        self.waves = [(since, *w[1:]) for w in same if w[2][2]][-1:] if not hertz else []
+                    else:
+                        self.waves = [w for w in same if w[0] < since][-40:]
                     self.waves.append((since, *self.close_up))
                     self.probe['done'] = True
                     nodes.redraw()
@@ -827,6 +841,29 @@ class Run:
 
 
 # ---- keeping it going
+
+class _Still:
+    """A part, or its settings, as it was at one moment: what a hand turns keeps its value, so that a close look at it makes sense."""
+
+    def __init__(self, obj, part=False):
+        own = {key: getattr(obj, key) for key in TURNS} if part else {'flow_part': _Still(obj.flow_part, True)}
+        self.__dict__.update(own, _real=obj)
+
+    def __getattr__(self, key):
+        return getattr(self._real, key)
+
+    def __getitem__(self, key):
+        return self._real[key]
+
+    def __contains__(self, key):
+        return key in self._real
+
+    def __eq__(self, other):
+        return self._real == getattr(other, '_real', other)
+
+    def __hash__(self):
+        return hash(self._real)
+
 
 def _worded(text):
     """A warning without its numbers, which are a little different every time."""
@@ -989,7 +1026,8 @@ def refresh(scene, create=True, seconds=None):
             spot = _spot(scene) if run.redo is None else min(_spot(scene), run.redo)
             run.redo = None
             _state.update(turned=time.perf_counter(), rough=True)
-            run.turn(spot + _playing(), setup)      # the next frame comes right away, so the one that shows needs no second reckoning
+            # The next frame comes right away, so the one that shows needs no second reckoning. An own clock waits for that next one, so it stays
+            run.turn(spot + _playing() * (2 if run.layers else 1), setup)
             return True
     if not run.stale and run.setup and run.setup.numbers == setup.numbers and not settle:
         if not _state['moved'] or turning():        # the model of a knob turns along, which is no move
@@ -1029,6 +1067,7 @@ def _take_over(scene, run, create, seconds):
 
 
 def _taken(scene, run, create, first):
+    _state['taken'] = time.perf_counter()
     depsgraph = bpy.context.evaluated_depsgraph_get()
     try:
         run.places = [_place(obj, depsgraph) for obj in run.setup.objs]
@@ -1173,6 +1212,8 @@ def _tick():
         if run.sim is None:
             _tell(net, run)
             return 0.1
+        if playing and run.layers and run.ready() <= _spot(scene) + 1:
+            spare = max(spare, BEHIND)
         _follow(scene, spare)
         more = bool(run.next)
         end = _goal(scene, run)
@@ -1184,7 +1225,7 @@ def _tick():
             if not more and not playing:
                 _show(scene, True)     # with the final range of colours
                 nodes.redraw()
-        closer = not run.next and run.look_closer(scene, _spot(scene), spare)
+        closer = (not run.next or run.probe and not run.probe['done']) and run.look_closer(scene, _spot(scene), max(spare, IDLE) if turning() else spare)
         if not run.next and _slow(scene, spare):
             closer = True
             if run.slow.done:

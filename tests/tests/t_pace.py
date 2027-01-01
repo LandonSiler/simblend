@@ -2,7 +2,7 @@
 import sys,bpy,importlib,time,json,os,cProfile,pstats
 import numpy as np
 from mathutils import Matrix
-bpy.ops.extensions.package_install_files(filepath='/tmp/t/simblend-0.51.0.zip',repo='user_default',enable_on_install=True)
+bpy.ops.extensions.package_install_files(filepath='/tmp/t/simblend-0.51.1.zip',repo='user_default',enable_on_install=True)
 D='bl_ext.user_default.flow_sim'; M=importlib.import_module(D); C=bpy.context; bad=0; out={}
 m=lambda n: importlib.import_module(D+'.'+n)
 def ck(n,ok,x=''):

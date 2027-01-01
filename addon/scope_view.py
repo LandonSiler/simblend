@@ -32,6 +32,8 @@ class Trace:
         self.signal = pair[0] if what == 'INPUT' else pair[1]
         self.tone = signals.tone(self.signal)
         self.dashed = self.across and pair[0] != pair[1]
+        if np.abs(whole).max() < (1e-8 if what == 'AMPS' else 1e-5):       # only rounding, which would fill the screen otherwise
+            values, whole, now = np.zeros_like(values), np.zeros(1), 0.0
         self.x, self.values, self.now = x, values, now
         self.low, self.high = float(whole.min()), float(whole.max())
         self.mean, self.rms = float(whole.mean()), math.sqrt(float((whole ** 2).mean()))
@@ -128,13 +130,15 @@ def _waves(scene, field, rows, count):
     steps = int(steps)
     if data.shape[1] != count:
         return "Working it out"
-    if not hertz:
-        return _short_look(scene, close, rows)
     now = display.live.get(field.name)
     run = getattr(now, 'run', now)
     looks = [w for w in run.waves if w[1].shape[1] == count] if live and getattr(run, 'waves', None) else []
     looks = looks or [(-math.inf, data, close[1])]
     phase, across = scope.phase(scene), net.scope.waves
+    beats = [w[2][2] for w in looks if w[2][2]]     # a pulse that was turned down to nothing is a flat part of the trace
+    if not beats:
+        return _short_look(scene, close, rows)
+    hertz = hertz or beats[-1]
     begin, traces = phase - PEN * across, []
     since = np.array([w[0] for w in looks])
     for k, name, what, role, pair, column in rows:
@@ -144,12 +148,16 @@ def _waves(scene, field, rows, count):
             high = phase if n == len(looks) - 1 else min(since[n + 1], phase)
             if low >= high:
                 continue
+            signal = scope.picked(values, column, what)
+            if not beat:
+                xs.append((np.array([low, high]) - begin) / across)
+                ys.append(np.full(2, signal[int(length) - 1]))
+                continue
             fine = 1 / (beat * step)        # steps in a wave
             total = int(length) - 1         # all the waves that were worked out, which repeat
             stride = max(int((high - low) * fine / MOST), 1)
             index = np.arange(math.ceil(low * fine / stride) * stride, high * fine, stride)
             index = np.concatenate(([low * fine], index, [high * fine]))
-            signal = scope.picked(values, column, what)
             spot = index % total
             xs.append((index / fine - begin) / across)
             ys.append(np.interp(spot, np.arange(total + 1), signal[:total + 1]))

@@ -266,6 +266,7 @@ class Simulation:
         self.net = net = scene.flow_net
         self.notes = []
         self.conc = None        # mixture of every cell, once the first step has made them
+        self.number = None      # the frame that is worked out, while it is
         self.instant = None     # seconds into a cycle, while the oscilloscope traces waves
         self.phase = None       # seconds into the pulses of PWM switches, while those are looked at
         self.pulses = []        # (share of the time, network, potentials, flows) of each pulse part
@@ -818,7 +819,7 @@ class Simulation:
                 # Many others stay the same too, all through a frame
                 key = None
                 if role in PLAIN or part.off or role == 'MCU':
-                    key = self.lit, network.size(), network.count(), self.instant is None, self.phase is None, \
+                    key = self.lit, self.number, network.size(), network.count(), self.instant is None, self.phase is None, \
                         bench.stand(part, self.phase) if role == 'MCU' else part.blown
                     if part.laid and part.laid[0] == key:
                         network.flat += part.laid[1]
@@ -1618,6 +1619,9 @@ class Simulation:
         """Go on from a state. Parts that are new, or named in fresh, keep their own start."""
         self.starved, self.hard, self.lit = dict(state['starved']), state['hard'], state['lit']
         self.next = self.lit
+        for part in self.parts['ELECTRIC'].values():
+            if part.role != 'CABLE':
+                part.laid = None        # the same frame may come again with other settings
         if hasattr(self.engine, 'seen'):
             self.engine.seen = dict(state['seen'])
         self.kept = {**state, 'fresh': set(fresh)}
