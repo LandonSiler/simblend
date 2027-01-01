@@ -66,3 +66,4 @@ Oldest first, with UTC times. `tools/build_zip.py --ref` takes the names in the 
 | v0.46.1 | c781986cf068 | 2027-01-01 04:33 | SimBlend 0.46.1: wires meet on the grid |
 | v0.47.0 | 9460f79081fd | 2027-01-01 04:46 | SimBlend 0.47.0: fast calculations in Rust |
 | v0.48.0 | 61171ec27d50 | 2027-01-01 05:07 | SimBlend 0.48.0: separate circuits run apart |
+| v0.49.0 | 37209a5a09e4 | 2027-01-01 05:39 | SimBlend 0.49.0: faster oscilloscope and slow motion |
