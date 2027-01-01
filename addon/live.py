@@ -278,6 +278,14 @@ class Run:
                     yield
         finally:
             _put_back(old)
+        laid = {}               # and what shows it, which takes longest, piece by piece
+        for d in KEYS:
+            if sim.shows(d):
+                points = display.Points(sim, d)
+                yield
+                laid[d] = points, display.Routes(sim, d, points.parts)
+                yield
+                yield from look.making(sim, d, *laid[d])
         self.half = None        # its simulation is not needed any more
         self.first_notes = first_notes
         self.said, self.lasting = [], False
@@ -298,7 +306,7 @@ class Run:
         self.probe = self.shown = None
         self.points, self.routes = {}, {}
         self.compute(1)
-        self._lay_out(scene, create)
+        self._lay_out(scene, create, laid)
 
     def turn(self, frame, setup):
         """Go on from a frame with other values of what a hand turns, but the same parts."""
@@ -524,7 +532,7 @@ class Run:
 
     # ---- the objects
 
-    def _lay_out(self, scene, create):
+    def _lay_out(self, scene, create, laid):
         """Fill the objects that show the network. They are kept as long as it runs."""
         sim, net = self.sim, scene.flow_net
         from . import add_colors
@@ -533,14 +541,11 @@ class Run:
                   tuple((d, a.obj.name, i, b.obj.name, j) for d in KEYS for a, i, b, j in sim.joints[d]),
                   tuple((n, p.role, p.obj.data.get('flow_model')) for d in KEYS for n, p in sim.parts[d].items()),
                   net.particles, net.detail, net.show_ground, tuple(sim.mix.names))
-        self.points, self.routes = {}, {}
+        self.points, self.routes, self.laid_out = {}, {}, set()
         for d, key in KEYS.items():
             if not sim.shows(d):
                 continue
-            sim.record[d]['q'].append(self.records[d]['q'][-1])     # its length counts branches
-            self.points[d] = display.Points(sim, d)
-            self.routes[d] = display.Routes(sim, d, self.points[d].parts)
-            sim.record[d]['q'].clear()
+            self.points[d], self.routes[d] = laid[d]
         for d in KEYS:
             self.rides.setdefault(d, [])
             del self.rides[d][len(self.states) - 1:]
@@ -562,6 +567,8 @@ class Run:
                     build.remove_result(obj)
             self._fill(scene, d, key, field if whole else None, seen if whole else None,
                        self.shapes == shapes)
+        if self.shapes != shapes:
+            look.clear(self.laid_out)
         self.shapes = shapes
 
     def _fill(self, scene, d, key, field, seen, same):
@@ -586,7 +593,7 @@ class Run:
         rows = self._rows(d, len(self.states) - 1)
         if seen is None or not same or d not in self.held or seen.data.name != self.held[d][0] \
                 or len(seen.data.vertices) != len(self.held[d][1]['a']):
-            mesh = look.fill(self.sim, d, points, self.routes[d], rows, seen and seen.data)
+            mesh = look.fill(self.sim, d, points, self.routes[d], rows, seen and seen.data, self.laid_out)
             if seen is None:
                 seen = look.make(scene, d, mesh, field, 1, rows['a'].shape[1], self.start)
                 seen['flow_live'] = True

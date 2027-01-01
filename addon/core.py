@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The compiled part of SimBlend. It does the heavy calculations of solver.py and reactor.py many times faster.
+"""The compiled part of SimBlend. It does the heavy calculations of solver.py and reactor.py many times faster, and the lines of cables and pipes.
 
 It is written in Rust (folder native), comes ready-made with SimBlend, and needs nothing of Blender or Python. So one
 file fits every Blender on the same system. Where there is none, or where it doesn't work, the Python versions do the
@@ -14,7 +14,7 @@ import sys
 
 import numpy as np
 
-VERSION = 1         # as in native/src/lib.rs
+VERSION = 2         # as in native/src/lib.rs
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "native", "bin")
 NAMES = {('win32', 'amd64'): "windows-x64.dll", ('linux', 'x86_64'): "linux-x64.so"}
 MOST = 1 << 30      # bytes of working memory, far more than any scene takes
@@ -85,6 +85,10 @@ def load():
         found.sb_facing.argtypes = [*net, p, p, p, p, p, i, p, z]
         found.sb_dense.argtypes = [i, i, p, p]
         found.sb_water.argtypes = [p, p, p, p, p, p, p, p, z]
+        found.sb_frames.argtypes = [i, p, i, p, p, p, p, z]
+        found.sb_project.argtypes = [i, p, i, p, p, p, p, z]
+        found.sb_carry.argtypes = [i, p, p, i, p, p, p, z]
+        found.sb_arrange.argtypes = [i, p, i, p, p, d, p, p, z]
         lib, where = found, path
         if not _works():
             lib, why = None, "Its results are wrong on this computer"
@@ -189,6 +193,42 @@ def water(w, total, guess, turns):
     w.tied, w.base, w.grip = each[:, a:a + ns], each[:, a + ns:a + 2 * ns], each[:, a + 2 * ns:a + 2 * ns + np_]
     w.lng, w.now = each[:, -2], each[:, -1]
     return ph, out
+
+
+def frames(path, samples):
+    """(centres, sides, ups) along a line, as look._frames, or None."""
+    if lib is None or not wanted or len(path) < 2 or samples < 2:
+        return None
+    path, out = np.ascontiguousarray(path, float), np.empty((3, samples, 3))
+    return out if _call(lib.sb_frames, len(path), path.ctypes.data, samples, *[x.ctypes.data for x in out]) == 1 else None
+
+
+def project(path, points):
+    """(distance along a line, distance to it) of many points, as geometry.projects, or None."""
+    if lib is None or not wanted or len(path) < 2 or not len(points):
+        return None
+    path, points = np.ascontiguousarray(path, float), np.ascontiguousarray(points, float)
+    spot, gap = np.empty(len(points)), np.empty(len(points))
+    out = _call(lib.sb_project, len(path), path.ctypes.data, len(points), points.ctypes.data, spot.ctypes.data, gap.ctypes.data)
+    return (spot, gap) if out == 1 else None
+
+
+def carry(points, rest, now):
+    """Points that moved along with a line, as anchor._carry, or None."""
+    if lib is None or not wanted or len(rest) < 2 or len(rest) != len(now) or not len(points):
+        return None
+    points, rest, now = (np.ascontiguousarray(x, float) for x in (points, rest, now))
+    out = np.empty(points.shape)
+    return out if _call(lib.sb_carry, len(rest), rest.ctypes.data, now.ctypes.data, len(points), points.ctypes.data, out.ctypes.data) == 1 else None
+
+
+def arrange(labels, sizes, room, gap):
+    """[(try, side, x, y)] of labels, as tags._arranged, or None."""
+    if lib is None or not wanted or not len(labels) or not len(sizes):
+        return None
+    labels, sizes, room = (np.ascontiguousarray(x, float) for x in (labels, sizes, room))
+    out = np.empty((len(labels), 4))
+    return out.tolist() if _call(lib.sb_arrange, len(labels), labels.ctypes.data, len(sizes), sizes.ctypes.data, room.ctypes.data, gap, out.ctypes.data) == 1 else None
 
 
 def remove_copies():

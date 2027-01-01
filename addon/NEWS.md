@@ -1,5 +1,12 @@
 # What is new
 
+## 0.50.0 (2027-01-01)
+Moving parts is smooth
+- While you move a part, only the cables that hang on it are worked out again. Before, every cable in the scene was checked at each step.
+- After you let go, only what changed is built again, most of it in small pieces. The long freeze in scenes with many parts is mostly gone.
+- Playback no longer checks cables while nothing moves.
+- Labels find their places faster. With more than 20 labels, their numbers change up to ten times a second during playback.
+
 ## 0.49.0 (2027-01-01)
 The oscilloscope works out its waves faster
 - Waves and slow motion work out each separate circuit by itself. A circuit that stays steady takes only a few steps.

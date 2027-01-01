@@ -13,13 +13,13 @@ def why(f):
     try: return str(f())
     except G.GitHubError as e: return f'!{e}|{e.access}'
 k=G.newest('a/b',mine,goal); ck('no file yet',k['path'] is None and len(k['commit'])==40,k)
-json.dump(G.describe(R+'/addon','0.49.0','addon'),open(R+'/RELEASE.json','w')); sh('add','-A'); sh('commit','-m','r')
-k2=G.newest('https://github.com/a/b.git',mine,goal,known=k); ck('found',k2['path'].endswith('simblend-0.49.0.zip'),k2)
+json.dump(G.describe(R+'/addon','0.50.0','addon'),open(R+'/RELEASE.json','w')); sh('add','-A'); sh('commit','-m','r')
+k2=G.newest('https://github.com/a/b.git',mine,goal,known=k); ck('found',k2['path'].endswith('simblend-0.50.0.zip'),k2)
 z=zipfile.ZipFile(k2['path']); ck('whole',{n:z.read(n) for n in z.namelist()}=={os.path.relpath(os.path.join(r,f),S).replace(os.sep,'/'):open(os.path.join(r,f),'rb').read() for r,d,fs in os.walk(S) if '__pycache__' not in r for f in fs})
 ck('same again',G.newest('a/b',mine,goal,known=k2) is not k2 and G.newest('a/b',mine,goal,known=k2)==k2); ck('not newer',G.newest('a/b',(0,22,0),goal)['path'] is None and os.listdir(goal)==[])
 open(R+'/addon/nodes.py','a').write('#x'); sh('commit','-am','partial'); w=why(lambda:G.newest('a/b',mine,goal)); ck('altered','not complete' in w and os.listdir(goal)==[],w)
 sh('rm','--cached','addon/nodes.py'); sh('commit','-m','m'); ck('missing','not complete' in why(lambda:G.newest('a/b',mine,goal)))
-open(R+'/RELEASE.json','w').write('{"version":"0.49.0","path":"../x","files":{"a":"b"}}'); sh('add','-A'); sh('commit','-m','z'); ck('bad paths',"can't be read" in why(lambda:G.newest('a/b',mine,goal)))
+open(R+'/RELEASE.json','w').write('{"version":"0.50.0","path":"../x","files":{"a":"b"}}'); sh('add','-A'); sh('commit','-m','z'); ck('bad paths',"can't be read" in why(lambda:G.newest('a/b',mine,goal)))
 ck('repo names',all(why(lambda:G.newest(x,mine,goal)).startswith('!The repository') for x in ('x','--upload-pack=x/y','a/..','http://e.com/a/b','a/b c')))
 # the web, with a server that plays GitHub
 sh('checkout','HEAD~3','--','.') ; log=[]

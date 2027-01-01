@@ -11,15 +11,15 @@ import numpy as np
 from bpy.app.handlers import persistent
 from mathutils import Vector
 
-from . import geometry, model
+from . import core, geometry, model
 from .pace import timed
 
 REST = "flow_rest"          # places of the vertices when the ends were tied
 LINE = "flow_line"          # the centre line at that time
 ROUTE = "flow_route"        # the points that it was built from, see routes.py
 SHIFT = "flow_shift"        # how far both ends have moved since then
-_state = dict(busy=False, timer=False)
-_places = {}                # matrices of the tubes when they were last seen, by name
+_state = dict(busy=False, timer=False, all=True)      # all: look at every tube the next time, as anything may have changed
+_places = {}                # matrices of the parts when they were last seen, by name
 
 
 def _tubes(scene):
@@ -49,7 +49,9 @@ def _ways(line):
 
 def _carry(points, rest, now):
     """Move points along with a centre line, keeping their distance to it."""
-    t = geometry.path_lengths(rest)
+    found = core.carry(points, rest, now)
+    if found is not None:
+        return found
     a, d = rest[:-1], np.diff(rest, axis=0)
     long_ = np.maximum((d * d).sum(1), 1e-30)
     u = np.einsum('pij,ij->pi', points[:, None] - a, d) / long_
@@ -74,7 +76,7 @@ def _carry(points, rest, now):
     # The smallest turn that takes the old direction to the new one
     turned = off * cos + np.cross(axis, off) + axis * (axis * off).sum(1, keepdims=True) \
         / np.maximum(1 + cos, 1e-6)
-    return between(now) + after * over[:, None] + turned, t
+    return between(now) + after * over[:, None] + turned
 
 
 def spot_on(host, local):
@@ -82,7 +84,7 @@ def spot_on(host, local):
     local = np.array(local, float)
     lines = _line(host) if host.flow_part.role in model.TUBES else None
     if lines is not None:
-        local = _carry(local[None], *lines)[0][0]
+        local = _carry(local[None], *lines)[0]
     return np.array(host.matrix_world @ Vector(local))
 
 
@@ -203,23 +205,27 @@ class still:
 
 # ---- following
 
-def follow(scene, moved=None):
-    """Bring the ends of tubes to where their parts are now. moved: names of objects, or None for all.
+def follow(scene, moved=None, changed=None):
+    """Bring the ends of tubes to where their parts are now. moved: names of the tubes to leave alone, as they were moved themselves.
 
-    A tube that was moved itself is left alone.
+    changed: names of what has another place or shape. Only tubes that hang on those are looked at, and on None all of them.
     """
-    if _state['busy'] or not scene.flow_net.follow:
+    if _state['busy'] or not scene.flow_net.follow or changed is not None and not changed:
         return False
     _state['busy'], done = True, False
     try:
-        tubes = [o for o in _tubes(scene) if (moved is None or o.name not in moved) and _line(o) is not None
-                 and tied(o) and not o.modifiers]
+        hosts, tubes = {}, {}       # the tubes that hang on each part, and all of them
+        for obj in _tubes(scene):
+            if moved is None or obj.name not in moved:
+                tubes[obj.name] = obj
+                for part in {t.part for t in _ties(obj.flow_part)} - {None}:
+                    hosts.setdefault(part.name, []).append(obj)
+        todo = tubes if changed is None else {o.name: o for name in changed for o in (*hosts.get(name, ()), *([tubes[name]] if name in tubes else ()))}
         for _ in range(6):      # a tube can hang on another tube
-            again = False
-            for obj in tubes:
-                again |= _reach(obj)
-            done |= again
-            if not again:
+            drawn = [o.name for o in todo.values() if not o.modifiers and _line(o) is not None and _reach(o)]
+            done |= bool(drawn)
+            todo = {o.name: o for name in drawn for o in hosts.get(name, ())}
+            if not todo:
                 break
     finally:
         _state['busy'] = False
@@ -236,7 +242,7 @@ def _edited(obj):
     rest.data.foreach_get("vector", old)
     mesh.vertices.foreach_get("co", now)
     if np.any(mesh.get(SHIFT, (0,))):
-        old = _carry(old.reshape(-1, 3).astype(float), *lines)[0].ravel()
+        old = _carry(old.reshape(-1, 3).astype(float), *lines).ravel()
     return bool(np.abs(old - now).max() > 1e-4 * max(float(np.ptp(now)), 1e-6))
 
 
@@ -267,7 +273,7 @@ def _draw(obj, rest_line, want):
         return False
     points = np.empty(len(rest.data) * 3, np.float32)
     rest.data.foreach_get("vector", points)
-    points = _carry(points.reshape(-1, 3).astype(float), rest_line, line)[0]
+    points = _carry(points.reshape(-1, 3).astype(float), rest_line, line)
     mesh.vertices.foreach_set("co", points.astype(np.float32).ravel())
     mesh[SHIFT] = want.ravel().tolist()
     mesh.update()
@@ -319,30 +325,38 @@ def thicken(obj, times):
 
 # ---- handlers
 
-@persistent
-@timed("Cable ends on change")
-def _on_change(scene, depsgraph):
-    if _state['busy']:
-        return
-    some, moved = False, set()
+def _changes(depsgraph):
+    """(names of what has another place or shape, names of the tubes among them that were moved or edited by hand) since this was asked last."""
+    changed, moved = set(), set()
     for u in depsgraph.updates:
         if not (isinstance(u.id, bpy.types.Object) and u.id.type == 'MESH'
                 and (u.is_updated_transform or u.is_updated_geometry)):
             continue
         obj = u.id.original
-        if obj.flow_part.role != 'NONE':
-            tube = obj.flow_part.role in model.TUBES
-            place = tuple(x for row in obj.matrix_world for x in row)
-            # Blender also reports parts that did not move, so compare.
-            went = tube and _places.get(obj.name, place) != place
-            if tube:
-                _places[obj.name] = place
-            if u.is_updated_transform or not tube or _edited(obj):
-                some = True
-                if went or tube and _edited(obj):
-                    moved.add(obj.name)
-    if some:
-        follow(scene, moved)
+        if obj.flow_part.role == 'NONE':
+            continue
+        tube = obj.flow_part.role in model.TUBES
+        place = tuple(x for row in obj.matrix_world for x in row)
+        # Blender also reports parts that did not move, so compare.
+        known = _places.get(obj.name)
+        _places[obj.name] = place
+        hand = tube and u.is_updated_geometry and _edited(obj)
+        if known != place or hand or not tube and u.is_updated_geometry:
+            changed.add(obj.name)
+            if tube and (hand or known is not None):
+                moved.add(obj.name)
+    return changed, moved
+
+
+@persistent
+@timed("Cable ends on change")
+def _on_change(scene, depsgraph):
+    if _state['busy']:
+        return
+    changed, moved = _changes(depsgraph)
+    if changed:
+        follow(scene, moved, None if _state['all'] else changed)
+        _state['all'] = False
         if not _state['timer'] and not bpy.app.background:
             _state['timer'] = True
             bpy.app.timers.register(_later, first_interval=0.1)
@@ -363,19 +377,30 @@ def _later():
 
 @persistent
 @timed("Cable ends on frame")
-def _on_frame(scene, _depsgraph=None):
-    follow(scene)
+def _on_frame(scene, depsgraph=None):
+    """Only what is animated moves on a frame."""
+    if _state['busy']:
+        return
+    changed = None if depsgraph is None or _state['all'] else _changes(depsgraph)[0]
+    follow(scene, None, changed)
+    _state['all'] = False
+
+
+@persistent
+def _on_undo(*_):
+    _state['all'] = True
 
 
 @persistent
 def _on_load(*_):
-    _state.update(busy=False, timer=False)
+    _state.update(busy=False, timer=False, all=True)
     _places.clear()
 
 
 def _hooks():
     on = bpy.app.handlers
-    return ((on.depsgraph_update_post, _on_change), (on.frame_change_post, _on_frame), (on.load_post, _on_load))
+    return ((on.depsgraph_update_post, _on_change), (on.frame_change_post, _on_frame), (on.load_post, _on_load),
+            (on.undo_post, _on_undo), (on.redo_post, _on_undo))
 
 
 def start():

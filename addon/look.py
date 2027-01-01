@@ -9,6 +9,7 @@ playback needs neither handlers nor the add-on.
 """
 import colorsys
 import math
+import zlib
 
 import bmesh
 import bpy
@@ -16,7 +17,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-from . import build, components, geometry, sun
+from . import build, components, core, geometry, sun
 from .model import COLUMNS, TUBES
 
 TABLE, ROUTE, MOVER, CONTENT, BUBBLE, TANK, CUTTER, SOLID, TUBE, ARC, AURA, HEAT, GROUND, CHARGE, PHOTON = range(15)
@@ -193,6 +194,9 @@ def _cutter(low, high, cells=26):
 def _frames(path, samples):
     """Evenly spaced centres with two steady directions across the path."""
     total = float(geometry.path_lengths(path)[-1])
+    found = core.frames(path, samples)
+    if found is not None:
+        return *found, total
     centre = geometry.along(path, np.linspace(0, total, samples))
     way = np.gradient(centre, axis=0)
     way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-12)
@@ -222,45 +226,71 @@ def _tube(path, radius, tree, caps, round_=14):
     points, ways = (centre[:, None] + ways).reshape(-1, 3), ways.reshape(-1, 3)
     at = np.arange(rings * round_).reshape(rings, round_)
     next_ = np.roll(at, -1, axis=1)
-    faces = np.stack((at[:-1], next_[:-1], next_[1:], at[1:]), -1).reshape(-1, 4).tolist()
-    if caps[0]:
-        faces.append(at[0][::-1].tolist())
-    if caps[1]:
-        faces.append(at[-1].tolist())
+    faces = np.stack((at[:-1], next_[:-1], next_[1:], at[1:]), -1).reshape(-1, 4)
+    ends = [at[k][::way].tolist() for k, way in ((0, -1), (-1, 1)) if caps[k]]
+    if ends:
+        faces = [*faces.tolist(), *ends]
     return points, faces, np.repeat(np.linspace(0, total, rings), round_), ways
 
 
 class _Store:
-    """Collects points with their attributes and faces."""
+    """Collects points with their attributes and faces.
+
+    What belongs to one part is collected once and kept (see _pieces). There a row counts from the part: 0 is its own row and
+    1 + k that of its route k, and place() fills in where those are now.
+    """
 
     KEYS = {'kind': 1, 'row': 1, 'base': 1, 'a': 1, 'b': 1, 'c': 1, 'd': 1, 'e': 1, 'f': 1, 'g': 1,
             'side': 3, 'up': 3}
     WHOLE = {'kind', 'row', 'base'}
 
     def __init__(self):
-        self.points, self.faces, self.count = [], [], 0
-        self.data = {k: [] for k in self.KEYS}
+        self.chunks, self.count = [], 0     # (points, corners of the faces, corners of each face, attributes)
 
     def add(self, kind, points, faces=(), **data):
-        n = len(points)
-        self.points.append(np.asarray(points, float).reshape(n, 3))
-        self.faces += [[int(i) + self.count for i in f] for f in faces]
-        for key, width in self.KEYS.items():
-            shape = (n, width) if width > 1 else (n,)
-            value = kind if key == 'kind' else data.get(key, 0)
-            self.data[key].append(np.broadcast_to(np.asarray(value), shape))
-        self.count += n
+        points = np.asarray(points, np.float32).reshape(-1, 3)
+        if isinstance(faces, np.ndarray):
+            corners, sizes = faces.astype(np.int32).ravel(), np.full(len(faces), faces.shape[-1], np.int32)
+        else:
+            corners = np.array([i for f in faces for i in f], np.int32)
+            sizes = np.array([len(f) for f in faces], np.int32)
+        data = {key: value if np.ndim(value) == 0 else np.asarray(value, np.int32 if key in self.WHOLE else np.float32)
+                for key, value in data.items()}
+        self.chunks.append((points, corners, sizes, {**data, 'kind': kind}))
+        self.count += len(points)
+
+    def place(self, piece, rows, base=0):
+        """Take over what was kept of a part. rows: the row of the part and those of its routes."""
+        for points, corners, sizes, data in piece.chunks:
+            self.chunks.append((points, corners, sizes, {**data, 'row': rows[data.get('row', 0)], 'base': data.get('base', 0) + base}))
+        self.count += piece.count
 
     def mesh(self, name, mesh=None):
         if mesh:
             mesh.clear_geometry()
         mesh = mesh or bpy.data.meshes.new(name)
-        mesh.from_pydata(np.vstack(self.points).tolist(), [], self.faces)
+        starts = np.cumsum([0] + [len(c[0]) for c in self.chunks])
+        sizes = np.concatenate([c[2] for c in self.chunks])
+        mesh.vertices.add(self.count)
+        mesh.vertices.foreach_set("co", np.concatenate([c[0] for c in self.chunks]).ravel())
+        if len(sizes):
+            corners = np.concatenate([c[1] + at for c, at in zip(self.chunks, starts.tolist())])
+            mesh.loops.add(len(corners))
+            mesh.loops.foreach_set("vertex_index", corners.astype(np.int32))
+            mesh.polygons.add(len(sizes))
+            mesh.polygons.foreach_set("loop_start", (np.cumsum(sizes) - sizes).astype(np.int32))
+            flat = mesh.attributes.get("sharp_face") or mesh.attributes.new("sharp_face", 'BOOLEAN', 'FACE')
+            flat.data.foreach_set("value", np.ones(len(sizes), bool))
         for key, width in self.KEYS.items():
             kind = 'FLOAT_VECTOR' if width > 1 else 'INT' if key in self.WHOLE else 'FLOAT'
             attr = mesh.attributes.new(f"look_{key}", kind, 'POINT')
             field, dtype = build.FIELDS[kind]
-            attr.data.foreach_set(field, np.concatenate(self.data[key]).astype(dtype).ravel())
+            values = np.zeros((self.count, width) if width > 1 else self.count, dtype)
+            for (*_, data), a, b in zip(self.chunks, starts.tolist(), starts[1:].tolist()):
+                if key in data:
+                    values[a:b] = data[key]
+            attr.data.foreach_set(field, values.ravel())
+        mesh.update(calc_edges=True)
         return mesh
 
 
@@ -342,18 +372,76 @@ def bake(sim, domain, scene, points, field, routes):
 FINE = {'LOW': 0.5, 'MEDIUM': 1.0, 'HIGH': 2.0}
 
 
-def fill(sim, domain, points, routes, rows, mesh=None):
-    """Everything that a look can need, in a new mesh or in a given one."""
+_kept = {}          # what the looks of the parts are made of, so that only what changed is made again
+
+
+def _pieces(sim, domain, points, routes):
+    """What belongs to each part: (key of what it depends on, what makes it, its rows, its base)."""
+    parts, fluid, fine = points.parts, domain == 'FLUID', FINE[sim.net.detail]
+    first, own = len(parts), {}
+    for r, owner in enumerate(routes.owners):
+        own.setdefault(owner, []).append(first + r)
+    panels, suns = first + len(routes.paths), 0
+    for k, part in enumerate(parts):
+        shape, rows = part.shape.serial, [k, *own.get(k, ())]
+        if part.role in TUBES:
+            yield (('PIPE', shape, part.mesh_radius, tuple(seg[3:] for seg in part.segments)),
+                   lambda store, part=part: _add_pipe(store, part, routes), rows, 0)
+            continue
+        small = part.obj.flow_bench.kind            # boards and small parts would vanish in an aura, as in a fog
+        seed = zlib.crc32(part.obj.name.encode())
+        if not fluid:
+            if not small:
+                yield ('AURA', shape), lambda store, part=part: _add_aura(store, part), rows, 0
+            if part.role == 'RESISTOR':
+                yield ('HEAT', shape), lambda store, part=part: _add_heat(store, part), rows, 0
+            elif part.role in CHARGED:
+                yield ('CHARGE', shape), lambda store, part=part: _add_charge(store, part), rows, 0
+            elif part.role == 'SOLAR':
+                yield ('PHOTONS', shape, fine, seed), lambda store, part=part, seed=seed: _add_photons(store, part, fine, np.random.default_rng(seed)), rows, panels + suns
+                suns += 1
+        # A simple model shows its own machine, and a second body inside of a board shows through it as grain
+        if small or part.role not in STORES and 'flow_model' in part.obj.data:
+            continue
+        yield (('BODY', shape, fluid, fine, seed, part.role),
+               lambda store, part=part, seed=seed: _add_body(store, part, fluid, fine, np.random.default_rng(seed)), rows, 0)
+    for r, path in enumerate(routes.paths):
+        key = path.tobytes()
+        yield ('ROUTE', key), lambda store, path=path: _add_route(store, path), [first + r], 0
+        if not fluid:
+            yield ('ARCS', key, routes.radii[r]), lambda store, path=path, wide=routes.radii[r]: _add_arcs(store, path, wide), [first + r], 0
+
+
+def making(sim, domain, points, routes):
+    """Make ready what a look needs and isn't there yet, with a pause after each piece."""
+    for key, make_, _rows, _base in _pieces(sim, domain, points, routes):
+        if key not in _kept:
+            store = _kept[key] = _Store()
+            make_(store)
+            yield
+
+
+def clear(used=()):
+    """Forget the pieces that no part needs any more."""
+    for key in [k for k in _kept if k not in used]:
+        del _kept[key]
+
+
+def fill(sim, domain, points, routes, rows, mesh=None, used=None):
+    """Everything that a look can need, in a new mesh or in a given one. used: a set that gets the keys of the pieces that are in it."""
+    for _pause in making(sim, domain, points, routes):
+        pass
     store, rng = _Store(), np.random.default_rng(0)
     parts, contents, fluid, fine = points.parts, points.contents, domain == 'FLUID', FINE[sim.net.detail]
     first = len(parts)
     store.add(TABLE, np.zeros((rows['a'].size, 3)), **{k: x.ravel() for k, x in rows.items()})
+    pieces = list(_pieces(sim, domain, points, routes))
+    start = store.count
+    for key, _make, own, _base in pieces:
+        if key[0] == 'ROUTE':
+            store.place(_kept[key], own)
 
     lengths = np.maximum(routes.lengths, 1e-9)
-    start = store.count
-    for path in routes.paths:
-        centre, side, up, _ = _frames(path, STEPS)
-        store.add(ROUTE, centre, side=side, up=up)
     counts = np.maximum(np.rint(MOST * fine * sim.net.particles * lengths / max(lengths.sum(), 1e-9)),
                         2 * MOST)
     for r, n in enumerate(counts.astype(int) if sim.net.particles else ()):
@@ -361,53 +449,48 @@ def fill(sim, domain, points, routes, rows, mesh=None):
         store.add(MOVER, routes.paths[r][:1].repeat(n, 0), row=first + r, base=start + r * STEPS,
                   a=(np.arange(n) + rng.random(n)) / n, b=np.cos(angle) * out,
                   c=np.sin(angle) * out, d=rng.permutation(n) / n * MOST, e=routes.radii[r] * 0.13,
-                  side=(lengths[r], 0, 0))
+                  side=np.array((lengths[r], 0, 0)))
 
     # A simple model shows its own machine, so there is nothing to see inside.
     machines = {k for k, part in enumerate(parts) if part.role not in STORES | set(TUBES)
                 and 'flow_model' in part.obj.data}
-    for k, points, jitter, spacing in contents:
+    for k, places, jitter, spacing in contents:
         if k in machines:
             continue
         tubes = parts[k].role in TUBES
-        store.add(CONTENT, points, row=k, side=jitter, b=float(not tubes), c=spacing,
+        store.add(CONTENT, places, row=k, side=jitter, b=float(not tubes), c=spacing,
                   e=spacing * (0.2 if parts[k].role in STORES else 0.14) if not tubes
                   else 0.45 * parts[k].mesh_radius)
-
-    for k, part in enumerate(parts):
-        if part.role in TUBES:
-            _add_pipe(store, part, k, first, routes)
-            continue
-        if not fluid:
-            if not part.obj.flow_bench.kind:            # boards and small parts would vanish in it, as in a fog
-                _add_aura(store, part, k)
-            if part.role == 'RESISTOR':
-                _add_heat(store, part, k)
-            elif part.role in CHARGED:
-                _add_charge(store, part, k)
-            elif part.role == 'SOLAR':
-                panels = [p for p in parts if p.role == 'SOLAR']
-                _add_photons(store, part, k, first + len(routes.paths) + panels.index(part), fine, rng)
-        if k in machines or part.obj.flow_bench.kind:       # a second body inside of a board shows through it as grain
-            continue
-        points, faces = _body(part.shape, part.role == 'TANK')
-        if part.role not in STORES:
-            middle = (points.min(0) + points.max(0)) / 2
-            store.add(SOLID, middle + (points - middle) * 0.8, faces, row=k)
-            continue
-        low, high = points.min(0), points.max(0)
-        size = float((high - low).max())
-        store.add(TANK, points, faces, row=k)
-        box, quads, top = _cutter(low, high, round(26 * math.sqrt(fine)))
-        store.add(CUTTER, box, quads, row=k, a=top, b=low[2], c=size, d=high[2])
-        if fluid:
-            _add_bubbles(store, k, points, faces, size, rng)
+    for key, _make, own, base in pieces:
+        if key[0] != 'ROUTE':
+            store.place(_kept[key], own, base)
     if not fluid:
-        for r, path in enumerate(routes.paths):
-            _add_arcs(store, first + r, path, routes.radii[r])
         for path, size in routes.grounds:
             _add_ground(store, path, size)
+    if used is not None:
+        used.update(key for key, *_ in pieces)
     return store.mesh(f"{'Fluid' if fluid else 'Electric'} Look", mesh)
+
+
+def _add_route(store, path):
+    centre, side, up, _ = _frames(path, STEPS)
+    store.add(ROUTE, centre, side=side, up=up)
+
+
+def _add_body(store, part, fluid, fine, rng):
+    """What a part holds, as a closed body."""
+    points, faces = _body(part.shape, part.role == 'TANK')
+    if part.role not in STORES:
+        middle = (points.min(0) + points.max(0)) / 2
+        store.add(SOLID, middle + (points - middle) * 0.8, faces)
+        return
+    low, high = points.min(0), points.max(0)
+    size = float((high - low).max())
+    store.add(TANK, points, faces)
+    box, quads, top = _cutter(low, high, round(26 * math.sqrt(fine)))
+    store.add(CUTTER, box, quads, a=top, b=low[2], c=size, d=high[2])
+    if fluid:
+        _add_bubbles(store, points, faces, size, rng)
 
 
 def make(scene, domain, mesh, field, frames, rows, start):
@@ -431,21 +514,20 @@ def make(scene, domain, mesh, field, frames, rows, start):
     return obj
 
 
-def _add_pipe(store, part, k, first, routes):
+def _add_pipe(store, part, routes):
     total = float(geometry.path_lengths(part.path)[-1])
-    own = [r for r, owner in enumerate(routes.owners) if owner == k]
     ends = [(p, s) for _b, _na, _nb, p, s in part.segments]
-    pieces = [(first + r, p, s) for r, (p, s) in zip(own, ends)]
+    pieces = [(1 + r, p, s) for r, (p, s) in enumerate(ends)]
     low, high = min((p for p, _ in ends), default=1), max((s for _, s in ends), default=1)
     # Stretches past the last connection hold fluid that stands still.
-    pieces += [(k, p, s) for p, s in ((0, low), (high, 1))
+    pieces += [(0, p, s) for p, s in ((0, low), (high, 1))
                if (s - p) * total > 0.05 * part.mesh_radius]
     for row, p, s in pieces:
         path = routes.stretch(part, p, s)
         points, faces, along, ways = _tube(path, part.mesh_radius, part.shape.tree,
                                            (p < 1e-3, s > 1 - 1e-3))
         store.add(TUBE, points, faces, row=row, a=along, d=2 * part.mesh_radius,
-                  c=float(row >= first), side=ways)
+                  c=float(row > 0), side=ways)
 
 
 def _normals(verts, tris):
@@ -462,24 +544,24 @@ def _welded(part):
     return part.shape.verts[first], same.ravel()[part.shape.tris]
 
 
-def _add_aura(store, part, k):
+def _add_aura(store, part):
     """A skin around a part, a little larger than its mesh."""
     verts, tris = _welded(part)
     normals = _normals(verts, tris)
     size = float((part.shape.high - part.shape.low).min())
     # Straight up from a hard corner is not enough to clear the walls beside it.
-    store.add(AURA, verts + normals * 0.05 * size, tris, row=k)
+    store.add(AURA, verts + normals * 0.05 * size, tris)
 
 
-def _add_heat(store, part, k):
+def _add_heat(store, part):
     """A glowing skin on a resistor, and shells that leave it one after the other."""
     verts, tris = _welded(part)
     normals, size = _normals(verts, tris), float((part.shape.high - part.shape.low).min())
     for shell in range(SHELLS + 1):
-        store.add(HEAT, verts, tris, row=k, side=normals, b=shell, c=size)
+        store.add(HEAT, verts, tris, side=normals, b=shell, c=size)
 
 
-def _add_charge(store, part, k):
+def _add_charge(store, part):
     """A skin that covers a battery up to its charge."""
     verts, tris = part.shape.verts, part.shape.tris
     low, high = float(part.shape.low[2]), float(part.shape.high[2])
@@ -500,10 +582,10 @@ def _add_charge(store, part, k):
         tris = np.array([[v.index for v in f.verts] for f in bm.faces])
         bm.free()
     size = float((part.shape.high - part.shape.low).min())
-    store.add(CHARGE, verts, tris, row=k, side=_normals(verts, tris) * 0.02 * size, b=low, c=max(high - low, 1e-9))
+    store.add(CHARGE, verts, tris, side=_normals(verts, tris) * 0.02 * size, b=low, c=max(high - low, 1e-9))
 
 
-def _add_photons(store, part, k, place, fine, rng):
+def _add_photons(store, part, fine, rng):
     """Seeds of light all over a panel, each with the way that its face looks."""
     shape, count = part.shape, int(PHOTONS * fine * MOST * 2)       # half of them look away from the light
     a, b, c = (shape.verts[shape.tris[:, i]] for i in range(3))
@@ -515,7 +597,7 @@ def _add_photons(store, part, k, place, fine, rng):
     flip = u + v > 1
     u, v = np.where(flip, 1 - u, u), np.where(flip, 1 - v, v)
     wide = math.sqrt(components.widest(shape))
-    store.add(PHOTON, a[pick] + u * (b - a)[pick] + v * (c - a)[pick], row=k, base=place, side=normals[pick],
+    store.add(PHOTON, a[pick] + u * (b - a)[pick] + v * (c - a)[pick], side=normals[pick],
               a=rng.random(count), d=rng.permutation(count) / count * MOST, c=wide, e=0.008 * wide)
 
 
@@ -531,7 +613,7 @@ def _add_ground(store, path, size):
         store.add(GROUND, middle + corners * half, faces)
 
 
-def _add_arcs(store, row, path, radius):
+def _add_arcs(store, path, radius):
     """Thin strands along a cable. Nodes bend them into lightning or waves."""
     total = float(geometry.path_lengths(path)[-1])
     rings = int(np.clip(total / max(0.6 * radius, 1e-9), 8, 400)) + 1
@@ -542,13 +624,13 @@ def _add_arcs(store, row, path, radius):
     after = np.roll(at, -1, axis=1)
     faces = np.stack((at[:-1], after[:-1], after[1:], at[1:]), -1).reshape(-1, 4)
     for strand in range(STRANDS):
-        store.add(ARC, centre.repeat(3, 0), faces, row=row, side=side.repeat(3, 0),
+        store.add(ARC, centre.repeat(3, 0), faces, side=side.repeat(3, 0),
                   up=up.repeat(3, 0), base=np.arange(rings).repeat(3), a=(t * total).repeat(3),
                   b=strand, c=np.tile(np.cos(around), rings), d=np.tile(np.sin(around), rings),
                   e=radius, f=t.repeat(3), g=max(9 * radius, 10 * step))
 
 
-def _add_bubbles(store, k, points, faces, size, rng, count=160):
+def _add_bubbles(store, points, faces, size, rng, count=160):
     """Seeds on the floor of a tank, each with the height of its own column."""
     tree = BVHTree.FromPolygons(points.tolist(), faces.tolist())
     low, high = points.min(0), points.max(0)
@@ -566,7 +648,7 @@ def _add_bubbles(store, k, points, faces, size, rng, count=160):
             break
     n = len(seeds)
     if n:
-        store.add(BUBBLE, np.array(seeds), row=k, a=np.array(tops), b=rng.random(n),
+        store.add(BUBBLE, np.array(seeds), a=np.array(tops), b=rng.random(n),
                   c=size, d=np.arange(n) / n, e=size * rng.uniform(0.006, 0.02, n))
 
 

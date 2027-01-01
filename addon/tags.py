@@ -4,13 +4,14 @@ import json
 import os
 import re
 import time
+import zlib
 
 import bpy
 import numpy as np
 from bpy.props import (BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty, StringProperty)
 from mathutils import Vector
 
-from . import check, display, live, look, model, nodes, styles
+from . import check, core, display, live, look, model, nodes, styles
 from .canvas import Canvas, margins, stencil
 from .canvas import step as step_of
 from .pace import timed
@@ -485,18 +486,63 @@ def _battery(pen, x, y, tall, charge, tell, ui):
 SPOTS = ((1, 1), (-1, 1), (1, -1), (-1, -1), (1, 2.2), (-1, 2.2), (0, 3.2))     # where a label may go, the best one first
 
 
+def _arranged(labels, sizes, room, gap):
+    """Places for the labels one after the other, so that none covers another: [(try and side that fit, or -1, x, y)].
+
+    labels: (x, y, side where it was, or -1, or -2 for a fixed place, number of tries). sizes: (width, height, number of sides) of every try.
+    """
+    found = core.arrange(labels, sizes, room, gap) if labels else []
+    if found is not None:
+        return found
+    out, taken, first = [], [], 0
+    for px, py, last, tries in labels:
+        out.append(_free(px, py, last, sizes[first:first + tries], room, gap, taken))
+        first += tries
+    return out
+
+
+def _free(px, py, last, sizes, room, gap, taken):
+    for t, (w, h, count) in enumerate(sizes):
+        if last == -2:
+            taken.append((px, py, w, h))
+            return 0, 0, px, py
+        for k in (last, *range(count)) if 0 <= last < count else range(count):
+            sx, sy = SPOTS[k]
+            x = px + (gap * sx if sx > 0 else -w - gap if sx < 0 else -w / 2)
+            y = py + (gap * min(sy, 1) + (sy - 1) * h * 0.6 if sy > 0 else -h - gap * 2)
+            if room[0] < px < room[2] and room[1] < py < room[3]:      # keep it readable at the borders
+                x = min(max(x, room[0] + 4), max(room[2] - w - 4, room[0] + 4))
+                y = max(min(y, room[3] - h - 4), room[1] + 4)
+            if not any(x < a + c + 3 and a < x + w + 3 and y < b + d + 3 and b < y + h + 3 for a, b, c, d in taken):
+                taken.append((x, y, w, h))
+                return t, k, x, y
+    return -1, 0, 0.0, 0.0
+
+
 _said = {}          # {part: (when, what its label says)}
 
 
-def _lines(readout, context, obj, calm):
-    """The values of a part. While a knob is turned, the other parts are read ten times a second."""
+def _moment(scene):
+    """What the values in all labels hang on: the same again means the same values, as far as Blender tells."""
+    net, out = scene.flow_net, [scene.frame_current]
+    for field in (net.electric_field, net.fluid_field):
+        now = field and display.live.get(field.name)
+        out.append((getattr(now, 'version', None), getattr(now, 'turned', None), id(getattr(now, 'sim', None))) if now
+                   else field and (field.name, field.get('flow_stamp', 0), field.get('flow_frames', 0)))
+    return out
+
+
+def _lines(readout, context, obj, calm, moment=None, many=False):
+    """The values of a part. While a knob is turned or the view moves, they are read a few times a second. Where there are many labels,
+    those of a running simulation are too, each at a moment of its own."""
     now = time.perf_counter()
     held = _said.get(obj.name)
-    if calm and held and now - held[0] < 0.1:
+    if held and (calm and now - held[0] < 0.1 or moment and now - held[0] < (0.4 if held[2] == moment else 0.1 if many else 0)):
         return held[1]
-    if len(_said) > 500:
+    if len(_said) > 2000:
         _said.clear()
-    _said[obj.name] = now, readout(context, obj)
+    late = (zlib.crc32(obj.name.encode()) % 100) * 0.001 if held is None else 0.0
+    _said[obj.name] = now - late, readout(context, obj), moment
     return _said[obj.name][1]
 
 
@@ -533,14 +579,17 @@ def draw(readout, gauge):
         depth = (context.region_data.view_matrix @ middle).z
         found.append((not (now and now.swing(obj.name) or chosen or glow(obj.name)), not (tags.controls and (knob_of(obj) or obj.flow_part.role in SWITCHES)), -state,
                       obj.flow_part.role in model.TUBES, -depth, obj.name, obj, spot, state, chosen, bare, charge))
-    taken, pad, style, busy = [], tags.padding * ui, live._group(tags), live.turning() or live.shaping()
+    pad, style, busy, where = tags.padding * ui, live._group(tags), live.turning() or live.shaping(), region.as_pointer()
+    moment, playing, bar = None if now else _moment(context.scene), live._playing(), 2.5 * ui if tags.bar != 'NONE' else 0
+    labels, sizes, drawn = [], [], []
     for *_order, name, obj, spot, state, chosen, bare, charge in sorted(found, key=lambda f: f[:6]):
         if bare:
-            x, y = spot.x + 12 * ui, spot.y
-            taken.append((x, y, BAR * ui, 62 * ui))
-            _battery(pen, x, y, 46 * ui, charge, True, ui)
+            labels.append((spot.x + 12 * ui, spot.y, -2, 1))
+            sizes.append((BAR * ui, 62 * ui, 1))
+            drawn.append((name, obj, spot, state, chosen, charge, 0, ()))
             continue
-        lines, side = _lines(readout, context, obj, busy and not chosen and name != _grip['name']), 0
+        lines, side = _lines(readout, context, obj, busy and not chosen and name != _grip['name'],
+                             None if name == _grip['name'] else moment, len(found) > 20 and not chosen and playing), 0
         tools = controls(obj) if tags.controls else ()
         if obj.flow_part.role in look.CHARGED:
             lines = display.charge_first(lines, net.charge_text)
@@ -554,44 +603,39 @@ def draw(readout, gauge):
             tries += [(lines[:min(1, most)], None, tools), ([], None, tools)]
         if tools:
             tries.append(([], None, ()))
-        done = False
-        for some, graph, tools in tries:
-            wide, tall, shown = _measure(pen, tags, head, some, graph, ui, style, tools)
-            wide += 2.5 * ui if tags.bar != 'NONE' else 0
-            w, h = wide + 2 * pad + side, tall + 2 * pad
-            sides, last = SPOTS if chosen or some == tries[0][0] else SPOTS[:2], _sides.get((region.as_pointer(), name))
-            for sx, sy in (last, *sides) if last in sides else sides:       # where it was, so that it doesn't jump away from the mouse
-                gap = tags.gap * ui
-                x = spot.x + (gap * sx if sx > 0 else -w - gap if sx < 0 else -w / 2)
-                y = spot.y + (gap * min(sy, 1) + (sy - 1) * h * 0.6 if sy > 0 else -h - gap * 2)
-                if room[0] < spot.x < room[2] and room[1] < spot.y < room[3]:      # keep it readable at the borders
-                    x = min(max(x, room[0] + 4), max(room[2] - w - 4, room[0] + 4))
-                    y = max(min(y, room[3] - h - 4), room[1] + 4)
-                if any(x < a + c + 3 and a < x + w + 3 and y < b + d + 3 and b < y + h + 3 for a, b, c, d in taken):
-                    continue
-                taken.append((x, y, w, h))
-                _sides[region.as_pointer(), name] = sx, sy
-                if tags.pointer and tags.gap > 3:
-                    end = min(max(spot.x, x + side), x + w), min(max(spot.y, y), y + h)
-                    tone = tags.chosen_color if chosen else tags.edge_color
-                    pen.line([tuple(spot), end], (*tone, 0.9))
-                    pen.circle(*spot, 2.2 * ui, (*tone, 1))
-                if side:
-                    _battery(pen, x, y, h, charge, not net.charge_text or not some, ui)
-                x, w = x + side, w - side
-                look_ = head, wide - (2.5 * ui if tags.bar != 'NONE' else 0), tall, shown, state, chosen, step_of(glow(name))
-                held = _grip['name'] == name
-                stencil((pen,), None if graph else ('LABEL', style, *look_, tools, held), x, y,
-                        lambda pen, x, y: _paint(pen, tags, head, x, y, *look_[1:4], graph, *look_[4:], ui, tools, held))
-                pen.spot(x, y, x + w, y + h, 'SELECT', name)
-                for tool, left, mid, high in _spots(tools, x + pad + (2.5 * ui if tags.bar != 'NONE' else 0), y + pad, tags.size * ui):
-                    pen.spot(left - pad / 2, mid - high / 2, x + w, mid + high / 2, tool[0], (name, tool[1]))
-                if now and now.swing(name) and obj.flow_part.role == 'CAPACITOR':
-                    hands.append((x - 16 * ui, y, max(h, 60 * ui), now.swing(name)))
-                done = True
-                break
-            if done:
-                break
+        shapes = [_measure(pen, tags, head, some, graph, ui, style, tools) for some, graph, tools in tries]
+        sizes += [(shape[0] + bar + 2 * pad + side, shape[1] + 2 * pad, len(SPOTS) if chosen or some == tries[0][0] else 2)
+                  for shape, (some, *_rest) in zip(shapes, tries)]
+        labels.append((spot.x, spot.y, _sides.get((where, name), -1), len(tries)))      # where it was comes first, so that it doesn't jump away from the mouse
+        drawn.append((name, obj, spot, state, chosen, charge, side, [(head, *more, *shape) for more, shape in zip(tries, shapes)]))
+    first = 0
+    for (*_spot, tried), (which, k, x, y), (name, obj, spot, state, chosen, charge, side, tries) in zip(labels, _arranged(labels, sizes, room, tags.gap * ui), drawn):
+        at, first = first + int(which), first + tried
+        if not tries:
+            _battery(pen, x, y, 46 * ui, charge, True, ui)
+            continue
+        if which < 0:
+            continue
+        _sides[where, name] = int(k)
+        w, h, _count = sizes[at]
+        head, some, graph, tools, wide, tall, shown = tries[int(which)]
+        if tags.pointer and tags.gap > 3:
+            end = min(max(spot.x, x + side), x + w), min(max(spot.y, y), y + h)
+            tone = tags.chosen_color if chosen else tags.edge_color
+            pen.line([tuple(spot), end], (*tone, 0.9))
+            pen.circle(*spot, 2.2 * ui, (*tone, 1))
+        if side:
+            _battery(pen, x, y, h, charge, not net.charge_text or not some, ui)
+        x, w = x + side, w - side
+        look_ = head, wide, tall, shown, state, chosen, step_of(glow(name))
+        held = _grip['name'] == name
+        stencil((pen,), None if graph else ('LABEL', style, *look_, tools, held), x, y,
+                lambda pen, x, y: _paint(pen, tags, head, x, y, *look_[1:4], graph, *look_[4:], ui, tools, held))
+        pen.spot(x, y, x + w, y + h, 'SELECT', name)
+        for tool, left, mid, high in _spots(tools, x + pad + bar, y + pad, tags.size * ui):
+            pen.spot(left - pad / 2, mid - high / 2, x + w, mid + high / 2, tool[0], (name, tool[1]))
+        if now and now.swing(name) and obj.flow_part.role == 'CAPACITOR':
+            hands.append((x - 16 * ui, y, max(h, 60 * ui), now.swing(name)))
     pen.draw(max(tags.edge, 1.0), tags.shadow)
     _places[region.as_pointer()] = pen
     shader = gpu.shader.from_builtin('UNIFORM_COLOR')

@@ -7,7 +7,7 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
-from . import voxel
+from . import core, voxel
 
 
 def _once(func):
@@ -276,6 +276,20 @@ def project(path, point):
     return float(t[k] + u[k] * (t[k + 1] - t[k]))
 
 
+def projects(path, points):
+    """The same for many points: (distances along the polyline, distances to it)."""
+    points = np.asarray(points, float).reshape(-1, 3)
+    found = core.project(path, points)
+    if found is not None:
+        return found
+    t = path_lengths(path)
+    a, d = path[:-1], np.diff(path, axis=0)
+    u = np.clip(np.einsum('pij,ij->pi', points[:, None] - a, d) / np.maximum((d * d).sum(1), 1e-30), 0, 1)
+    gap = np.linalg.norm(a + u[..., None] * d - points[:, None], axis=2)
+    k, row = gap.argmin(axis=1), np.arange(len(points))
+    return t[k] + u[row, k] * (t[k + 1] - t[k]), gap[row, k]
+
+
 def _straight(shape):
     """Centre line of a straight tube, or None when it bends."""
     mid, axis = shape.axis()
@@ -334,9 +348,7 @@ def tube(shape):
             dia = 4 * shape.volume / rest
         path = _bent(shape, dia)
         if path is not None:
-            gaps = [min(np.linalg.norm(along(path, project(path, p)) - p), 1e9)
-                    for p in shape.points[:200]]
-            outer = 2 * float(np.percentile(gaps, 90))
+            outer = 2 * float(np.percentile(projects(path, shape.points[:200])[1], 90))
             if outer > 1.4 * dia:       # a hollow pipe: walls are thin, bore is wide
                 path = _bent(shape, outer)
         if path is None:
@@ -367,8 +379,8 @@ def bore(shape):
         # Darcy-Weisbach with the hydraulic diameter of the real section
         flow = (16 / math.pi ** 2 * area ** 2 * 4 * area / around) ** 0.2
     conduct = dia
-    spots = np.array([project(path, p) for p in shape.points]) / length
-    out = np.linalg.norm(shape.points - along(path, spots * length), axis=1)
+    spots, out = projects(path, shape.points)
+    spots = spots / length
     edges = np.linspace(0.03, 0.97, 17)
     widths, middles = [], []
     for lo, hi in zip(edges, edges[1:]):

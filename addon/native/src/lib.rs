@@ -2,7 +2,7 @@
 //! The heavy calculations of SimBlend, called from core.py through ctypes.
 //!
 //! It knows nothing of Python or Blender, and needs nothing of the system: all memory comes from the caller. So one
-//! file works with every Blender. Everything here has a twin in Python (solver.py, reactor.py), which is used where
+//! file works with every Blender. Everything here has a twin in Python (solver.py, reactor.py, geometry.py, anchor.py, look.py, tags.py), which is used where
 //! this can't run, and the tests compare the two.
 #![no_std]
 #![allow(unknown_lints, suspicious_runtime_symbol_definitions)]
@@ -11,13 +11,14 @@ mod arena;
 mod dense;
 mod network;
 mod plan;
+mod shape;
 mod water;
 
 use arena::Arena;
 use core::slice::{from_raw_parts, from_raw_parts_mut};
 
 /// Raised with every change of a function that Python calls.
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
 
 /// What the functions return besides 0 and 1.
 pub const MORE_ROOM: i32 = -1; // the working memory is too small
@@ -138,6 +139,66 @@ pub unsafe extern "C" fn sb_water(
     water::solve(&set, cells, turns, from_raw_parts_mut(each, cells * (3 * ns + 2 * np + 3)),
         from_raw_parts(total, cells * nf), from_raw_parts_mut(ph, cells), from_raw_parts_mut(out, cells * ns), &mut arena)
         .unwrap_or_else(|e| e)
+}
+
+/// Evenly spaced centres along a line of m points, with two steady directions across it, as look._frames.
+/// # Safety
+/// The arrays must be as long as said.
+#[no_mangle]
+pub unsafe extern "C" fn sb_frames(
+    m: i32, path: *const f64, n: i32, centre: *mut f64, side: *mut f64, up: *mut f64, work: *mut u8, room: usize,
+) -> i32 {
+    if m < 2 || n < 2 {
+        return WRONG_INPUT;
+    }
+    let (m, n) = (3 * m as usize, 3 * n as usize);
+    shape::frames(from_raw_parts(path, m), from_raw_parts_mut(centre, n), from_raw_parts_mut(side, n), from_raw_parts_mut(up, n),
+        &mut Arena::new(work, room)).unwrap_or_else(|e| e)
+}
+
+/// Where n points are along a line of m points, and how far from it, as geometry.projects.
+/// # Safety
+/// The arrays must be as long as said.
+#[no_mangle]
+pub unsafe extern "C" fn sb_project(
+    m: i32, path: *const f64, n: i32, points: *const f64, spot: *mut f64, gap: *mut f64, work: *mut u8, room: usize,
+) -> i32 {
+    if m < 2 || n < 1 {
+        return WRONG_INPUT;
+    }
+    let (m, n) = (m as usize, n as usize);
+    shape::project(from_raw_parts(path, 3 * m), from_raw_parts(points, 3 * n), from_raw_parts_mut(spot, n), from_raw_parts_mut(gap, n),
+        &mut Arena::new(work, room)).unwrap_or_else(|e| e)
+}
+
+/// Moves n points along with a line of m points, as anchor._carry.
+/// # Safety
+/// The arrays must be as long as said.
+#[no_mangle]
+pub unsafe extern "C" fn sb_carry(
+    m: i32, rest: *const f64, now: *const f64, n: i32, points: *const f64, out: *mut f64, work: *mut u8, room: usize,
+) -> i32 {
+    if m < 2 || n < 1 {
+        return WRONG_INPUT;
+    }
+    let (m, n) = (3 * m as usize, 3 * n as usize);
+    shape::carry(from_raw_parts(rest, m), from_raw_parts(now, m), from_raw_parts(points, n), from_raw_parts_mut(out, n),
+        &mut Arena::new(work, room)).unwrap_or_else(|e| e)
+}
+
+/// Places for n labels with so many sizes to try in all, as tags._arranged.
+/// # Safety
+/// The arrays must be as long as said.
+#[no_mangle]
+pub unsafe extern "C" fn sb_arrange(
+    n: i32, labels: *const f64, tries: i32, sizes: *const f64, room_: *const f64, gap: f64, out: *mut f64, work: *mut u8, room: usize,
+) -> i32 {
+    if n < 1 || tries < 1 {
+        return WRONG_INPUT;
+    }
+    let (n, tries) = (4 * n as usize, 3 * tries as usize);
+    shape::arrange(from_raw_parts(labels, n), from_raw_parts(sizes, tries), from_raw_parts(room_, 4), gap, from_raw_parts_mut(out, n),
+        &mut Arena::new(work, room)).unwrap_or_else(|e| e)
 }
 
 // ---- what the compiler takes for granted, and the system would give otherwise
