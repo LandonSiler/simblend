@@ -17,7 +17,8 @@ The user guide is [addon/README.md](addon/README.md), and the scripting guide is
 
 ## Build the zip
 
-With Python 3.11 or newer, and git:
+There is nothing to compile: SimBlend is written in Python, and Blender installs it from a zip. Don't use GitHub's own Download ZIP button for
+that, because it packs the whole repository. To make the zip, get the repository with git and run this in its folder, with Python 3.11 or newer:
 
 ```
 python tools/build_zip.py
