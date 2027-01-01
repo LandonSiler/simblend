@@ -49,5 +49,5 @@ When a new version reaches `main`, [.github/workflows/release.yml](.github/workf
 ## Run the tests
 
 ```
-python tests/run_tests.py --blender <path to blender> --zip dist/simblend-0.47.0.zip
+python tests/run_tests.py --blender <path to blender> --zip dist/simblend-0.48.0.zip
 ```
