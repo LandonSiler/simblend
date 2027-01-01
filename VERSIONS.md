@@ -63,3 +63,4 @@ Oldest first, with UTC times. `tools/build_zip.py --ref` takes the names in the 
 | v0.44.0 | 6210a52a87d1 | 2026-12-31 07:32 | SimBlend 0.44.0: circuit diagram |
 | v0.45.0 | 3533c6ee81f7 | 2026-12-31 08:02 | SimBlend 0.45.0: keys for the Schematic |
 | v0.46.0 | 75cca7b66cf8 | 2027-01-01 04:12 | SimBlend 0.46.0: sim windows and themes |
+| v0.46.1 | c781986cf068 | 2027-01-01 04:33 | SimBlend 0.46.1: wires meet on the grid |
