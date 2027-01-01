@@ -196,14 +196,15 @@ def _frames(path, samples):
     centre = geometry.along(path, np.linspace(0, total, samples))
     way = np.gradient(centre, axis=0)
     way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-12)
-    side = np.cross(way[0], (0.31, 0.52, 0.79))
-    sides, ups = [], []
-    for w in way:
-        side = side - w * (side @ w)
-        side = side / max(np.linalg.norm(side), 1e-12)
-        sides.append(side)
-        ups.append(np.cross(w, side))
-    return centre, np.array(sides), np.array(ups), total
+    (x, y, z), sides = np.cross(way[0], (0.31, 0.52, 0.79)).tolist(), []
+    for a, b, c in way.tolist():        # plain numbers, as each step needs the one before
+        off = x * a + y * b + z * c
+        x, y, z = x - a * off, y - b * off, z - c * off
+        size = max(math.sqrt(x * x + y * y + z * z), 1e-12)
+        x, y, z = x / size, y / size, z / size
+        sides.append((x, y, z))
+    sides = np.array(sides)
+    return centre, sides, np.cross(way, sides), total
 
 
 def _tube(path, radius, tree, caps, round_=14):
@@ -212,14 +213,13 @@ def _tube(path, radius, tree, caps, round_=14):
     rings = int(np.clip(total / max(0.6 * radius, 1e-9), 2, 160)) + 1
     centre, side, up, total = _frames(path, rings)
     angle = np.arange(round_) / round_ * 2 * math.pi
-    points, ways = [], []
-    for k in range(rings):
-        for a in angle:
-            way = math.cos(a) * side[k] + math.sin(a) * up[k]
-            hit = tree.ray_cast(Vector(centre[k]), Vector(way), 3 * radius)[3] if tree else None
-            points.append(centre[k] + way * 0.86 * float(np.clip(hit or radius, 0.2 * radius,
-                                                                 3 * radius)))
-            ways.append(points[-1] - centre[k])
+    ways = np.cos(angle)[None, :, None] * side[:, None] + np.sin(angle)[None, :, None] * up[:, None]
+    if tree:
+        reach = [tree.ray_cast(at, way, 3 * radius)[3] or radius for at, row in zip(centre.tolist(), ways.tolist()) for way in row]
+        ways = ways * (0.86 * np.clip(reach, 0.2 * radius, 3 * radius)).reshape(rings, round_, 1)
+    else:
+        ways = ways * 0.86 * radius
+    points, ways = (centre[:, None] + ways).reshape(-1, 3), ways.reshape(-1, 3)
     at = np.arange(rings * round_).reshape(rings, round_)
     next_ = np.roll(at, -1, axis=1)
     faces = np.stack((at[:-1], next_[:-1], next_[1:], at[1:]), -1).reshape(-1, 4).tolist()
@@ -227,7 +227,7 @@ def _tube(path, radius, tree, caps, round_=14):
         faces.append(at[0][::-1].tolist())
     if caps[1]:
         faces.append(at[-1].tolist())
-    return np.array(points), faces, np.repeat(np.linspace(0, total, rings), round_), np.array(ways)
+    return points, faces, np.repeat(np.linspace(0, total, rings), round_), ways
 
 
 class _Store:

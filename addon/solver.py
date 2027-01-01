@@ -11,10 +11,14 @@ import math
 
 import numpy as np
 
+from . import core
+
 GRAVITY = 9.80665
 WALL = {'ELECTRIC': 1e9, 'FLUID': 1e13}     # resistance of a blocked branch
 TINY = {'ELECTRIC': 2e-6, 'FLUID': 1e-12}     # flow that is as good as none, once settled
 FLOOR = {'ELECTRIC': 1e-9, 'FLUID': 1e3}    # smallest slope used in a step
+ROW = ('i', 'j', 'a', 'b', 'offset', 'most', 'least', 'gain')       # the numbers of a branch
+WIDE = len(ROW)
 
 
 def pipe_drop(q, length, dia, rough, density, viscosity):
@@ -119,7 +123,9 @@ class Network:
         self.domain = domain
         self.density, self.viscosity = density, viscosity
         self.fixed = []         # potential, or None where it is solved
-        self.rows = []
+        self.flat = []          # eight numbers of each branch, see ROW
+        self.pipe = []          # (branch, length, diameter, roughness)
+        self.turn = {}          # branch: complex impedance
         self.q = None
         self.ok = True
         self.alternating = set()    # nodes whose potential is a sine, solved as complex RMS
@@ -136,19 +142,40 @@ class Network:
         between alternating nodes. With a gain the branch acts like a transformer: it takes
         gain times the flow from i, and feels gain times the potential there.
         """
-        self.rows.append(dict(i=i, j=j, a=a, b=b, offset=offset, pipe=pipe,
-                              most=most, least=least, z=z, gain=gain))
-        return len(self.rows) - 1
+        k = len(self.flat) // WIDE
+        self.flat += (i, j, a, b, offset, most, least, gain)
+        if pipe:
+            self.pipe.append((k, *pipe))
+        if z:
+            self.turn[k] = z
+        return k
+
+    @staticmethod
+    def row(i, j, a=0.0):
+        """The numbers of a plain resistance, for those who lay out many at once."""
+        return i, j, a, 0.0, 0.0, np.inf, -np.inf, 1.0
+
+    def count(self):
+        return len(self.flat) // WIDE
+
+    def change(self, branch, **values):
+        """Set some of the numbers of a branch anew."""
+        for key, value in values.items():
+            self.flat[branch * WIDE + ROW.index(key)] = value
+
+    def leads_to(self, node, since=0):
+        """Whether a branch from that one on touches a node."""
+        return node in self.flat[since * WIDE::WIDE] or node in self.flat[since * WIDE + 1::WIDE]
 
     def _compile(self):
-        r = self.rows
-        self.i = np.array([x['i'] for x in r], int)
-        self.j = np.array([x['j'] for x in r], int)
-        for key in ('a', 'b', 'offset', 'most', 'least', 'gain'):
-            setattr(self, key, np.array([x[key] for x in r], float))
-        self.pipes = np.array([k for k, x in enumerate(r) if x['pipe']], int)
-        if len(self.pipes):
-            self.pl, self.pd, self.pr = np.array([r[k]['pipe'] for k in self.pipes], float).T
+        self._take(np.array(self.flat, float).reshape(-1, WIDE), np.array(self.pipe, float).reshape(-1, 4))
+
+    def _take(self, table, pipes):
+        self.table = table
+        self.i, self.j = table[:, 0].astype(np.int64), table[:, 1].astype(np.int64)
+        self.a, self.b, self.offset, self.most, self.least, self.gain = table[:, 2:].T
+        self.pipes, self.each = pipes[:, 0].astype(np.int32), np.ascontiguousarray(pipes[:, 1:])
+        self.pl, self.pd, self.pr = self.each.T
 
     def friction(self, q):
         """Drop from resistance only, without pumps, batteries or limits."""
@@ -164,6 +191,14 @@ class Network:
         This is the Thevenin resistance. skip: branches that only hold back for a moment, such as capacitors.
         Nodes that alternate get nan, and nodes that nothing holds get inf."""
         n, out = len(self.fixed), np.zeros(len(self.fixed))
+        if self.count():
+            off = np.zeros(self.count(), np.uint8)
+            off[list(skip)] = 1
+            fast = core.facing(self.domain == 'FLUID', self.table, (self.pipes, self.each), self.density, self.viscosity,
+                               np.array([f is not None for f in self.fixed], np.uint8), np.ascontiguousarray(head, float), np.ascontiguousarray(q, float), off)
+            if fast is not None:
+                fast[sorted(self.alternating)] = np.nan
+                return fast
         d = np.abs(q) * 1e-4 + 1e-7
         h = self._drop(q)
         d = np.where(self.gain * head[self.i] - head[self.j] >= h, d, -d)
@@ -199,18 +234,19 @@ class Network:
 
     def _solve_both(self):
         """Steady and alternating parts of the network never share a node, so solve each alone."""
-        swing = np.array([r['i'] in self.alternating or r['j'] in self.alternating
-                          for r in self.rows], bool)
+        nodes = sorted(self.alternating)
+        waves = np.zeros(len(self.fixed), bool)
+        waves[nodes] = True
+        swing = waves[self.i] | waves[self.j]
         steady = Network(self.domain, self.density, self.viscosity)
         steady.fixed = self.fixed
-        steady.rows = [r for r, s in zip(self.rows, swing) if not s]
-        q = np.zeros(len(self.rows))
+        steady._take(self.table[~swing], np.zeros((0, 4)))
+        q = np.zeros(len(swing))
         if self.q is not None and len(self.q) == len(q):
             steady.q = np.asarray(self.q)[~swing]
-        head, q[~swing] = steady.solve()
+        head, q[~swing] = steady._newton()
         volts, amps = self._phasors(np.nonzero(swing)[0])
         self.wave_head, self.wave_q = head.astype(complex), q.astype(complex)
-        nodes = sorted(self.alternating)
         self.wave_head[nodes], self.wave_q[swing] = volts[nodes], amps
         head = head.copy()
         head[nodes] = np.abs(volts[nodes])
@@ -226,7 +262,7 @@ class Network:
         nodes, places = np.unique(np.concatenate(([0], self.i[rows], self.j[rows])), return_inverse=True)
         n, i, j = len(nodes), places[1:len(rows) + 1], places[len(rows) + 1:]
         most, offset = self.most[rows], self.offset[rows]
-        own = self.a[rows] + np.array([self.rows[k]['z'] for k in rows], complex)
+        own = self.a[rows] + np.array([self.turn.get(k, 0) for k in rows.tolist()], complex)
         own = np.where(np.abs(own) < 1e-9, 1e-9, own)
         offset = np.where(most <= 0, 0.0, offset)   # a source that is off
         more = np.where(most <= 0, 1e9, 0.0)        # resistance that holds a source to its limit
@@ -255,12 +291,19 @@ class Network:
         return out, amps
 
     def _newton(self):
-        n, m = len(self.fixed), len(self.rows)
+        n, m = len(self.fixed), len(self.table)
         head = np.array([0.0 if f is None else f for f in self.fixed])
         known = np.array([f is not None for f in self.fixed], bool)
         if m == 0:
             self.ok, self.seep = True, np.zeros(0)
             return head, np.zeros(0)
+        scale = 1e-3 if self.domain == 'FLUID' else 1.0
+        q = np.array(self.q, float) if self.q is not None and len(self.q) == m else np.full(m, scale)
+        fast = core.newton(self.domain == 'FLUID', self.table, (self.pipes, self.each), self.density, self.viscosity, known.view(np.uint8), head, q)
+        if fast is not None:
+            self.ok, self.seep = fast
+            self.q = q
+            return head, q
         known = _pinned(self.i, self.j, known)
         free = np.nonzero(~known)[0]
         # Only the free rows are needed. Each branch adds to four places of its block, or of the last row and column, which are left out.
@@ -276,8 +319,6 @@ class Network:
         spare_block, spare = np.nonzero(filled == 0)       # places of a block that no node uses
         right = np.zeros((count, size, 1))
         fixed = np.where(known, head, 0.0)
-        scale = 1e-3 if self.domain == 'FLUID' else 1.0
-        q = self.q if self.q is not None and len(self.q) == m else np.full(m, scale)
         q = np.clip(q, self.least, self.most)
         floor = FLOOR[self.domain]
         best = np.inf

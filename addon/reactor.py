@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from . import matter, nature
+from . import core, matter, nature
 from .matter import AIR, CHEMICALS, FAMILIES, GASES, HEAT, LOOSE, METALS, SOLIDS
 
 LN10, GASR, FARADAY = math.log(10), 8.314462618, 96485.332
@@ -112,6 +112,7 @@ class Water:
         self.sums[len(rows):-2] = self.sums[self.plus] + self.sums[self.minus]
         self.sums[-2:, n] = -1, 1
         self.cross = np.einsum('si,sj->sij', self.sums, self.sums).reshape(len(self.sums), -1)
+        self.which, self.own = np.concatenate((self.of, self.first, self.plus, self.minus)).astype(np.int32), np.concatenate((self.z, self.gave))
         self.to_plus, self.to_minus = (np.eye(len(rows))[k] for k in (self.plus, self.minus))
 
     def setup(self, celsius):
@@ -127,6 +128,7 @@ class Water:
         self.strength(np.zeros(len(celsius)))
 
     def strength(self, ionic):
+        self.now = ionic
         root = np.sqrt(np.clip(ionic, 0, 0.7))
         self.lng = -0.509 * LN10 * (root / (1 + root) - 0.3 * np.clip(ionic, 0, 0.7))      # Davies, for charge 1
         z = self.z
@@ -136,7 +138,7 @@ class Water:
     def pick(self, rows):
         """The same for some of the cells."""
         out = object.__new__(Water)
-        out.__dict__.update(self.__dict__, shift=self.shift[rows], curve=self.curve[rows], lnk=self.lnk[rows], lnw=self.lnw[rows], lng=self.lng[rows], base=self.base[rows],
+        out.__dict__.update(self.__dict__, shift=self.shift[rows], curve=self.curve[rows], lnk=self.lnk[rows], lnw=self.lnw[rows], lng=self.lng[rows], base=self.base[rows], now=self.now[rows],
                             lnp=self.lnp[rows], grip=self.grip[rows], tied=self.tied[rows])
         return out
 
@@ -158,6 +160,9 @@ class Water:
 
     def balance(self, total, guess=None):
         """The pH at which the charges cancel out, and mol/L of every member. A pair counts half with either ion, as their charges add up."""
+        fast = core.water(self, total, guess, 0)
+        if fast is not None:
+            return fast
         if not len(self.hold):
             return self._charges(total, guess)
         most, force = total[:, self.of], np.exp(self.grip)
@@ -221,6 +226,10 @@ class Water:
         """The balance with the ionic strength that follows from it. ionic: about what it was before."""
         if ionic is not None:
             self.strength(ionic)
+        fast = core.water(self, total, guess, 4)
+        if fast is not None:
+            self.last = self.now
+            return fast
         old = np.zeros(len(total)) if ionic is None else ionic
         for _ in range(4):
             ph, c = self.balance(total, guess)

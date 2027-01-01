@@ -13,7 +13,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        FloatVectorProperty, IntProperty, PointerProperty, StringProperty)
 from mathutils import Matrix, Vector
 
-from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, defaults, desk, display, examples, extend, extend_view, field, fix, geometry, grow, help_text, home, leads, live, loads, loads_view, look, matter, mend, \
+from . import added, anchor, api, batteries, bench, bench_make, bench_nodes, bench_view, boards, brain, build, guide_text, check, chem_part, chem_view, chemistry, components, config_pages, core, defaults, desk, display, examples, extend, extend_view, field, fix, geometry, grow, help_text, home, leads, live, loads, loads_view, look, matter, mend, \
     model, models, modules_view, nodes, pace, proof, packs, pin_label, scenery, schematic_view, scope, scope_view, updater, hover, shine, slow, snap, stepdown, styles, sun, tags, theming, undo, guide, start as start_page, \
     workspace
 from .pace import timed
@@ -1929,6 +1929,9 @@ class FlowPreferences(bpy.types.AddonPreferences):
     inline: BoolProperty(name="Views in Blender's Editors", default=False, update=scenery.redraw,
                          description="Show the views as tabs in the node editors of Blender, as before, in place of windows of their own")
 
+    native: BoolProperty(name="Fast Calculations", default=True, update=lambda self, _context: core.use(self.native),
+                         description="Let the compiled part of SimBlend do the heavy calculations. The results are the same without it")
+
     def draw(self, _context):
         row = self.layout.row()
         row.operator("flow_sim.extensions", icon='PREFERENCES')
@@ -1970,10 +1973,13 @@ CLASSES += (nodes.FlowNodeTree,)
 
 def register():
     global _handle
+    core.load()
     nodes.draw_node, bench_nodes.draw_node = draw_node, draw_bench_node
     guide.fill(ROLES, _field_name)
     for cls in CLASSES:
         bpy.utils.register_class(cls)
+    own = bpy.context.preferences.addons.get(__package__)
+    core.use(own is None or own.preferences is None or own.preferences.native)
     bpy.types.Object.flow_part = PointerProperty(type=FlowPart)
     bpy.types.Object.flow_bench = PointerProperty(type=bench_make.FlowBench)
     bpy.types.Scene.flow_net = PointerProperty(type=FlowNet)

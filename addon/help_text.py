@@ -45,6 +45,7 @@ SETTINGS = {
     'substeps': ('TARGET', "How many small steps Calculate takes for each frame.", "Raise it when values jump from frame to frame.", "Steps for Each Frame"),
     'detail': ('EYE', "How many dots and moving pieces are drawn. The numbers stay the same.", "Choose Low on a slow computer.", "Detail of the Picture"),
     'particles': ('EYE', "The most moving pieces that are drawn at once.", "Lower it if the 3D view stutters.", "Most Moving Pieces"),
+    'native': ('SPEED', "Lets the compiled part of SimBlend do the heavy calculations. Large circuits are many times faster with it.", "Turn it off only to check whether a problem comes from it."),
     'memory': ('CHIP', "How much memory the frames of Live may fill. The oldest are dropped first and worked out again when needed.",
                "Lower it if your computer runs out of memory.", "Memory Limit (MB)"),
     # what a part is

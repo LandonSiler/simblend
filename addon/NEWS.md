@@ -1,5 +1,12 @@
 # What is new
 
+## 0.47.0 (2027-01-01)
+Faster calculations, by a compiled part written in Rust
+- Circuits, pipes and the chemistry of water are worked out by compiled code. The results are the same, and nothing has to be installed.
+- The more parts a scene has, the more it helps. Breadboards with many parts gain the most.
+- After you move or change a part, the animation is built anew faster.
+- Fast Calculations, in Sim Config under Accuracy and Speed, shows whether it is at work and turns it off. Then Python does the same.
+
 ## 0.46.1 (2027-01-01)
 Wires join other wires on the grid
 - On the Schematic page, a wire that starts or ends on another wire goes where that wire meets the grid.

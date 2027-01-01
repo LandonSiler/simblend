@@ -70,6 +70,7 @@ class Part:
         self.carried = False    # a motor behind a PWM switch
         self.nodes = []
         self.segments = []      # tubes: (branch, node a, node b, start, end)
+        self.laid = None        # cables: what they add to a network, and what that depends on
         self.through, self.splits, self.search = False, False, None
         self.supply, self.sign, self.smooth = 0.0, 1.0, 0.0
         self.coil, self.share, self.held = None, 0.0, None      # of a PWM switch, and in its pulses
@@ -688,24 +689,37 @@ class Simulation:
     def _joint_branch(self, network, one, i, two, j, dt):
         """Join two parts, letting tanks only pour down to the height of the joint."""
         a, b = one.spots[i], two.spots[j]
-        if self.domain == 'ELECTRIC':
-            k = network.branch(a['node'], b['node'], a=self.net.contact_ohms)
-        else:
-            offset, most, least = 0.0, np.inf, -np.inf
-            for part, spot, into in ((two, b, 1), (one, a, -1)):
-                if part.role != 'TANK':
-                    continue
-                z = self._height(part, spot)
-                level = self._surface(part)
-                if level < z:
-                    offset += into * self.weight * (z - level)
-                if into > 0:
-                    least = max(least, -spot['limit'])
-                else:
-                    most = min(most, spot['limit'])
-            k = network.branch(a['node'], b['node'], a=1e3, offset=offset, most=most, least=least)
+        offset, most, least = 0.0, np.inf, -np.inf
+        for part, spot, into in ((two, b, 1), (one, a, -1)):
+            if part.role != 'TANK':
+                continue
+            z = self._height(part, spot)
+            level = self._surface(part)
+            if level < z:
+                offset += into * self.weight * (z - level)
+            if into > 0:
+                least = max(least, -spot['limit'])
+            else:
+                most = min(most, spot['limit'])
+        k = network.branch(a['node'], b['node'], a=1e3, offset=offset, most=most, least=least)
         a['branch'], a['sign'] = k, 1
         b['branch'], b['sign'] = k, -1
+
+    joined = None
+
+    def _join(self, network):
+        """Connect the electric parts that touch. Nothing of it changes from one network to the next unless nodes come or go."""
+        joints, ohms, first = self.joints['ELECTRIC'], self.net.contact_ohms, network.count()
+        if self.joined is None or self.joined[0] is not joints or len(self.joined[1]) != 2 * len(joints):
+            self.joined = joints, [spot for one, i, two, j in joints for spot in (one.spots[i], two.spots[j])], None, None
+        _joints, spots, key, flat = self.joined
+        now = [ohms, first, *[spot['node'] for spot in spots]]
+        if key != now:
+            flat = [x for a, b in zip(now[2::2], now[3::2]) for x in network.row(a, b, a=ohms)]
+            for k, spot in enumerate(spots):
+                spot['branch'], spot['sign'] = first + k // 2, -1 if k % 2 else 1
+            self.joined = joints, spots, now, flat
+        network.flat += flat
 
     def _build(self, domain, dt):
         self.domain = domain
@@ -716,21 +730,32 @@ class Simulation:
         for part in self.parts[domain].values():
             if domain == 'ELECTRIC':
                 self._ground(network, last)
-                last = part, len(network.rows)
-            s, role = part.obj.flow_part, part.role
+                last = part, network.count()
+            role = part.role
+            if role == 'CABLE':         # most of what there is, and always the same as long as what comes before it is
+                key, laid = (len(network.fixed), network.count(), part.ohms, part.stops), part.laid
+                if laid is None or laid[0] != key:
+                    first, many = key[0], len(part.stops or [0.5])
+                    nodes, steps = [*range(first, first + many)], [*zip(part.stops, part.stops[1:])]
+                    flat = [x for k, (p, q) in enumerate(steps) for x in network.row(first + k, first + k + 1, a=part.ohms * (q - p))]
+                    laid = part.laid = key, nodes, [(key[1] + k, first + k, first + k + 1, p, q) for k, (p, q) in enumerate(steps)], flat, [None] * many
+                    for spot in part.spots:
+                        spot['node'] = nodes[spot['stop']]
+                _key, part.nodes, part.segments, flat, free = laid
+                part.main = None
+                network.flat += flat
+                network.fixed += free
+                continue
+            s = part.obj.flow_part
             part.segments, part.main = [], None
             if role in TUBES:
                 part.nodes = [network.node() for _ in (part.stops or [0.5])]
                 for k, (p, q) in enumerate(zip(part.stops, part.stops[1:])):
                     share = q - p
-                    if role == 'CABLE':
-                        b = network.branch(part.nodes[k], part.nodes[k + 1],
-                                           a=part.ohms * share)
-                    else:
-                        b = network.branch(
-                            part.nodes[k], part.nodes[k + 1],
-                            b=s.fittings * share * self.rho / 2 / part.section ** 2,
-                            pipe=(part.length * share, part.dia, ROUGHNESS[s.pipe_wall]))
+                    b = network.branch(
+                        part.nodes[k], part.nodes[k + 1],
+                        b=s.fittings * share * self.rho / 2 / part.section ** 2,
+                        pipe=(part.length * share, part.dia, ROUGHNESS[s.pipe_wall]))
                     part.segments.append((b, part.nodes[k], part.nodes[k + 1], p, q))
                 for spot in part.spots:
                     spot['node'] = part.nodes[spot['stop']]
@@ -802,18 +827,22 @@ class Simulation:
         if domain == 'ELECTRIC':
             self._ground(network, last)
             bench.tie(network, ground, self.ties)
-        for one, i, two, j in self.joints[domain]:
-            self._joint_branch(network, one, i, two, j, dt)
+        if domain == 'ELECTRIC':
+            self._join(network)
+        else:
+            for one, i, two, j in self.joints[domain]:
+                self._joint_branch(network, one, i, two, j, dt)
         if domain == 'ELECTRIC' and self.instant is None:
             for part in self.parts[domain].values():
-                for k, node in enumerate(part.nodes):
-                    if part.kinds[0 if part.role in TUBES else k] == 'AC':
-                        network.alternating.add(node)
+                if 'AC' in part.kinds:
+                    for k, node in enumerate(part.nodes):
+                        if part.kinds[0 if part.role in TUBES else k] == 'AC':
+                            network.alternating.add(node)
         return network
 
     def _ground(self, network, last):
         """Note whether the part that was just built has a branch to ground."""
-        if last and last[0].role not in TUBES and any(0 in (row['i'], row['j']) for row in network.rows[last[1]:]):
+        if last and last[0].role not in TUBES and network.leads_to(0, last[1]):
             self.grounds.add(last[0].obj.name)
 
     # ---- electric components
@@ -1067,7 +1096,7 @@ class Simulation:
                 for _turn in range(20 if steered else 1):
                     net = self._build('ELECTRIC', 1e-9)
                     for p in chops:         # all of them begin their pulses together
-                        net.rows[p.main]['a'] = PWM_OHMS if middle < duties[p] else 1e9
+                        net.change(p.main, a=PWM_OHMS if middle < duties[p] else 1e9)
                     near = net.solve()
                     if max((self._relink(net, p, *near, False) for p in steered), default=0) < 1e-3:
                         break
@@ -1973,7 +2002,7 @@ class Simulation:
                 part.pushed = self.lit
                 keep = [(p, p.charge, p.amps, p.share) for p in parts]
                 net = self._build('ELECTRIC', dt)
-                net.rows[part.main].update(most=0.0, least=0.0)
+                net.change(part.main, most=0.0, least=0.0)
                 net.q = np.array(q)
                 net.q[part.main] = 0.0
                 head = net.solve()[0]

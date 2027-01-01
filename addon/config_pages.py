@@ -6,7 +6,7 @@ import re
 
 import bpy
 
-from . import check, chemistry, defaults, help_text, live, look, matter, model, models, pace, packs, proof, styles, sun, tags
+from . import check, chemistry, core, defaults, help_text, live, look, matter, model, models, pace, packs, proof, styles, sun, tags
 from .guide import CYAN, WARM
 
 GREEN, VIOLET, BLUE, AMBER = (0.1, 0.65, 0.55), (0.5, 0.42, 0.95), (0.12, 0.58, 0.95), (0.95, 0.62, 0.1)
@@ -270,6 +270,7 @@ def _structure():
 def _accuracy():
     return [("How Careful", "精度", 'TARGET', GREEN, _sets(EXACT, "live_accuracy", "substeps")),
             ("How Much Is Drawn", "描画", 'EYE', CYAN, _sets(EXACT, "detail", "particles")),
+            ("Fast Calculations", "高速", 'CHIP', GREEN, [*(_sets('PREFS', "native") if core.lib else []), ('GOOD' if core.lib and core.wanted else 'TEXT', core.text())]),
             ("Memory", "記憶", 'CHIP', CYAN, _sets(EXACT, "memory")),
             ("Can I Trust the Numbers?", "検証", 'CHECK', GREEN, _proof()),
             ("What Takes Time", "速度", 'SPEED', CYAN, [('TEXT', "What SimBlend cost Blender in the last seconds. Below 25 ms each, playback stays smooth."), *_speed()])]

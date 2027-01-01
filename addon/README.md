@@ -1,4 +1,4 @@
-# SimBlend 0.46.1
+# SimBlend 0.47.0
 
 A Blender add-on for networks of many meshes. Each mesh is a part, such as a cable,
 battery, pipe, tank or pump. The add-on simulates electricity, fluids and dissolved
@@ -18,7 +18,7 @@ resistance set again, because those now come from the technology.
 
 1. In Blender 4.5 or newer, open Edit > Preferences > Add-ons.
 2. Open the small arrow menu at the top right and choose Install from Disk.
-3. Pick `simblend-0.46.1.zip`. It replaces an older version if you have one.
+3. Pick `simblend-0.47.0.zip`. It replaces an older version if you have one.
 
 SimBlend was called Flow Network up to 0.20.0. It is the same add-on for Blender, so installing it replaces Flow Network, and your settings, API key,
 extensions, allowed programs, modules and scenes stay. A few names that you rarely see are still the old ones, because files and other programs depend on
@@ -324,6 +324,11 @@ back to them. None of it is saved in the .blend file. Only the result of Calcula
 **Live Accuracy**, under Accuracy and Speed in Sim Config, trades speed for quality. Fast, Balanced and Precise take 1, 2 or 8
 steps per frame, and set how finely the oscilloscope draws. Low, Medium and High detail set the number
 of dots and moving pieces.
+
+**Fast Calculations**, under Accuracy and Speed in Sim Config, lets a compiled part of SimBlend work out the circuits, the pipes and the
+chemistry of water. It is written in Rust, comes ready-made for 64-bit Windows and Linux, and there is nothing to install. On other
+systems, or if it can't be loaded, Python does the same with the same results. On Windows it runs from a copy in
+`%LOCALAPPDATA%\SimBlend\core`, so that updates can replace the add-on while Blender is open. Its source is in the folder `native`.
 
 **What Takes Time**, under Accuracy and Speed in Sim Config, shows how long each part of SimBlend has kept Blender busy in the last three seconds, and how much
 of Blender's time that is. While you change something or move the mouse, Live works in shorter steps, so that the window follows.
