@@ -7,7 +7,7 @@ import numpy as np
 from mathutils import Vector
 
 from . import batteries, bench, check, chemistry, components, geometry, leads, matter, packs, power, reactor, sun
-from .solver import GRAVITY, Network, islands, mix_step
+from .solver import GRAVITY, Network, islands, mix_step, together
 
 PSI = 6894.757
 GPM = 6.30902e-5
@@ -246,6 +246,15 @@ def _whole(work):
             return end.value
 
 
+class Circuit:
+    """Electric parts that lead to each other."""
+
+    def __init__(self):
+        self.parts, self.joints, self.ties = [], [], []
+        self.joined = None      # what the joints add to a network, and what that depends on
+        self.within = None      # (first node, first branch, all nodes, all branches) in the network of all circuits
+
+
 class Simulation:
     count = 0
 
@@ -261,7 +270,10 @@ class Simulation:
         self.phase = None       # seconds into the pulses of PWM switches, while those are looked at
         self.pulses = []        # (share of the time, network, potentials, flows) of each pulse part
         self.warm = {}          # what steers the transistors in each part of a pulse
-        self.hard = False       # whether rectifiers needed the slower, surer search
+        self.hard = frozenset()     # the rectifiers that needed the slower, surer search
+        self.only = None        # the circuit that is worked on, while that is one alone
+        self._circuits = None
+        self.calm = frozenset()     # the parts without pulses, while others have some
         self.unit = scene.unit_settings.scale_length or 1.0
         if net.liquid == 'CUSTOM':
             self.rho, self.mu = net.density, net.viscosity
@@ -359,7 +371,7 @@ class Simulation:
     @property
     def pulsed(self):
         """Whether a board gives pulses now, which any transistor may follow."""
-        return any(p.role == 'MCU' and bench.pulses(p) for p in self.parts['ELECTRIC'].values())
+        return any(p.role == 'MCU' and bench.pulses(p) for p in self._electric())
 
     def _sensed(self, s):
         return self.sees.get(s.id_data.name, (0.0,))[0]
@@ -705,35 +717,91 @@ class Simulation:
         a['branch'], a['sign'] = k, 1
         b['branch'], b['sign'] = k, -1
 
-    joined = None
-
-    def _join(self, network):
+    def _join(self, network, circuit):
         """Connect the electric parts that touch. Nothing of it changes from one network to the next unless nodes come or go."""
-        joints, ohms, first = self.joints['ELECTRIC'], self.net.contact_ohms, network.count()
-        if self.joined is None or self.joined[0] is not joints or len(self.joined[1]) != 2 * len(joints):
-            self.joined = joints, [spot for one, i, two, j in joints for spot in (one.spots[i], two.spots[j])], None, None
-        _joints, spots, key, flat = self.joined
+        ohms, first = self.net.contact_ohms, network.count()
+        if circuit.joined is None:
+            circuit.joined = [spot for one, i, two, j in circuit.joints for spot in (one.spots[i], two.spots[j])], None, None
+        spots, key, flat = circuit.joined
         now = [ohms, first, *[spot['node'] for spot in spots]]
         if key != now:
             flat = [x for a, b in zip(now[2::2], now[3::2]) for x in network.row(a, b, a=ohms)]
             for k, spot in enumerate(spots):
                 spot['branch'], spot['sign'] = first + k // 2, -1 if k % 2 else 1
-            self.joined = joints, spots, now, flat
+            circuit.joined = spots, now, flat
         network.flat += flat
 
+    @property
+    def circuits(self):
+        """The electric parts in groups that have nothing to do with each other, apart from the ground."""
+        parts, joints = self.parts['ELECTRIC'], self.joints['ELECTRIC']
+        key = id(joints), len(joints), len(parts), len(self.ties)
+        if self._circuits is None or self._circuits[0] != key:
+            up = {name: name for name in parts}
+
+            def root(name):
+                while up[name] != name:
+                    up[name] = name = up[up[name]]
+                return name
+            for one, _i, two, _j in joints:
+                up[root(two.obj.name)] = root(one.obj.name)
+            for part in parts.values():
+                for other in part.hummers:
+                    up[root(other.obj.name)] = root(part.obj.name)
+            found = {}
+            for name, part in parts.items():
+                found.setdefault(root(name), Circuit()).parts.append(part)
+            for joint in joints:
+                found[root(joint[0].obj.name)].joints.append(joint)
+            for tie in self.ties:
+                found[root(tie[0].obj.name)].ties.append(tie)
+            self._circuits = key, [*found.values()]
+        return self._circuits[1]
+
+    def _electric(self):
+        """The electric parts that are worked on: those of one circuit, or all of them."""
+        return self.parts['ELECTRIC'].values() if self.only is None else self.only.parts
+
     def _build(self, domain, dt):
+        """The network of a domain, or only that of the circuit that is worked on."""
         self.domain = domain
-        network = Network(domain, self.rho, self.mu)
+        only = self.only if domain == 'ELECTRIC' else None
+        network = Network(domain, self.rho, self.mu, only and only.within)
         ground = network.node(0.0)
-        if domain == 'ELECTRIC':
-            self.grounds, last = set(), None    # the parts with a leg that leads back to the source
-        for part in self.parts[domain].values():
+        if domain == 'FLUID':
+            self._lay(network, domain, ground, self.parts[domain].values(), dt)
+            for one, i, two, j in self.joints[domain]:
+                self._joint_branch(network, one, i, two, j, dt)
+            return network
+        self.grounds = set()        # the parts with a leg that leads back to the source
+        for circuit in (self.circuits if only is None else (only,)):
+            circuit.within = network.size(), network.count()
+            self._lay(network, domain, ground, circuit.parts, dt)
+            bench.tie(network, ground, circuit.ties)
+            self._join(network, circuit)
+        if only is None:
+            for circuit in self.circuits:
+                circuit.within = *circuit.within, network.size(), network.count()
+        else:
+            only.within = network.within
+        if self.instant is None:
+            for part in self._electric():
+                if 'AC' in part.kinds:
+                    for k, node in enumerate(part.nodes):
+                        if part.kinds[0 if part.role in TUBES else k] == 'AC':
+                            network.alternating.add(node)
+        return network
+
+    def _lay(self, network, domain, ground, parts, dt):
+        """Add the nodes and branches of some parts to a network."""
+        last = None
+        for part in parts:
             if domain == 'ELECTRIC':
                 self._ground(network, last)
                 last = part, network.count()
             role = part.role
             if role == 'CABLE':         # most of what there is, and always the same as long as what comes before it is
-                key, laid = (len(network.fixed), network.count(), part.ohms, part.stops), part.laid
+                key, laid = (network.size(), network.count(), part.ohms, part.stops), part.laid
                 if laid is None or laid[0] != key:
                     first, many = key[0], len(part.stops or [0.5])
                     nodes, steps = [*range(first, first + many)], [*zip(part.stops, part.stops[1:])]
@@ -826,19 +894,6 @@ class Simulation:
                 part.spill = network.branch(here, rim, a=1e3, least=0)
         if domain == 'ELECTRIC':
             self._ground(network, last)
-            bench.tie(network, ground, self.ties)
-        if domain == 'ELECTRIC':
-            self._join(network)
-        else:
-            for one, i, two, j in self.joints[domain]:
-                self._joint_branch(network, one, i, two, j, dt)
-        if domain == 'ELECTRIC' and self.instant is None:
-            for part in self.parts[domain].values():
-                if 'AC' in part.kinds:
-                    for k, node in enumerate(part.nodes):
-                        if part.kinds[0 if part.role in TUBES else k] == 'AC':
-                            network.alternating.add(node)
-        return network
 
     def _ground(self, network, last):
         """Note whether the part that was just built has a branch to ground."""
@@ -1072,7 +1127,7 @@ class Simulation:
         Capacitors and coils hardly change within a pulse, so each part of it is a network of
         its own. Together they tell the true heat and the current that the averages stand for. Pauses after each of them.
         """
-        parts = [p for p in self.parts['ELECTRIC'].values() if not p.off]
+        parts = [p for p in self._electric() if not p.off]
         chops = [p for p in parts if p.role == 'PWM' and 0 < p.share < 1]
         minds = [p for p in parts if p.role == 'MCU']
         pins = {p: bench.pulses(p) for p in minds}
@@ -1224,7 +1279,7 @@ class Simulation:
         return 1.0
 
     def _links(self):
-        return [p for p in self.parts['ELECTRIC'].values() if not p.off and
+        return [p for p in self._electric() if not p.off and
                 (p.role in {'CONVERTER', 'INVERTER', 'SENSOR', 'MCU'} or p.role == 'TRANSISTOR' and p.chop is None or p.splits or p.role == 'PWM' and p.coil is not None
                  and p.obj.flow_part.running and 0 < p.obj.flow_part.duty < 100)]
 
@@ -1235,10 +1290,10 @@ class Simulation:
         """Solve the electric network until every converting part takes what it gives. Pauses between the solutions."""
         links, ok, self.pulses = self._links(), True, []
         seeks = [p for p in links if p.role in {'PWM', 'RECTIFIER', 'DIODE'}]
-        chops = [p for p in self.parts['ELECTRIC'].values() if p.role == 'PWM' and not p.off]
+        chops = [p for p in self._electric() if p.role == 'PWM' and not p.off]
         minds = [p for p in links if p.role == 'MCU' and bench.pulses(p)]
         if not minds:
-            for part in self.parts['ELECTRIC'].values():
+            for part in self._electric():
                 part.chop = None
         for part in chops:
             if part.coil is None and part.load >= 1e8:
@@ -1250,12 +1305,12 @@ class Simulation:
             part.search = None
         for hold in (False, True):
             for turn in range(100):
-                if turn == (4 if self.hard else 15):    # plain steps may swing around the answer
+                if turn == (4 if any(p.obj.name in self.hard for p in seeks) else 15):    # plain steps may swing around the answer
                     for part in seeks:
                         if part.search is None:
                             part.search = dict(low=0.0, high=None, draw=False,
                                                step=1e-4 * max(part.supply, 0.1))
-                    self.hard = bool(seeks)
+                    self.hard = self.hard | {p.obj.name for p in seeks}
                 network = self._build('ELECTRIC', dt)
                 network.q = q
                 head, q = network.solve()
@@ -1287,7 +1342,7 @@ class Simulation:
             if part.coil is None and 0 < part.share < 1:
                 on = max(float(now[part.main]) for _share, _net, _head, now in self.pulses)
                 change = max(change, self._repulse(part, float(q[part.main]), on))
-        parts = self.parts['ELECTRIC'].values()
+        parts = self._electric()
         if not minds or not any(p.role in LASTING for p in parts):
             return change       # then only the pulses themselves count
         for part in minds:
@@ -1440,13 +1495,12 @@ class Simulation:
         self.lit = self.next = net.frame_start      # the frame whose sunlight counts
         self.first = net.frame_start        # the frame that the records begin with
         self.unsettled, self.clock = 0, 0.0
-        self.pace, self.reached, self.mean = 1.0, None, None
+        self.pace, self.reached, self.mean = {}, None, None
         self.past = 0       # frames of earlier rounds, when playback loops and the simulation goes on
         for part in self.parts['FLUID'].values():
             part.speed = 0.0
 
     minds = reached = mean = None
-    pace = 1.0
 
     def step(self, f):
         """Work out frame f, counted from 0, and move on to the state that the next one starts with."""
@@ -1467,12 +1521,12 @@ class Simulation:
                         if part.role == 'MCU':
                             if not part.seen:       # it has just been switched on, so look around first
                                 bench.decide(part, self.clock)
-                                head, _q, _net = yield from self._settle(d, self.flows[d], self.dt)
+                                head, _q, _net = yield from self._apart(self._settling_links, self.flows[d], self.dt)
                                 bench.remember(part, head)
                             bench.decide(part, self.clock)
                             if step == 0:
                                 self.minds.setdefault(part.obj.name, []).append(bench.mind(part))
-                head, q, network = yield from (self._along(self.flows[d], self.dt) if d == 'ELECTRIC' else self._settle(d, self.flows[d], self.dt))
+                head, q, network = yield from (self._apart(self._along, self.flows[d], self.dt) if d == 'ELECTRIC' else self._settle(d, self.flows[d], self.dt))
                 yield
                 if d == 'FLUID' and self.conc is None:
                     self.node_count = len(network.fixed)
@@ -1604,10 +1658,59 @@ class Simulation:
             network.ok = False
         return head, q, network
 
+    def _apart(self, follow, q, dt):
+        """Work out each circuit by itself, with time steps as long as it can take, and put the results together.
+
+        follow: what works out one. Together, a single restless circuit would make all of them go through its steps again."""
+        if len(self.circuits) < 2:
+            self.calm = frozenset()
+            return (yield from follow(q, dt))
+        if self.circuits[0].within is None:
+            self._build('ELECTRIC', dt)     # tells where each of them has its numbers
+        found, grounds, reached, means = [], set(), {}, []
+        try:
+            for circuit in self.circuits:
+                self.only, self.reached, self.mean = circuit, None, None
+                head, now, network = yield from follow(q, dt)
+                found.append((network, head, now, self.pulses))
+                grounds |= self.grounds
+                reached.update(self.reached or {})
+                means.append(self.mean)
+                yield
+        finally:
+            self.only = self.reached = self.mean = None
+        self.grounds = grounds
+        network, head, q = together([row[:3] for row in found])
+        if any(means):
+            self.reached = reached
+            self.mean = tuple(sum(one[k] if one else row[2] ** (k + 1) for one, row in zip(means, found)) for k in (0, 1))
+        self.pulses, self.calm = [], frozenset()
+        if any(row[3] for row in found):
+            self.calm = frozenset(p for c, row in zip(self.circuits, found) if not row[3] for p in c.parts)
+            self._overlay(found)
+        return head, q, network
+
+    def _overlay(self, found):
+        """The pulses of several circuits, each with edges of its own, as one list for all of them."""
+        ends = []
+        for _net, _head, _q, pulses in found:
+            ends.append(np.cumsum([row[0] for row in pulses]))
+        edges = np.unique(np.concatenate(([0.0, 1.0], *ends)).round(12))
+        for start, stop in zip(edges, edges[1:]):
+            middle, rows, pins = (start + stop) / 2, [], {}
+            for (net, head, q, pulses), own in zip(found, ends):
+                if pulses:
+                    _share, net, head, q = pulses[min(int(np.searchsorted(own, middle)), len(pulses) - 1)]
+                    pins.update(net.pin_rows)
+                rows.append((net, head, q))
+            net, head, q = together(rows)
+            net.pin_rows = pins
+            self.pulses.append((float(stop - start), net, head, q))
+
     def _lasting(self):
         """What carries over from one moment to the next: (part, name of its value)."""
         key = {'CAPACITOR': 'charge', 'INDUCTOR': 'amps', 'MOTOR': 'turn'}
-        return [(p, key[p.role]) for p in self.parts['ELECTRIC'].values()
+        return [(p, key[p.role]) for p in self._electric()
                 if p.role in key and not p.off and not (p.role != 'MOTOR' and self._swings(p)) and not (p.role == 'MOTOR' and not p.obj.flow_part.running)]
 
     def _ends(self, lasting, q, dt):
@@ -1651,7 +1754,7 @@ class Simulation:
 
         counted, gone, x, flow = dict(self.starved), 0.0, first, now
         plain, square = 0.0, 0.0        # sums of the flows and of their squares, over time
-        h, least, ok = min(self.pace, 1.0), 1 / 64, network.ok
+        h, least, ok = min(self.pace.get(self.only, 1.0), 1.0), 1 / 64, network.ok
         while gone < 1 - 1e-9:
             h = min(h, 1 - gone)
             put(x)
@@ -1673,7 +1776,7 @@ class Simulation:
             gone, x, flow, ok = gone + h, end, two, ok and network.ok
             plain = plain + h * ((1 - HALF) * one + HALF * two)
             square = square + h * ((1 - HALF) * one ** 2 + HALF * two ** 2)
-            self.pace = h
+            self.pace[self.only] = h
             if off < 0.005:
                 h *= 2
         self.starved = counted
@@ -1769,7 +1872,7 @@ class Simulation:
             if self.phase is None and part.splits and role == 'RECTIFIER' and s.smoothing:
                 part.charge += float(q[part.second]) * dt / (s.smoothing * 1e-6)
         elif role == 'FUSE' and not part.blown:
-            goal = sum(share * float(now[part.main]) ** 2 for share, _n, _h, now in self.pulses) \
+            goal = sum(share * float(now[part.main]) ** 2 for share, _n, _h, now in self.pulses if part not in self.calm) \
                 or (amps ** 2 if self.mean is None else float(self.mean[1][part.main]))     # pulses heat more than their average
             goal /= s.fuse_amps ** 2
             part.heat = goal + (part.heat - goal) * math.exp(
@@ -1786,7 +1889,7 @@ class Simulation:
         elif role == 'RESISTOR':
             # Its temperature goes toward what gets rid of the heat that comes in.
             pulses = [abs(at[part.nodes[0]] - at[part.nodes[1] if part.through else part.back]) * abs(now[part.main]) * share
-                      for share, _n, at, now in self.pulses]
+                      for share, _n, at, now in self.pulses if part not in self.calm]
             watts = sum(pulses) if pulses else abs(self._watts_across(network, part, head, q))
             goal = components.warmth(watts / part.rating.watts)
             part.heat = goal + (part.heat - goal) * math.exp(-dt / components.WARMING)
@@ -2001,7 +2104,13 @@ class Simulation:
             elif not part.push or self.lit % PUSH_EVERY == 0 and part.pushed != self.lit:
                 part.pushed = self.lit
                 keep = [(p, p.charge, p.amps, p.share) for p in parts]
-                net = self._build('ELECTRIC', dt)
+                if len(self.circuits) > 1:
+                    self.only, grounds = next(c for c in self.circuits if part in c.parts), self.grounds
+                try:
+                    net = self._build('ELECTRIC', dt)
+                finally:
+                    if self.only is not None:
+                        self.only, self.grounds = None, grounds
                 net.change(part.main, most=0.0, least=0.0)
                 net.q = np.array(q)
                 net.q[part.main] = 0.0
@@ -2021,14 +2130,17 @@ class Simulation:
         rows, levels = zip(*(self._row(domain, p, network, head, q, loss) for p in parts))
         if domain == 'ELECTRIC':
             if self.pulses:         # the average of true values, as heat follows the pulses
-                rows, self.phase = 0.0, 0.0
+                plain, rows, self.phase = rows, 0.0, 0.0
                 for share, net, at, now in self.pulses:
                     heat = now * net.friction(now)
                     rows = rows + share * np.array([self._row(domain, p, net, at, now, heat)[0] for p in parts])
                 self.phase = None
                 mean = sum(row[0] * row[3] for row in self.pulses)
+                for k, part in enumerate(parts) if self.calm else ():
+                    if part in self.calm:
+                        rows[k] = plain[k]
                 for k, part in enumerate(parts):       # between the pulses only rounding is left, which has no direction
-                    if part.role in TUBES:
+                    if part.role in TUBES and part not in self.calm:
                         rows[k, COLUMNS.index('state')] = self._way(part, mean)
                 if any(p.role == 'MCU' for p in parts):         # the flow that shows follows them too
                     head, q = (sum(row[0] * row[k] for row in self.pulses) for k in (2, 3))

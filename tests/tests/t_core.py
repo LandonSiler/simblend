@@ -1,7 +1,7 @@
 """The compiled part against the Python it stands for: random networks, and every module."""
 import sys,bpy,importlib,time
 import numpy as np
-bpy.ops.extensions.package_install_files(filepath='/tmp/t/simblend-0.47.0.zip',repo='user_default',enable_on_install=True)
+bpy.ops.extensions.package_install_files(filepath='/tmp/t/simblend-0.48.0.zip',repo='user_default',enable_on_install=True)
 D='bl_ext.user_default.flow_sim'; C=bpy.context; bad=0; m=lambda n: importlib.import_module(D+'.'+n)
 def ck(n,ok,*x):
     global bad; bad+=not ok; print('  ok ' if ok else '  FAIL',n,*x,flush=True)

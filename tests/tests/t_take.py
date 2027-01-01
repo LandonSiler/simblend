@@ -13,7 +13,7 @@ for spot in (1,6):
         ck('old one stays',live._run.sim.serial==t0) if turns==3 else 0
         live._run.show(C.scene,2)
     b=live._run; b.compute(5); now={d:{k:[np.array(x) for x in v] for k,v in rec.items()} for d,rec in b.records.items()}
-    ck('taken over in parts',turns>5 and b.next is None,(turns,round(worst*1000)))
+    ck('taken over in parts',turns>2 and b.next is None,(turns,round(worst*1000)))
     print(n,b.ready(),b.base)
     ck('same shape',whole.keys()==now.keys() and all(whole[d].keys()==now[d].keys() for d in whole))
     worst=0

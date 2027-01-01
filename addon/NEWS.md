@@ -1,5 +1,11 @@
 # What is new
 
+## 0.48.0 (2027-01-01)
+Scenes with many circuits run much faster
+- Circuits that don't touch each other are now worked out one by one, each with time steps of its own. Before, one busy circuit, such as a motor driver that pulses, made all the others go through its small steps too.
+- The more separate circuits a scene has, the more it helps.
+- A circuit now gives the same numbers beside others as it does alone.
+
 ## 0.47.0 (2027-01-01)
 Faster calculations, by a compiled part written in Rust
 - Circuits, pipes and the chemistry of water are worked out by compiled code. The results are the same, and nothing has to be installed.

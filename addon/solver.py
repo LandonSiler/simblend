@@ -119,8 +119,12 @@ def _blocks(i, j, known):
 
 
 class Network:
-    def __init__(self, domain, density=998.0, viscosity=1e-3):
+    def __init__(self, domain, density=998.0, viscosity=1e-3, within=None):
+        """within: (first node, first branch, all nodes, all branches) for one circuit of a larger network. It keeps the numbers
+        that its nodes and branches have there, and its solutions are as long as those of the whole, with 0 for the rest."""
         self.domain = domain
+        self.within = within
+        self.start, self.skipped = (within[0] - 1, within[1]) if within else (0, 0)     # the ground is in every circuit
         self.density, self.viscosity = density, viscosity
         self.fixed = []         # potential, or None where it is solved
         self.flat = []          # eight numbers of each branch, see ROW
@@ -132,7 +136,11 @@ class Network:
 
     def node(self, fixed=None):
         self.fixed.append(fixed)
-        return len(self.fixed) - 1
+        return len(self.fixed) - 1 + self.start if len(self.fixed) > 1 else 0
+
+    def size(self):
+        """The number that the next node gets."""
+        return len(self.fixed) + self.start
 
     def branch(self, i, j, a=0.0, b=0.0, offset=0.0, pipe=None, most=np.inf, least=-np.inf,
                z=0j, gain=1.0):
@@ -142,7 +150,7 @@ class Network:
         between alternating nodes. With a gain the branch acts like a transformer: it takes
         gain times the flow from i, and feels gain times the potential there.
         """
-        k = len(self.flat) // WIDE
+        k = len(self.flat) // WIDE + self.skipped
         self.flat += (i, j, a, b, offset, most, least, gain)
         if pipe:
             self.pipe.append((k, *pipe))
@@ -156,16 +164,18 @@ class Network:
         return i, j, a, 0.0, 0.0, np.inf, -np.inf, 1.0
 
     def count(self):
-        return len(self.flat) // WIDE
+        """The number that the next branch gets."""
+        return len(self.flat) // WIDE + self.skipped
 
     def change(self, branch, **values):
         """Set some of the numbers of a branch anew."""
         for key, value in values.items():
-            self.flat[branch * WIDE + ROW.index(key)] = value
+            self.flat[(branch - self.skipped) * WIDE + ROW.index(key)] = value
 
     def leads_to(self, node, since=0):
         """Whether a branch from that one on touches a node."""
-        return node in self.flat[since * WIDE::WIDE] or node in self.flat[since * WIDE + 1::WIDE]
+        since = (since - self.skipped) * WIDE
+        return node in self.flat[since::WIDE] or node in self.flat[since + 1::WIDE]
 
     def _compile(self):
         self._take(np.array(self.flat, float).reshape(-1, WIDE), np.array(self.pipe, float).reshape(-1, 4))
@@ -228,9 +238,41 @@ class Network:
         that its power goes, and self.wave_head and self.wave_q hold the complex values.
         """
         self._compile()
+        if self.within:
+            return self._solve_within()
         if self.alternating:
             return self._solve_both()
         return self._newton()
+
+    def _solve_within(self):
+        """Solve with numbers of its own, then put what comes out where it belongs in the whole."""
+        start, skipped, nodes, branches = self.start, self.skipped, *self.within[2:]
+        if start:
+            for ends in (0, 1):
+                self.table[:, ends] -= start * (self.table[:, ends] > 0)
+            self._take(self.table, np.zeros((0, 4)))
+        own = Network(self.domain, self.density, self.viscosity)
+        own.fixed, own.turn = self.fixed, {k - skipped: z for k, z in self.turn.items()}
+        own.alternating = {n - start for n in self.alternating}
+        own._take(self.table, np.zeros((0, 4)))
+        many = len(self.table)
+        if self.q is not None and len(self.q) == branches:
+            own.q = self.q[skipped:skipped + many]
+        found = own._solve_both() if own.alternating else own._newton()
+        self.ok = own.ok
+        waves = (own.wave_head, own.wave_q) if own.alternating else ()
+        out = []
+        for row, room in zip((*found, *waves), (nodes, branches) * 2):
+            whole = np.zeros(room, row.dtype)
+            if len(out) % 2 == 0:       # potentials, without the ground
+                whole[start + 1:start + len(row)] = row[1:]
+            else:
+                whole[skipped:skipped + many] = row
+            out.append(whole)
+        if waves:
+            self.wave_head, self.wave_q = out[2:]
+        self.q = out[1]
+        return out[0], out[1]
 
     def _solve_both(self):
         """Steady and alternating parts of the network never share a node, so solve each alone."""
@@ -360,6 +402,26 @@ class Network:
         self.q = q
         self.seep = q - np.clip(q, self.least, self.most)     # through something closed, which is only there for the equations
         return head, q
+
+
+def together(parts):
+    """One network out of the circuits in it, given in order as (network, potentials, flows) of each. Returns the same for the whole."""
+    nets = [net for net, _head, _q in parts]
+    whole = Network(nets[0].domain, nets[0].density, nets[0].viscosity)
+    whole.fixed = [0.0]
+    for net in nets:
+        whole.fixed += net.fixed[1:]
+        whole.flat += net.flat
+        whole.turn.update(net.turn)
+        whole.alternating |= net.alternating
+        whole.ok = whole.ok and net.ok
+    head, q = sum(row[1] for row in parts), sum(row[2] for row in parts)
+    if whole.alternating:
+        whole.wave_head = sum(net.wave_head if net.alternating else at for net, at, _q in parts)
+        whole.wave_q = sum(net.wave_q if net.alternating else now for net, _head, now in parts)
+    whole.q = q
+    whole._compile()
+    return whole, head, q
 
 
 def mix_step(volume_old, volume_new, conc, links, inflow, dt, keep=None):
