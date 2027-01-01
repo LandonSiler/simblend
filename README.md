@@ -17,7 +17,8 @@ The user guide is [addon/README.md](addon/README.md), and the scripting guide is
 
 ## Build the zip
 
-There is nothing to compile: SimBlend is written in Python, and Blender installs it from a zip. Don't use GitHub's own Download ZIP button for
+There is nothing to compile: SimBlend is written in Python, and Blender installs it from a zip. Its fast calculations are written in Rust, and
+the built files for Windows and Linux are included. Their source and build script are in `addon/native/`. Don't use GitHub's own Download ZIP button for
 that, because it packs the whole repository. To make the zip, get the repository with git and run this in its folder, with Python 3.11 or newer:
 
 ```
@@ -48,5 +49,5 @@ When a new version reaches `main`, [.github/workflows/release.yml](.github/workf
 ## Run the tests
 
 ```
-python tests/run_tests.py --blender <path to blender> --zip dist/simblend-0.46.1.zip
+python tests/run_tests.py --blender <path to blender> --zip dist/simblend-0.47.0.zip
 ```
