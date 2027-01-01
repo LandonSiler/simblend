@@ -69,3 +69,4 @@ Oldest first, with UTC times. `tools/build_zip.py --ref` takes the names in the 
 | v0.49.0 | 37209a5a09e4 | 2027-01-01 05:39 | SimBlend 0.49.0: faster oscilloscope and slow motion |
 | v0.50.0 | da0a4022b4cc | 2027-01-01 08:22 | SimBlend 0.50.0: smooth moving of parts |
 | v0.51.0 | 6618bbbdf36a | 2027-01-01 08:44 | SimBlend 0.51.0: Live with its own clock |
+| v0.51.1 | fd5ea68d13e3 | 2027-01-01 10:47 | SimBlend 0.51.1: live values while turning a knob |
