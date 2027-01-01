@@ -40,6 +40,11 @@ Each release is one commit, dated when its zip was saved. [VERSIONS.md](VERSIONS
 add-ons with zips of their own, so they have their own lines there, such as `flow_ai-0.1.0`. They sit in `addon/extensions/` from the start, so
 that changes are easy to follow.
 
+## Releases on GitHub
+
+When a new version reaches `main`, [.github/workflows/release.yml](.github/workflows/release.yml) builds its zip, checks every file against
+`RELEASE.json` and publishes it under Releases. A version that already has a release is left alone.
+
 ## Run the tests
 
 ```

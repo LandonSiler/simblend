@@ -1,0 +1,41 @@
+# Publishes a GitHub release when a new version of SimBlend reaches main.
+# A version that already has a release is left alone.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [RELEASE.json, .github/workflows/release.yml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build, check and publish
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import json; print(json.load(open("RELEASE.json"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Odd version: $version"; exit 1; }
+          tags=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name')
+          if grep -qxF "v$version" <<< "$tags"; then
+            echo "v$version already has a release"
+            exit 0
+          fi
+          commit=$(git log -1 --format=%H -- RELEASE.json)
+          python3 tools/build_zip.py --ref "$commit"
+          python3 tools/check_release.py "dist/simblend-$version.zip" notes.md
+          gh release create "v$version" "dist/simblend-$version.zip" --target "$commit" --title "SimBlend $version" --notes-file notes.md
